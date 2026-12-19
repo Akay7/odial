@@ -59,7 +59,10 @@ pub async fn feed(
             let result = match connect(&socket) {
                 Ok(display) => display.send(&encode(screen.picture().await)).map(drop),
                 // Nobody is listening, which is fine.
-                Err(_) => Ok(()),
+                Err(error) => {
+                    debug!("no on-screen dial at {}: {error}", socket.display());
+                    Ok(())
+                }
             };
             tokio::time::sleep(PACE).await;
             match result {

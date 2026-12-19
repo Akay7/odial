@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
+use tracing::{debug, trace};
 
 use crate::config::{Config, Profile, Window};
 use crate::dial::{Dial, Effect};
@@ -47,7 +48,10 @@ pub async fn operate(
     let mut effects = dial.set_profile(profile.clone());
     let result = loop {
         // Carry out all of them, so that a failure does not leave the pointer held.
-        let results = effects.drain(..).map(|effect| machine.perform(effect));
+        let results = effects.drain(..).map(|effect| {
+            debug!("{effect:?}");
+            machine.perform(effect)
+        });
         if let Err(error) = results.fold(Ok(()), io::Result::and) {
             break Err(error);
         }
@@ -64,6 +68,7 @@ pub async fn operate(
             touches = touches.next() => match touches {
                 Ok(touches) => {
                     let now = now();
+                    touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
                 Err(error) => break Err(error),
