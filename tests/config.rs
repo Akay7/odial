@@ -322,3 +322,54 @@ fn the_display_can_be_placed() {
         assert!(error.contains(bad.split(' ').next().unwrap()), "{error}");
     }
 }
+
+#[test]
+fn the_built_in_volume_and_brightness_show_percent() {
+    let config = parse("");
+    for title in ["Volume", "Brightness"] {
+        let function = config.default.functions.iter().find(|function| function.title == title);
+        let function = function.unwrap();
+        assert!(function.value.is_some(), "{title}");
+        assert_eq!(function.unit.as_deref(), Some("%"), "{title}");
+    }
+}
+
+/// Runs the command on a made-up backlight instead of the real one.
+#[test]
+fn the_brightness_is_read_from_the_backlight() {
+    let config = parse("");
+    let functions = &config.default.functions;
+    let brightness = functions.iter().find(|function| function.title == "Brightness").unwrap();
+    let command = brightness.value.as_deref().unwrap();
+    assert!(command.contains("/sys/class/backlight/"));
+    let root = tempfile::tempdir().unwrap();
+    let command = command.replace("/sys/class/backlight", root.path().to_str().unwrap());
+    // Like the display feed, which ignores what a failed command has printed.
+    let run = || {
+        let output = std::process::Command::new("sh").args(["-c", &command]).output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+        output.status.success().then_some(text).filter(|text| !text.is_empty())
+    };
+    assert_eq!(run(), None, "no backlight");
+
+    let file = |device: &str, name: &str, text: &str| {
+        std::fs::create_dir_all(root.path().join(device)).unwrap();
+        std::fs::write(root.path().join(device).join(name), text).unwrap();
+    };
+    file("amdgpu_bl1", "brightness", "300000\n");
+    assert_eq!(run(), None, "the maximum is missing");
+    for maximum in ["", "0\n"] {
+        file("amdgpu_bl1", "max_brightness", maximum);
+        assert_eq!(run(), None, "maximum {maximum:?}");
+    }
+    file("amdgpu_bl1", "max_brightness", "400000\n");
+    file("nvidia_0", "brightness", "1\n");
+    file("nvidia_0", "max_brightness", "100\n");
+    let start = std::time::Instant::now();
+    for (value, percent) in [(300_000, "75"), (0, "0"), (400_000, "100"), (139_999, "35")] {
+        file("amdgpu_bl1", "brightness", &format!("{value}\n"));
+        assert_eq!(run().as_deref(), Some(percent), "only the first backlight");
+    }
+    let shortest = std::time::Duration::from_millis(4 * 80);
+    assert!(start.elapsed() >= shortest, "the screen has no time to follow");
+}

@@ -26,8 +26,10 @@ position = "center"     # center, top, bottom, left, right, top-left, top-right,
 margin = 40             # distance from the edges of the screen, or from the panels there
 
 # Used when no [[app]] entry matches the active window.
-# One function is active right away. Several functions form a menu: touch the ring to
-# pick one, press the centre to open it, and press the centre again to close the dial.
+# One function is active right away, and the centre closes the dial. Several functions form
+# a menu: touch the ring to pick one, press the centre to open it, and press the centre again
+# to go back to the menu. With nothing highlighted there, the centre closes the dial.
+# A function with only `press` runs, and the menu stays.
 [[default.function]]
 title = "Scroll"
 icon = "/usr/share/icons/breeze/status/16/rotation-allowed-symbolic.svg"
@@ -50,6 +52,9 @@ icon = "/usr/share/icons/breeze/actions/22/brightness-high.svg"
 threshold = 45
 clockwise = { keys = ["KEY_BRIGHTNESSUP"] }
 counterclockwise = { keys = ["KEY_BRIGHTNESSDOWN"] }
+# The screen needs a moment to follow.
+value = "sleep 0.1; for b in /sys/class/backlight/*; do max=$(cat $b/max_brightness); echo $(( ($(cat $b/brightness) * 200 / ${max:?} + 1) / 2 )); break; done"
+unit = "%"
 
 # Example for one application. `match` looks in the window class and the executable path,
 # `title` looks in the window title. Case does not matter; the first matching entry wins.

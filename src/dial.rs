@@ -313,26 +313,35 @@ impl Dial {
         self.release_pointer(effects);
     }
 
-    /// Opens the dial, then the selected function, and then closes the dial. In the menu it
-    /// never closes: the press may have come too early.
+    /// Goes one step: opens the dial, opens what is selected in the menu, goes back from there
+    /// to the menu, or closes the dial if nothing is selected.
     fn press(&mut self, effects: &mut Vec<Effect>) {
         if !std::mem::replace(&mut self.shown, true) {
             effects.push(self.view());
             return;
         }
-        let in_menu = self.is_menu() && self.opened.is_none();
-        let pressed = if in_menu { self.selected } else { self.active() };
-        if let Some(index) = pressed {
-            if let Some(action) = &self.profile.functions[index].press {
-                effects.push(Effect::Run(action.clone()));
-            } else if in_menu {
+        if !self.is_menu() {
+            self.run_press_action(0, effects);
+            self.close(effects);
+        } else if self.opened.is_some() {
+            self.close_menu();
+            effects.push(self.view());
+        } else if let Some(index) = self.selected {
+            if !self.run_press_action(index, effects) {
                 self.opened = Some(index);
                 effects.push(self.view());
             }
-        }
-        if !in_menu {
+        } else {
             self.close(effects);
         }
+    }
+
+    /// Tells whether the function has one.
+    fn run_press_action(&self, index: usize, effects: &mut Vec<Effect>) -> bool {
+        let action = self.profile.functions[index].press.clone();
+        let has_one = action.is_some();
+        effects.extend(action.map(Effect::Run));
+        has_one
     }
 
     /// Follows the finger on the ring: picks from the menu or collects rotation.

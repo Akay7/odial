@@ -537,7 +537,7 @@ fn touching_a_slice_selects_without_running() {
 }
 
 #[test]
-fn pressing_opens_the_selection_and_pressing_again_closes_the_dial() {
+fn the_centre_goes_one_step_at_a_time() {
     let mut rig = Rig::on(MENU);
     rig.down(at(45.0));
     rig.up();
@@ -546,12 +546,27 @@ fn pressing_opens_the_selection_and_pressing_again_closes_the_dial() {
     rig.down(at(0.0));
     assert_eq!(rig.turn(0.0, 60.0), [1, 1]);
     rig.up();
+
     let effects = rig.press();
-    assert_eq!((views(&effects), closes(&effects)), (vec![], true));
+    assert_eq!((views(&effects), closes(&effects)), (vec![(None, None)], false), "the menu");
+    let effects = rig.press();
+    assert_eq!((views(&effects), closes(&effects)), (vec![], true), "out");
     assert_eq!(switches(&effects), NOTHING, "the light stays on");
-    // It starts with the menu again.
-    assert_eq!(views(&rig.down(at(0.0))), [(Some(0), None)]);
-    assert_eq!(rig.turn(0.0, 60.0), NO_SCROLL);
+    assert_eq!(views(&rig.press()), [(None, None)], "and in again");
+}
+
+#[test]
+fn another_function_can_be_picked_after_going_back() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(45.0));
+    rig.up();
+    rig.press();
+    rig.press();
+    // Turning picks from the menu again, and runs nothing.
+    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
+    assert_eq!(rig.turn(45.0, 135.0), NO_SCROLL);
+    rig.up();
+    assert_eq!(views(&rig.press()), [(Some(1), Some(1))]);
 }
 
 #[test]
@@ -578,14 +593,11 @@ fn pressing_a_press_function_runs_it_and_keeps_the_menu() {
 }
 
 #[test]
-fn pressing_without_a_selection_does_nothing() {
+fn pressing_without_a_selection_only_closes() {
     let mut rig = Rig::open(MENU);
-    for _ in 0..2 {
-        let effects = rig.press();
-        assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![]));
-        assert!(!closes(&effects));
-    }
-    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)], "the menu goes on");
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![]));
+    assert!(closes(&effects));
 }
 
 #[test]
@@ -652,15 +664,17 @@ fn pressing_the_centre_opens_the_dial() {
     assert_eq!(rig.down(BUTTON), [Effect::HoldPointer(true)], "not before the finger lifts");
     let opened = Effect::Feedback(Feedback::View { selected: None, active: None });
     assert_eq!(rig.up(), [opened, Effect::HoldPointer(false)]);
-    // Nothing is highlighted yet, so the next press changes nothing.
-    assert!(!closes(&rig.press()));
-    // Pick, open, use and close.
+    // Nothing is highlighted yet, so the next press closes it again.
+    assert!(closes(&rig.press()));
+    // Pick, open, use, go back and close.
+    rig.press();
     assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
     rig.up();
     assert_eq!(views(&rig.press()), [(Some(0), Some(0))]);
     rig.down(at(0.0));
     assert_eq!(rig.turn(0.0, 30.0), [1]);
     rig.up();
+    assert!(!closes(&rig.press()));
     assert!(closes(&rig.press()));
 }
 

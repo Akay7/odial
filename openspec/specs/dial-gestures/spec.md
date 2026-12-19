@@ -78,15 +78,19 @@ With several functions, the ring SHALL be divided clockwise from the top into eq
 - **THEN** no function is selected
 
 ### Requirement: Centre press
-A touch that starts and ends on the centre button SHALL be a press. In an open menu it SHALL open the selected function, if that can be turned. Otherwise it SHALL close the dial, and run the press action of the selected function or of a single function, if it has one. A press on a closed dial SHALL only open it.
+A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one; without a selection it closes the dial. An open function goes back to the menu, with nothing selected. A single function runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
 
 #### Scenario: Open and close
 - **WHEN** a function is selected and the centre is pressed
-- **THEN** rotation runs that function's actions until the centre is pressed again, which closes the dial
+- **THEN** rotation runs that function's actions until the centre is pressed again, which shows the menu with nothing selected
+
+#### Scenario: Out of a function
+- **WHEN** the centre is pressed twice while a function is open
+- **THEN** the first press shows the menu, and the second closes the dial
 
 #### Scenario: Press action
-- **WHEN** the selected function has a press action
-- **THEN** the press runs it and closes the dial
+- **WHEN** the selected function has a press action and the centre is pressed
+- **THEN** the action runs, and the menu and its selection stay
 
 #### Scenario: Wobble
 - **WHEN** the finger drifts slightly over the edge of the button during a press
