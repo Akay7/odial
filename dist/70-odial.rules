@@ -1,0 +1,13 @@
+# Device access for odial, for the user of the active local session.
+# Install as /etc/udev/rules.d/70-odial.rules; the number must stay below 73.
+
+# Supported touchpads: touches (input) and the DialPad light (hidraw)
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", \
+    KERNELS=="0018:2808:0220.*|0018:2808:0234.*|0018:2808:0357.*|0018:093A:3013.*|0018:093A:3014.*", \
+    TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", \
+    KERNELS=="0018:2808:0220.*|0018:2808:0234.*|0018:2808:0357.*|0018:093A:3013.*|0018:093A:3014.*", \
+    TAG+="uaccess"
+
+# Virtual device for keys and scrolling
+SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", TAG+="uaccess"

@@ -1,0 +1,83 @@
+# Spec Delta
+
+## Purpose
+
+Lets users describe what the dial does, per application, in one readable file, and supplies working defaults when they have not written one.
+
+## ADDED Requirements
+
+### Requirement: Built-in defaults
+The system SHALL work without a configuration file. Any omitted setting SHALL take its documented default, and an omitted default profile SHALL provide scroll, volume and brightness functions.
+
+#### Scenario: Empty configuration
+- **WHEN** the configuration is empty
+- **THEN** the activation time is 1 second, the idle timeout is 120 seconds, the rotation threshold is 90 degrees and the menu has at least 4 slices
+- **AND** the default profile offers Scroll, Volume and Brightness
+
+### Requirement: Actions
+An action SHALL be exactly one of: a key combination, a scroll of 1 to 100 steps up or down, or a shell command. Keys SHALL be given by Linux input name and SHALL be keyboard keys or mouse buttons.
+
+#### Scenario: Key combination
+- **WHEN** an action is `{ keys = ["KEY_LEFTCTRL", "KEY_Z"] }`
+- **THEN** it is read as that combination in that order
+
+#### Scenario: Unknown key
+- **WHEN** an action names a key that does not exist
+- **THEN** the configuration is rejected and the message contains the key name
+
+#### Scenario: Not a key
+- **WHEN** an action names an input code that is neither a key nor a mouse button, such as `BTN_TOUCH`
+- **THEN** the configuration is rejected and the message contains that name
+
+#### Scenario: Ambiguous action
+- **WHEN** an action has both keys and a command
+- **THEN** the configuration is rejected
+
+### Requirement: Application profiles
+The system SHALL use the first application entry that matches the active window, and the default profile when none matches. Matching SHALL ignore case and look for the configured text inside the window class or executable path, or inside the window title for title patterns.
+
+#### Scenario: Match by executable
+- **WHEN** an entry matches "code" and the active executable is `/usr/share/code/code`
+- **THEN** that entry's functions are used
+
+#### Scenario: Title does not match a class pattern
+- **WHEN** an entry matches "firefox" and only the window title contains "firefox"
+- **THEN** the entry is not used
+
+#### Scenario: No match
+- **WHEN** no entry matches the active window
+- **THEN** the default profile is used
+
+### Requirement: Touchpad layout
+The system SHALL provide a layout for known touchpads by vendor and product id, and SHALL let a configured layout replace it.
+
+#### Scenario: Known touchpad
+- **WHEN** the touchpad is 2808:0357 and no layout is configured
+- **THEN** the ProArt layout is used
+
+#### Scenario: Configured layout
+- **WHEN** the configuration contains a layout
+- **THEN** it is used for any touchpad
+
+#### Scenario: Unknown touchpad
+- **WHEN** the touchpad is unknown and no layout is configured
+- **THEN** no layout is returned, so the caller can explain what to configure
+
+### Requirement: Validation
+The system SHALL reject a configuration that cannot work: unknown fields, thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles without functions or with more than 36, functions without any action, repeated titles in one profile, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
+
+#### Scenario: Misspelled setting
+- **WHEN** a setting name is misspelled
+- **THEN** the configuration is rejected and the message contains the misspelled name
+
+#### Scenario: Impossible threshold
+- **WHEN** a rotation threshold is 0 or more than a full circle
+- **THEN** the configuration is rejected
+
+#### Scenario: Function without actions
+- **WHEN** a function has no rotation and no press action
+- **THEN** the configuration is rejected and the message contains its title
+
+#### Scenario: Menu function with rotation and press
+- **WHEN** a profile has several functions and one of them has both rotation and press actions
+- **THEN** the configuration is rejected, because a press in a menu opens the function

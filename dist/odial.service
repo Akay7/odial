@@ -1,0 +1,20 @@
+[Unit]
+Description=DialPad driver for ASUS laptops
+PartOf=graphical-session.target
+# After KWin also means stopping before it, so that odial can still give the touchpad back.
+After=graphical-session.target plasma-kwin_wayland.service
+StartLimitIntervalSec=120
+StartLimitBurst=20
+
+[Service]
+ExecStart=%h/.local/bin/odial
+Restart=on-failure
+RestartSec=3
+# Problems that only the user can fix, such as an invalid configuration
+RestartPreventExitStatus=2
+# Applications started from the dial outlive odial, and cannot take it down with them.
+KillMode=process
+OOMPolicy=continue
+
+[Install]
+WantedBy=graphical-session.target

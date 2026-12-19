@@ -1,0 +1,372 @@
+//! Settings, touchpad layout and per-app functions, read from TOML.
+
+use std::collections::HashSet;
+use std::str::FromStr;
+use std::time::Duration;
+
+use evdev::KeyCode;
+use serde::Deserialize;
+
+/// The shipped example, which is also the source of the built-in default profile.
+pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+
+const MAX_MENU_SLICES: usize = 36;
+/// Wheel steps per action.
+const MAX_SCROLL: i32 = 100;
+
+/// Supported touchpads (vendor, product): those of the ProArt P16 and PX13, which share one
+/// layout. `dist/70-odial.rules` must list the same ones.
+pub const KNOWN_TOUCHPADS: &[(u16, u16)] =
+    &[(0x2808, 0x0220), (0x2808, 0x0234), (0x2808, 0x0357), (0x093a, 0x3013), (0x093a, 0x3014)];
+
+const PROART_LAYOUT: Layout = Layout {
+    icon_width: 250.0,
+    icon_height: 250.0,
+    center_x: 586.0,
+    center_y: 573.0,
+    diameter: 919.0,
+    button_diameter: 364.0,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error(transparent)]
+    Syntax(#[from] toml::de::Error),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+fn invalid<T>(message: impl Into<String>) -> Result<T, ConfigError> {
+    Err(ConfigError::Invalid(message.into()))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub settings: Settings,
+    pub layout: Option<Layout>,
+    pub apps: Vec<App>,
+    /// Used when no app matches the active window.
+    pub default: Profile,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// How long the corner icon is held to switch the dial on or off.
+    pub activation_time: Duration,
+    /// Time without touch before the dial switches off; `None` means never.
+    pub idle_timeout: Option<Duration>,
+    /// Degrees of rotation per step, unless a function sets its own.
+    pub threshold: f64,
+    /// The menu ring is divided into at least this many slices.
+    pub menu_slices: usize,
+}
+
+/// Where the corner icon and the dial are, in touchpad units.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    pub icon_width: f64,
+    pub icon_height: f64,
+    pub center_x: f64,
+    pub center_y: f64,
+    pub diameter: f64,
+    pub button_diameter: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct App {
+    /// Lowercase text to find in the window class or executable path.
+    pub patterns: Vec<String>,
+    /// Lowercase text to find in the window title.
+    pub titles: Vec<String>,
+    pub profile: Profile,
+}
+
+/// A non-empty list of functions: one is active right away, several form a menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    pub functions: Vec<Function>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Function {
+    pub title: String,
+    pub icon: Option<String>,
+    pub threshold: Option<f64>,
+    pub clockwise: Option<Action>,
+    pub counterclockwise: Option<Action>,
+    pub press: Option<Action>,
+    /// Shell command that prints the current value for the on-screen dial.
+    pub value: Option<String>,
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "RawAction")]
+pub enum Action {
+    Keys(Vec<KeyCode>),
+    /// Wheel steps; positive scrolls up.
+    Scroll(i32),
+    Command(String),
+}
+
+/// The active window, as far as the desktop reports it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Window {
+    pub class: String,
+    pub executable: String,
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConfig {
+    #[serde(default)]
+    settings: RawSettings,
+    layout: Option<Layout>,
+    #[serde(default, rename = "app")]
+    apps: Vec<RawApp>,
+    default: Option<RawProfile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawSettings {
+    activation_time: f64,
+    idle_timeout: f64,
+    threshold: f64,
+    menu_slices: usize,
+}
+
+impl Default for RawSettings {
+    fn default() -> Self {
+        Self { activation_time: 1.0, idle_timeout: 120.0, threshold: 90.0, menu_slices: 4 }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApp {
+    #[serde(default, rename = "match")]
+    patterns: Vec<String>,
+    #[serde(default, rename = "title")]
+    titles: Vec<String>,
+    #[serde(default, rename = "function")]
+    functions: Vec<Function>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProfile {
+    #[serde(default, rename = "function")]
+    functions: Vec<Function>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAction {
+    keys: Option<Vec<String>>,
+    scroll: Option<i32>,
+    command: Option<String>,
+}
+
+impl TryFrom<RawAction> for Action {
+    type Error = String;
+
+    fn try_from(raw: RawAction) -> Result<Self, String> {
+        match (raw.keys, raw.scroll, raw.command) {
+            (Some(names), None, None) if !names.is_empty() => {
+                names.iter().map(|name| parse_key(name)).collect::<Result<_, _>>().map(Action::Keys)
+            }
+            (None, Some(steps), None) if steps != 0 => {
+                if (-MAX_SCROLL..=MAX_SCROLL).contains(&steps) {
+                    Ok(Action::Scroll(steps))
+                } else {
+                    Err(format!("`scroll` must be between -{MAX_SCROLL} and {MAX_SCROLL}"))
+                }
+            }
+            (None, None, Some(command)) if !command.trim().is_empty() => {
+                Ok(Action::Command(command))
+            }
+            _ => Err("an action needs exactly one non-empty `keys`, `scroll` or `command`".into()),
+        }
+    }
+}
+
+/// Only keys and mouse buttons: others, such as `BTN_TOUCH`, would make the desktop take
+/// the virtual device for a touchpad or joystick.
+fn parse_key(name: &str) -> Result<KeyCode, String> {
+    let key = KeyCode::from_str(name).map_err(|_| format!("unknown key `{name}`"))?;
+    let is_mouse_button = (KeyCode::BTN_LEFT.0..=KeyCode::BTN_TASK.0).contains(&key.0);
+    if is_mouse_button || name.starts_with("KEY_") && key != KeyCode::KEY_RESERVED {
+        Ok(key)
+    } else {
+        Err(format!("`{name}` is not a key or mouse button"))
+    }
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let raw: RawConfig = toml::from_str(text)?;
+        let default = match raw.default {
+            Some(profile) => profile,
+            None => toml::from_str::<RawConfig>(DEFAULT_CONFIG)?
+                .default
+                .expect("the built-in configuration has a default profile"),
+        };
+        if let Some(layout) = &raw.layout {
+            layout.validate()?;
+        }
+        Ok(Self {
+            settings: raw.settings.try_into()?,
+            layout: raw.layout,
+            apps: raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?,
+            default: Profile::new(default.functions, "the default profile")?,
+        })
+    }
+
+    pub fn profile_for(&self, window: &Window) -> &Profile {
+        let class = window.class.to_lowercase();
+        let executable = window.executable.to_lowercase();
+        let title = window.title.to_lowercase();
+        self.apps
+            .iter()
+            .find(|app| {
+                app.patterns.iter().any(|p| class.contains(p) || executable.contains(p))
+                    || app.titles.iter().any(|t| title.contains(t))
+            })
+            .map_or(&self.default, |app| &app.profile)
+    }
+
+    /// The configured layout, or the known one for this touchpad.
+    pub fn layout_for(&self, vendor: u16, product: u16) -> Option<Layout> {
+        self.layout
+            .or_else(|| KNOWN_TOUCHPADS.contains(&(vendor, product)).then_some(PROART_LAYOUT))
+    }
+}
+
+impl TryFrom<RawSettings> for Settings {
+    type Error = ConfigError;
+
+    fn try_from(raw: RawSettings) -> Result<Self, ConfigError> {
+        let idle_timeout = duration("idle_timeout", raw.idle_timeout)?;
+        let never = raw.idle_timeout == 0.0;
+        if !(1..=MAX_MENU_SLICES).contains(&raw.menu_slices) {
+            return invalid(format!("`menu_slices` must be between 1 and {MAX_MENU_SLICES}"));
+        }
+        Ok(Self {
+            activation_time: duration("activation_time", raw.activation_time)?,
+            idle_timeout: (!never).then_some(idle_timeout),
+            threshold: threshold(raw.threshold)?,
+            menu_slices: raw.menu_slices,
+        })
+    }
+}
+
+impl Layout {
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (name, value) in [
+            ("icon_width", self.icon_width),
+            ("icon_height", self.icon_height),
+            ("center_x", self.center_x),
+            ("center_y", self.center_y),
+            ("diameter", self.diameter),
+            ("button_diameter", self.button_diameter),
+        ] {
+            positive(name, value)?;
+        }
+        if self.button_diameter >= self.diameter {
+            return invalid("`button_diameter` must be smaller than `diameter`");
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<RawApp> for App {
+    type Error = ConfigError;
+
+    fn try_from(raw: RawApp) -> Result<Self, ConfigError> {
+        let mut all = raw.patterns.iter().chain(&raw.titles).peekable();
+        if all.peek().is_none() {
+            return invalid("an [[app]] entry needs `match` or `title`");
+        }
+        if all.any(|pattern| pattern.trim().is_empty()) {
+            return invalid(
+                "an [[app]] entry has an empty `match` or `title`, which would match every window",
+            );
+        }
+        let name = format!("app {:?}", raw.patterns.first().or(raw.titles.first()).unwrap());
+        let lowercase = |list: Vec<String>| list.iter().map(|p| p.trim().to_lowercase()).collect();
+        Ok(Self {
+            patterns: lowercase(raw.patterns),
+            titles: lowercase(raw.titles),
+            profile: Profile::new(raw.functions, &name)?,
+        })
+    }
+}
+
+impl Profile {
+    fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
+        if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
+            return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
+        }
+        let is_menu = functions.len() > 1;
+        let mut titles = HashSet::new();
+        for function in &functions {
+            let title = function.title.as_str();
+            if title.trim().is_empty() {
+                return invalid(format!("{owner} has a function without a title"));
+            }
+            if !titles.insert(title) {
+                return invalid(format!("{owner} has two functions called `{title}`"));
+            }
+            function
+                .validate(is_menu)
+                .or_else(|problem| invalid(format!("function `{title}` of {owner}: {problem}")))?;
+        }
+        Ok(Self { functions })
+    }
+}
+
+impl Function {
+    fn validate(&self, in_menu: bool) -> Result<(), ConfigError> {
+        if let Some(value) = self.threshold {
+            threshold(value)?;
+        }
+        let rotates = self.clockwise.is_some() || self.counterclockwise.is_some();
+        match (rotates, self.press.is_some()) {
+            (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
+            (true, true) if in_menu => invalid(
+                "in a menu a press opens the function, so it cannot have `press` as well as rotation",
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn threshold(degrees: f64) -> Result<f64, ConfigError> {
+    if (1.0..=360.0).contains(&degrees) {
+        Ok(degrees)
+    } else {
+        invalid(format!("`threshold` must be between 1 and 360 degrees, not {degrees}"))
+    }
+}
+
+fn positive(name: &str, value: f64) -> Result<f64, ConfigError> {
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        invalid(format!("`{name}` must be a number greater than 0, not {value}"))
+    }
+}
+
+fn duration(name: &str, seconds: f64) -> Result<Duration, ConfigError> {
+    // One year keeps later arithmetic on clock values far from overflow.
+    const MAX: f64 = 365.0 * 24.0 * 3600.0;
+    if (0.0..=MAX).contains(&seconds) {
+        Ok(Duration::from_secs_f64(seconds))
+    } else {
+        invalid(format!("`{name}` must be between 0 and {MAX} seconds, not {seconds}"))
+    }
+}

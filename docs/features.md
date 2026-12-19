@@ -1,0 +1,24 @@
+# Features
+
+Each stage is one OpenSpec change: spec, failing tests, implementation, independent review, archive.
+
+## First version: ProArt PX13 on KDE Plasma (Wayland)
+
+| Stage | Feature | What it gives the user | Status |
+|---|---|---|---|
+| 1 | Configuration | One TOML file for settings, touchpad layout and per-app functions, with built-in defaults | done |
+| 2 | Touch input | Reliable single-finger tracking; two-finger scrolling never triggers the dial | done |
+| 3 | Dial gestures | Corner hold turns the dial on and off, ring rotation, function menu, centre press, switch-off when idle | done |
+| 4 | Hardware | Finds the touchpad, switches the DialPad light, sends keys and scrolling | done |
+| 5 | KDE integration | Functions follow the active window; the pointer stays still while the dial is used | done |
+| 6 | Daemon | The `odial` command that ties it together, and the feed for the on-screen dial | done |
+| 7 | Installation | systemd user service and udev rules, so device access survives a reboot | done |
+
+## Later
+
+- Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)
+- Required co-activator key for the corner icon
+- Reloading the configuration without a restart
+- X11, GNOME, Sway, Hyprland and Niri
+- Checked layouts for other ASUS models, and I2C access where `hidraw` is missing
+- A native on-screen dial (until then the Python `dialpad_ui.py` can be used)

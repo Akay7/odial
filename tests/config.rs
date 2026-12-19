@@ -1,0 +1,291 @@
+use std::time::Duration;
+
+use evdev::KeyCode;
+use odial::config::{Action, Config, Function, Layout, Window};
+
+const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
+
+fn parse(text: &str) -> Config {
+    Config::parse(text).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn rejection(text: &str) -> String {
+    match Config::parse(text) {
+        Ok(_) => panic!("accepted:\n{text}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn action(toml: &str) -> Action {
+    let config = parse(&format!("[[default.function]]\ntitle = \"T\"\nclockwise = {toml}"));
+    config.default.functions[0].clockwise.clone().unwrap()
+}
+
+fn titles(config: &Config, window: &Window) -> Vec<String> {
+    let profile = config.profile_for(window);
+    profile.functions.iter().map(|f| f.title.clone()).collect()
+}
+
+#[test]
+fn empty_configuration_uses_defaults() {
+    let config = parse("");
+    assert_eq!(config.settings.activation_time, Duration::from_secs(1));
+    assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
+    assert_eq!(config.settings.threshold, 90.0);
+    assert_eq!(config.settings.menu_slices, 4);
+    assert_eq!(titles(&config, &Window::default()), ["Scroll", "Volume", "Brightness"]);
+    assert!(config.layout.is_none());
+}
+
+#[test]
+fn the_shipped_file_equals_the_built_in_defaults() {
+    let shipped = parse(include_str!("../config/default.toml"));
+    assert_eq!(shipped, parse(""));
+}
+
+#[test]
+fn one_changed_setting_keeps_the_others() {
+    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0");
+    assert_eq!(config.settings.activation_time, Duration::from_millis(500));
+    assert_eq!(config.settings.idle_timeout, None);
+    assert_eq!(config.settings.threshold, 90.0);
+}
+
+#[test]
+fn actions_are_read() {
+    assert_eq!(
+        action(r#"{ keys = ["KEY_LEFTCTRL", "KEY_Z"] }"#),
+        Action::Keys(vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Z])
+    );
+    assert_eq!(action("{ scroll = -2 }"), Action::Scroll(-2));
+    assert_eq!(action(r#"{ command = "true" }"#), Action::Command("true".into()));
+}
+
+#[test]
+fn bad_actions_are_rejected() {
+    let reject =
+        |toml: &str| rejection(&format!("[[default.function]]\ntitle = \"T\"\nclockwise = {toml}"));
+    assert!(reject(r#"{ keys = ["KEY_NOPE"] }"#).contains("KEY_NOPE"));
+    reject(r#"{ keys = ["KEY_A"], command = "true" }"#);
+    reject("{ keys = [] }");
+    reject("{ scroll = 0 }");
+    reject(r#"{ command = " " }"#);
+    reject("{}");
+}
+
+const APPS: &str = r#"
+[[app]]
+match = ["Code"]
+[[app.function]]
+title = "Undo"
+press = { scroll = 1 }
+
+[[app]]
+match = ["firefox"]
+title = ["YouTube"]
+[[app.function]]
+title = "Seek"
+press = { scroll = 1 }
+
+[[app]]
+match = ["code"]
+[[app.function]]
+title = "Never"
+press = { scroll = 1 }
+"#;
+
+#[test]
+fn first_matching_app_wins_ignoring_case() {
+    let config = parse(APPS);
+    let by_executable = Window { executable: "/usr/share/code/code".into(), ..Default::default() };
+    let by_class = Window { class: "org.mozilla.Firefox".into(), ..Default::default() };
+    let by_title = Window { title: "Cats - YOUTUBE".into(), ..Default::default() };
+    assert_eq!(titles(&config, &by_executable), ["Undo"]);
+    assert_eq!(titles(&config, &by_class), ["Seek"]);
+    assert_eq!(titles(&config, &by_title), ["Seek"]);
+}
+
+#[test]
+fn a_title_does_not_match_a_class_pattern() {
+    let config = parse(APPS);
+    let terminal =
+        Window { class: "konsole".into(), title: "man firefox".into(), ..Default::default() };
+    assert_eq!(titles(&config, &terminal), ["Scroll", "Volume", "Brightness"]);
+}
+
+#[test]
+fn layout_comes_from_the_touchpad_unless_configured() {
+    let known = parse("").layout_for(0x2808, 0x0357).unwrap();
+    let proart = Layout {
+        icon_width: 250.0,
+        icon_height: 250.0,
+        center_x: 586.0,
+        center_y: 573.0,
+        diameter: 919.0,
+        button_diameter: 364.0,
+    };
+    assert_eq!(known, proart);
+    for (vendor, product) in
+        [(0x2808, 0x0220), (0x2808, 0x0234), (0x093a, 0x3013), (0x093a, 0x3014)]
+    {
+        assert_eq!(parse("").layout_for(vendor, product), Some(proart));
+    }
+    assert!(parse("").layout_for(0x1234, 0x5678).is_none());
+    let custom = parse(PROART).layout_for(0x2808, 0x0357).unwrap();
+    assert_eq!(custom.center_x, 100.0);
+    assert!(parse(PROART).layout_for(0x1234, 0x5678).is_some());
+}
+
+#[test]
+fn impossible_settings_are_rejected() {
+    assert!(rejection("[settings]\nactivation_tme = 1").contains("activation_tme"));
+    for setting in [
+        "threshold = 0",
+        "threshold = nan",
+        "threshold = inf",
+        "activation_time = -1",
+        "activation_time = nan",
+        "idle_timeout = -1",
+        "idle_timeout = 1e300",
+        "menu_slices = 0",
+        "menu_slices = 1000",
+    ] {
+        rejection(&format!("[settings]\n{setting}"));
+    }
+}
+
+#[test]
+fn impossible_layouts_are_rejected() {
+    rejection(&PROART.replace("button_diameter = 30", "button_diameter = 90"));
+    rejection(&PROART.replace("\ndiameter = 90", "\ndiameter = -90"));
+    rejection(&PROART.replace("center_x = 100", "center_x = nan"));
+    rejection(&PROART.replace("icon_width = 1\n", ""));
+}
+
+#[test]
+fn impossible_functions_are_rejected() {
+    let function =
+        |title: &str, body: &str| format!("[[default.function]]\ntitle = \"{title}\"\n{body}\n");
+    assert!(rejection(&function("Lonely", "")).contains("Lonely"));
+    rejection(&function("", "press = { scroll = 1 }"));
+    rejection(&function("T", "press = { scroll = 1 }\nthreshold = 0"));
+    let press = function("Same", "press = { scroll = 1 }");
+    assert!(rejection(&format!("{press}{press}")).contains("Same"));
+    rejection("[default]\nfunction = []");
+}
+
+#[test]
+fn rotation_and_press_together_only_work_outside_a_menu() {
+    let both = "[[default.function]]\ntitle = \"Both\"\nclockwise = { scroll = 1 }\npress = { scroll = 1 }\n";
+    parse(both);
+    let other = "[[default.function]]\ntitle = \"Other\"\npress = { scroll = 1 }\n";
+    assert!(rejection(&format!("{both}{other}")).contains("Both"));
+}
+
+#[test]
+fn impossible_apps_are_rejected() {
+    let function = "[[app.function]]\ntitle = \"T\"\npress = { scroll = 1 }\n";
+    rejection(&format!("[[app]]\n{function}"));
+    rejection(&format!("[[app]]\nmatch = [\"\"]\n{function}"));
+    rejection("[[app]]\nmatch = [\"code\"]\n");
+}
+
+#[test]
+fn every_part_of_a_function_is_kept() {
+    let config = parse(
+        r#"
+        [[default.function]]
+        title = "All"
+        icon = "/icon.svg"
+        threshold = 12.5
+        clockwise = { scroll = 1 }
+        counterclockwise = { scroll = -1 }
+        press = { command = "true" }
+        value = "echo 5"
+        unit = "%"
+        "#,
+    );
+    let expected = Function {
+        title: "All".into(),
+        icon: Some("/icon.svg".into()),
+        threshold: Some(12.5),
+        clockwise: Some(Action::Scroll(1)),
+        counterclockwise: Some(Action::Scroll(-1)),
+        press: Some(Action::Command("true".into())),
+        value: Some("echo 5".into()),
+        unit: Some("%".into()),
+    };
+    assert_eq!(config.default.functions, [expected]);
+}
+
+#[test]
+fn default_rotation_matches_the_python_driver() {
+    let scroll = &parse("").default.functions[0];
+    assert_eq!(scroll.clockwise, Some(Action::Scroll(1)));
+    assert_eq!(scroll.counterclockwise, Some(Action::Scroll(-1)));
+}
+
+#[test]
+fn unknown_fields_are_rejected_everywhere() {
+    let function = "title = \"T\"\npress = { scroll = 1 }\n";
+    for text in [
+        "oops = 1\n".to_string(),
+        format!("{PROART}oops = 1\n"),
+        format!("[default]\noops = 1\n[[default.function]]\n{function}"),
+        format!("[[default.function]]\n{function}oops = 1\n"),
+        "[[default.function]]\ntitle = \"T\"\npress = { scroll = 1, oops = 1 }\n".to_string(),
+        format!("[[app]]\nmatch = [\"a\"]\noops = 1\n[[app.function]]\n{function}"),
+    ] {
+        assert!(rejection(&text).contains("oops"), "{text}");
+    }
+}
+
+#[test]
+fn every_layout_value_is_checked() {
+    for line in PROART.lines().skip(1) {
+        let name = line.split(" = ").next().unwrap();
+        let text = PROART.replace(&format!("\n{line}"), &format!("\n{name} = 0"));
+        assert!(rejection(&text).contains(name), "{text}");
+    }
+}
+
+#[test]
+fn extreme_values_are_rejected() {
+    for threshold in ["0.5", "361", "1e300", "1e-300"] {
+        rejection(&format!("[settings]\nthreshold = {threshold}"));
+        let function = format!("title = \"T\"\npress = {{ scroll = 1 }}\nthreshold = {threshold}");
+        let message =
+            rejection(&format!("[[app]]\nmatch = [\"kate\"]\n[[app.function]]\n{function}"));
+        assert!(message.contains("kate") && message.contains("`T`"), "{message}");
+    }
+    for steps in ["101", "-101", "2147483647"] {
+        rejection(&format!("[[default.function]]\ntitle = \"T\"\npress = {{ scroll = {steps} }}"));
+    }
+    let many: String = (0..37)
+        .map(|i| format!("[[default.function]]\ntitle = \"{i}\"\npress = {{ scroll = 1 }}\n"))
+        .collect();
+    rejection(&many);
+}
+
+#[test]
+fn only_keys_and_mouse_buttons_can_be_sent() {
+    assert_eq!(action(r#"{ keys = ["BTN_MIDDLE"] }"#), Action::Keys(vec![KeyCode::BTN_MIDDLE]));
+    for key in ["BTN_TOOL_FINGER", "BTN_TOUCH", "BTN_SOUTH", "KEY_RESERVED"] {
+        let text = format!("[[default.function]]\ntitle = \"T\"\npress = {{ keys = [\"{key}\"] }}");
+        assert!(rejection(&text).contains(key));
+    }
+}
+
+#[test]
+fn patterns_are_trimmed_and_executables_ignore_case() {
+    let config = parse(
+        "[[app]]\nmatch = [\" code \"]\n[[app.function]]\ntitle = \"T\"\npress = { scroll = 1 }",
+    );
+    let window = Window { executable: "/opt/Code/CODE".into(), ..Default::default() };
+    assert_eq!(titles(&config, &window), ["T"]);
+}
+
+#[test]
+fn a_tiny_idle_timeout_is_not_never() {
+    assert!(parse("[settings]\nidle_timeout = 1e-10").settings.idle_timeout.is_some());
+}

@@ -1,0 +1,265 @@
+//! KDE Plasma: the active window, and keeping the pointer still.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use std::{fs, io};
+
+use tokio::sync::watch;
+use tracing::warn;
+use zbus::connection::Builder;
+use zbus::fdo::RequestNameFlags;
+use zbus::proxy::CacheProperties;
+use zbus::{Connection, interface, proxy};
+
+use crate::config::Window;
+
+pub const BUS_NAME: &str = "org.odial.Daemon";
+const SCRIPT_NAME: &str = "odial-active-window";
+const WINDOW_PATH: &str = "/org/odial/ActiveWindow";
+
+/// Runs inside KWin. Everything is sent as text because `callDBus` turns numbers into doubles.
+const SCRIPT: &str = r#"
+let current = null;
+function report() {
+    callDBus("org.odial.Daemon", "/org/odial/ActiveWindow", "org.odial.ActiveWindow", "Update",
+             current ? String(current.caption || "") : "",
+             current ? String(current.pid || 0) : "0",
+             current ? String(current.resourceClass || "") : "");
+}
+function activated(window) {
+    if (current) {
+        try { current.captionChanged.disconnect(report); } catch (error) {}
+    }
+    current = window;
+    if (window) {
+        window.captionChanged.connect(report);
+    }
+    report();
+}
+workspace.windowActivated.connect(activated);
+activated(workspace.activeWindow);
+"#;
+
+/// A KWin that hangs must not hang odial.
+const CALL_TIMEOUT: Duration = Duration::from_secs(2);
+const SCRIPT_RETRY_DELAY: Duration = Duration::from_secs(2);
+const RETRY_DELAY: Duration = Duration::from_millis(250);
+/// How often to try to give the touchpad back when the driver stops.
+const LAST_TRIES: u32 = 10;
+
+#[proxy(
+    interface = "org.kde.kwin.Scripting",
+    default_service = "org.kde.KWin",
+    default_path = "/Scripting"
+)]
+trait Scripting {
+    #[zbus(name = "loadScript")]
+    fn load_script(&self, path: &str, name: &str) -> zbus::Result<i32>;
+    #[zbus(name = "unloadScript")]
+    fn unload_script(&self, name: &str) -> zbus::Result<bool>;
+    /// Runs every loaded script that is not running yet.
+    #[zbus(name = "start")]
+    fn start(&self) -> zbus::Result<()>;
+}
+
+#[proxy(interface = "org.kde.KWin.InputDevice", default_service = "org.kde.KWin")]
+trait InputDevice {
+    #[zbus(property, name = "enabled")]
+    fn enabled(&self) -> zbus::Result<bool>;
+    #[zbus(property, name = "enabled")]
+    fn set_enabled(&self, enabled: bool) -> zbus::Result<()>;
+}
+
+struct ActiveWindow(watch::Sender<Window>);
+
+// Not spawned, so that reports are handled in the order they arrive.
+#[interface(name = "org.odial.ActiveWindow", spawn = false)]
+impl ActiveWindow {
+    fn update(&self, caption: String, pid: &str, class: String) {
+        let window = Window { class, executable: executable(pid), title: caption };
+        self.0.send_if_modified(|current| {
+            let changed = *current != window;
+            *current = window;
+            changed
+        });
+    }
+}
+
+/// The path of a process's executable, or nothing if it is gone or not ours to see.
+fn executable(pid: &str) -> String {
+    match pid.parse::<u32>() {
+        Ok(pid) => fs::read_link(format!("/proc/{pid}/exe"))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Connects to D-Bus and offers the interface that the KWin script reports to.
+///
+/// The interface is part of the builder because `zbus` would otherwise start to listen a
+/// moment later, and could miss the first report.
+pub async fn connect(builder: Builder<'_>) -> zbus::Result<(Connection, watch::Receiver<Window>)> {
+    let (sender, receiver) = watch::channel(Window::default());
+    let connection = builder
+        .serve_at(WINDOW_PATH, ActiveWindow(sender))
+        .method_timeout(CALL_TIMEOUT)
+        .build()
+        .await?;
+    Ok((connection, receiver))
+}
+
+/// Takes odial's name on the bus. Fails with `NameTaken` if another instance has it.
+pub async fn claim_name(connection: &Connection) -> zbus::Result<()> {
+    // By default, `zbus` would take the name away from the other instance.
+    let flags = RequestNameFlags::DO_NOT_QUEUE;
+    connection.request_name_with_flags(BUS_NAME, flags).await.map(drop)
+}
+
+/// Writes the KWin script to `path` and starts it, replacing one left by an earlier run.
+pub async fn load_script(connection: &Connection, path: &Path) -> zbus::Result<()> {
+    fs::write(path, SCRIPT)?;
+    let scripting = ScriptingProxy::new(connection).await?;
+    scripting.unload_script(SCRIPT_NAME).await?;
+    let id = scripting.load_script(&path.to_string_lossy(), SCRIPT_NAME).await?;
+    if id < 0 {
+        return Err(zbus::Error::Failure("KWin refused the window script".into()));
+    }
+    // Not `run` on `/Scripting/Script{id}`: KWin reuses ids, so that can be another script.
+    scripting.start().await
+}
+
+pub async fn unload_script(connection: &Connection, path: &Path) -> zbus::Result<()> {
+    let unloaded = ScriptingProxy::new(connection).await?.unload_script(SCRIPT_NAME).await;
+    remove_if_present(path)?;
+    unloaded.map(drop)
+}
+
+/// Loads the script now and whenever KWin starts again. Never returns.
+pub async fn keep_script_loaded(connection: &Connection, path: &Path) -> zbus::Result<()> {
+    use futures_util::StreamExt;
+
+    let scripting = ScriptingProxy::new(connection).await?;
+    let mut owners = scripting.inner().receive_owner_changed().await?;
+    let mut warned = false;
+    loop {
+        let loaded = load_script(connection, path).await;
+        if let Err(error) = &loaded
+            && !std::mem::replace(&mut warned, true)
+        {
+            warn!("cannot follow the active window yet, using the default functions: {error}");
+        }
+        // Wait until KWin has a new owner; `None` means that it went away.
+        let restarted = async {
+            while owners.next().await.ok_or(zbus::Error::InterfaceNotFound)?.is_none() {}
+            zbus::Result::Ok(())
+        };
+        match loaded {
+            Ok(()) => {
+                warned = false;
+                restarted.await?;
+            }
+            Err(_) => {
+                if let Ok(result) = tokio::time::timeout(SCRIPT_RETRY_DELAY, restarted).await {
+                    result?;
+                }
+            }
+        }
+    }
+}
+
+/// Keeps the pointer still by switching the touchpad off in KWin. odial reads the touchpad
+/// itself, so it still sees the touches.
+pub struct PointerHold {
+    device: InputDeviceProxy<'static>,
+    /// Exists while we have the touchpad switched off. KWin saves that setting, so without
+    /// this record a crash could cost the user the touchpad even after a reboot.
+    marker: PathBuf,
+    /// The touchpad is off because of us, or may be.
+    held: bool,
+    /// The marker exists. It can outlive `held` if removing it fails.
+    marked: bool,
+}
+
+impl PointerHold {
+    /// `event` is the touchpad's input device, such as `/dev/input/event13`.
+    pub async fn new(connection: &Connection, event: &Path, marker: PathBuf) -> zbus::Result<Self> {
+        let name = event.file_name().unwrap_or_default().to_string_lossy();
+        let device = InputDeviceProxy::builder(connection)
+            .path(format!("/org/kde/KWin/InputDevice/{name}"))
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        Ok(Self { device, marker, held: false, marked: false })
+    }
+
+    /// Gives the touchpad back if an earlier run died while holding it.
+    pub async fn recover(&mut self) -> zbus::Result<()> {
+        self.marked = self.marker.try_exists()?;
+        self.held = self.marked;
+        self.set(false).await
+    }
+
+    pub async fn set(&mut self, hold: bool) -> zbus::Result<()> {
+        if hold && !self.held {
+            if !self.device.enabled().await? {
+                // The user switched the touchpad off, so it is not ours to switch on later.
+                return Ok(());
+            }
+            if let Some(directory) = self.marker.parent() {
+                fs::create_dir_all(directory)?;
+            }
+            fs::write(&self.marker, "")?;
+            self.marked = true;
+            // From here on it may be off, even if the call fails without an answer.
+            self.held = true;
+            self.device.set_enabled(false).await?;
+        } else if !hold {
+            if self.held {
+                self.device.set_enabled(true).await?;
+                self.held = false;
+            }
+            if self.marked {
+                remove_if_present(&self.marker)?;
+                self.marked = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// Does what was last requested until the sender is gone, then releases the touchpad.
+    pub async fn follow(mut self, mut wanted: watch::Receiver<bool>) {
+        loop {
+            let hold = *wanted.borrow_and_update();
+            let changed = match self.set(hold).await {
+                Ok(()) => wanted.changed().await,
+                Err(error) if hold => {
+                    warn!("cannot hold the pointer: {error}");
+                    wanted.changed().await
+                }
+                Err(error) => {
+                    warn!("cannot give the touchpad back completely, trying again: {error}");
+                    let retry = tokio::time::timeout(RETRY_DELAY, wanted.changed()).await;
+                    retry.unwrap_or(Ok(()))
+                }
+            };
+            if changed.is_err() {
+                break;
+            }
+        }
+        for _ in 0..LAST_TRIES {
+            match self.set(false).await {
+                Ok(()) => return,
+                Err(error) => warn!("cannot give the touchpad back completely: {error}"),
+            }
+            tokio::time::sleep(RETRY_DELAY).await;
+        }
+    }
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}

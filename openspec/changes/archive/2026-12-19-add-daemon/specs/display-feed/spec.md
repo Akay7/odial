@@ -1,0 +1,55 @@
+# Spec Delta
+
+## Purpose
+
+Lets a separate program draw the dial on the screen. The messages are those that `dialpad_ui.py` of the Python project understands.
+
+## ADDED Requirements
+
+### Requirement: Messages
+The system SHALL describe the complete picture in each JSON datagram to `/tmp/dialpad.sock`: whether the dial is on, and the menu, the open function or the pressed centre. A message SHALL fit the display's 1024-byte buffer and SHALL contain `}` only at its end.
+
+#### Scenario: Menu
+- **WHEN** the dial shows a menu of 3 functions on 4 slices with the second selected
+- **THEN** the message has 4 titles and 4 icons, the last ones empty, and the second title as the selection
+
+#### Scenario: Centre released
+- **WHEN** the centre is released
+- **THEN** the menu or function shown before the press is sent again
+
+#### Scenario: Large menu
+- **WHEN** a menu has too many or too long titles for one message
+- **THEN** icons are left out and titles are shortened, and the selection can still be found
+
+### Requirement: Pace
+The system SHALL send at most one message every 50 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
+
+#### Scenario: Fast rotation
+- **WHEN** many steps happen within 50 milliseconds
+- **THEN** one message shows the result
+
+#### Scenario: Display stalls
+- **WHEN** the display stops reading for a while and the dial switches off meanwhile
+- **THEN** the dial keeps working, and the display learns that it is off once it reads again
+
+#### Scenario: Driver stops
+- **WHEN** the driver stops
+- **THEN** the display is told that the dial is off
+
+### Requirement: Current values
+If the open function has a value command, the message SHALL contain its output and the function's unit. A command that takes longer than half a second SHALL be stopped with everything it started.
+
+#### Scenario: Volume
+- **WHEN** the volume function is turned and its command prints 40
+- **THEN** the display receives the value 40 with the unit %
+
+#### Scenario: Command fails or hangs
+- **WHEN** the value command fails or takes too long
+- **THEN** the message is sent without a value
+
+### Requirement: No display
+The system SHALL work without a display program and SHALL NOT run value commands for it.
+
+#### Scenario: Nobody listens
+- **WHEN** no program listens, even if one has left its socket behind
+- **THEN** the dial works and no value command runs
