@@ -17,7 +17,7 @@ Install it with `npm install -g @fission-ai/openspec`.
 
 ## Workflow
 
-`docs/features.md` lists the features and the stage order. Implement them one at a time, one OpenSpec change per stage:
+`docs/features.md` lists the features and the stage order. Implement them one at a time, one OpenSpec change per stage. Every other change of behaviour, however small, gets its own OpenSpec change too, with the same steps:
 
 1. Write the proposal, spec, design (when there are real decisions) and tasks, then validate them.
 2. Follow TDD: write the tests, run them and see them fail, then implement.

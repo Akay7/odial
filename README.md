@@ -65,7 +65,7 @@ Your other programs can still start odial or change your odial configuration, as
 
 1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
 2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
-3. Press the centre to open the function, then turn.
+3. Press the centre to open the function, then turn. If no function is highlighted, the menu stays as it is.
 4. Press the centre again to close the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.

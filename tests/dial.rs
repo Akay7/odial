@@ -566,26 +566,26 @@ fn functions_without_a_threshold_use_the_setting() {
 }
 
 #[test]
-fn pressing_a_press_function_runs_it_and_closes_the_dial() {
+fn pressing_a_press_function_runs_it_and_keeps_the_menu() {
     let mut rig = Rig::on(MENU);
     rig.down(at(200.0));
     rig.up();
-    let effects = rig.press();
-    assert_eq!((scrolls(&effects), closes(&effects)), (vec![3], true));
-    let effects = rig.press();
-    assert_eq!(
-        (scrolls(&effects), views(&effects)),
-        (vec![], vec![(None, None)]),
-        "it opens again"
-    );
+    for _ in 0..2 {
+        let effects = rig.press();
+        assert_eq!((scrolls(&effects), closes(&effects)), (vec![3], false));
+        assert_eq!(views(&effects), [], "still the same menu");
+    }
 }
 
 #[test]
-fn pressing_without_a_selection_only_closes() {
+fn pressing_without_a_selection_does_nothing() {
     let mut rig = Rig::open(MENU);
-    let effects = rig.press();
-    assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![]));
-    assert!(closes(&effects));
+    for _ in 0..2 {
+        let effects = rig.press();
+        assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![]));
+        assert!(!closes(&effects));
+    }
+    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)], "the menu goes on");
 }
 
 #[test]
@@ -652,10 +652,9 @@ fn pressing_the_centre_opens_the_dial() {
     assert_eq!(rig.down(BUTTON), [Effect::HoldPointer(true)], "not before the finger lifts");
     let opened = Effect::Feedback(Feedback::View { selected: None, active: None });
     assert_eq!(rig.up(), [opened, Effect::HoldPointer(false)]);
-    // Nothing is highlighted yet, so the next press closes it again.
-    assert!(closes(&rig.press()));
-    // Pick, open, use and close, all after opening with the centre.
-    rig.press();
+    // Nothing is highlighted yet, so the next press changes nothing.
+    assert!(!closes(&rig.press()));
+    // Pick, open, use and close.
     assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
     rig.up();
     assert_eq!(views(&rig.press()), [(Some(0), Some(0))]);

@@ -313,25 +313,26 @@ impl Dial {
         self.release_pointer(effects);
     }
 
-    /// Opens the dial, and then the selected function. If there is nothing to open, runs the
-    /// press action, if there is one, and closes the dial.
+    /// Opens the dial, then the selected function, and then closes the dial. In the menu it
+    /// never closes: the press may have come too early.
     fn press(&mut self, effects: &mut Vec<Effect>) {
         if !std::mem::replace(&mut self.shown, true) {
             effects.push(self.view());
             return;
         }
-        if self.opened.is_none()
-            && let Some(index) = self.active().or(self.selected)
-        {
+        let in_menu = self.is_menu() && self.opened.is_none();
+        let pressed = if in_menu { self.selected } else { self.active() };
+        if let Some(index) = pressed {
             if let Some(action) = &self.profile.functions[index].press {
                 effects.push(Effect::Run(action.clone()));
-            } else if self.is_menu() {
+            } else if in_menu {
                 self.opened = Some(index);
                 effects.push(self.view());
-                return;
             }
         }
-        self.close(effects);
+        if !in_menu {
+            self.close(effects);
+        }
     }
 
     /// Follows the finger on the ring: picks from the menu or collects rotation.
