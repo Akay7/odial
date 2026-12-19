@@ -19,6 +19,7 @@ You need Rust 1.89 or newer. If you use `asus-dialpad-driver`, stop it and disab
 
 ```sh
 cargo build --release
+cargo build --release -p odial-display
 
 # The group that may open the touchpad, its light and the virtual input device
 sudo groupadd --force --system odial
@@ -28,20 +29,23 @@ echo uinput | sudo tee /etc/modules-load.d/odial.conf
 # The program, which gets that group when it starts
 sudo install -D --owner=root --group=odial --mode=2755 target/release/odial /usr/local/bin/odial
 
-# Start it when someone logs in
-sudo install -Dm644 dist/odial.service /etc/systemd/user/odial.service
-sudo systemctl --global enable odial
+# The dial on the screen, which needs no special rights
+sudo install -Dm755 target/release/odial-display /usr/local/bin/odial-display
+
+# Start both when someone logs in
+sudo install -Dm644 -t /etc/systemd/user dist/odial.service dist/odial-display.service
+sudo systemctl --global enable odial odial-display
 ```
 
 Then reboot. Do not skip that: access that was given to the devices before, by hand or by older rules, can stay until then.
 
 **Do not add anyone to the group `odial`.** It has no members on purpose: all programs of that account would get the access too.
 
-To update, build again, repeat the commands above and reboot, so that every account gets the new version. If only the program changed and you are the only one logged in, installing it and running `systemctl --user restart odial` is enough.
+To update, build again, repeat the commands above and reboot, so that every account gets the new version. If only the programs changed and you are the only one logged in, installing them and running `systemctl --user restart odial odial-display` is enough.
 
 ### Accounts
 
-- odial starts when an account logs in to its desktop. An account that does not want that runs `systemctl --user mask --now odial`, and can still start `odial` by hand like any other program.
+- odial starts when an account logs in to its desktop. An account that does not want that runs `systemctl --user mask --now odial odial-display`, and can still start `odial` by hand like any other program.
 - Each account has its own configuration, see "Configure". Without one, the defaults apply.
 - The dial belongs to whoever is at the screen. When you switch users, your odial pauses until you are back, so it does not react to someone else's touches.
 - The dial also works while your own screen is locked, including functions that start commands.
@@ -59,11 +63,12 @@ Your other programs can still start odial or change your odial configuration, as
 
 ## Use
 
-1. Hold a finger on the icon in the top right corner for a second. The dial lights up.
-2. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
-3. Press the centre to open it, then turn. Press the centre again to go back.
+1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
+2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
+3. Press the centre to open the function, then turn.
+4. Press the centre again to close the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
-Hold the corner icon again to switch the dial off. It also switches off after two minutes without a touch.
+Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
 ## Configure
 
@@ -88,27 +93,31 @@ counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
 Check the file and apply it:
 
 ```sh
-odial --check && systemctl --user restart odial
+odial --check && systemctl --user restart odial odial-display
 ```
 
 ## On-screen dial
 
-odial has no display of its own yet. It sends the messages that `dialpad_ui.py` from [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver) understands, so you can run that program beside it. It uses one fixed socket for the whole computer, so only one account at a time can have it.
+`odial-display` shows the menu, the open function and its value while the dial is on. It floats above the other windows, never takes the focus, and lets mouse clicks through. Choose its place in the `[display]` section of the configuration.
 
-Stop the Python driver (`dialpad.py`) before you start `dialpad_ui.py`: when it exits, it removes the socket that `dialpad_ui.py` listens on, and the dial no longer appears on the screen until you restart `dialpad_ui.py`.
+It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick.
+
+It replaces `dialpad_ui.py` of the Python project, which does not work with odial any more.
 
 ## If something is wrong
 
 - `journalctl --user -u odial` shows what odial is doing. For more detail, run `ODIAL_LOG=odial=debug odial` in a terminal after stopping the service. The installed odial never logs touches, because any program could read them that way.
 - **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l /usr/local/bin/odial` must start with `-rwxr-sr-x` and show `root odial`. Repeat the `sudo` commands above and reboot.
+- **Nothing appears on the screen:** `systemctl --user status odial-display` shows whether the display runs and why not.
 - **The touchpad stays off:** odial switches it off in KDE while you use the dial. Starting odial again switches it back on. You can also do it in System Settings → Mouse & Touchpad.
 
 ## Remove
 
 ```sh
-systemctl --user stop odial
-sudo systemctl --global disable odial
-sudo rm /usr/local/bin/odial /etc/systemd/user/odial.service
+systemctl --user stop odial odial-display
+sudo systemctl --global disable odial odial-display
+sudo rm /usr/local/bin/odial /usr/local/bin/odial-display
+sudo rm /etc/systemd/user/odial.service /etc/systemd/user/odial-display.service
 sudo rm /etc/udev/rules.d/70-odial.rules /etc/modules-load.d/odial.conf
 sudo groupdel odial
 ```

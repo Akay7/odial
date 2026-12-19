@@ -15,6 +15,9 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 7 | Installation | systemd user service and udev rules, so device access survives a reboot | done |
 | 8 | Device access | Only odial can open the devices, not every program of the user | done |
 | 9 | Several accounts | Every account can use the dial with its own configuration, and only whoever is at the screen controls it | done |
+| 10 | On-screen dial | `odial-display` shows the menu and values as an overlay, for every account, without Python | done |
+| 11 | Corner swipe | A swipe from the corner icon to the centre switches the dial, as on Windows | done |
+| 12 | Opening on touch | Switching on only lights the dial; it appears on the screen when touched, and the centre closes it | done |
 
 ## Later
 
@@ -23,4 +26,3 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 - Reloading the configuration without a restart
 - X11, GNOME, Sway, Hyprland and Niri
 - Checked layouts for other ASUS models, and I2C access where `hidraw` is missing
-- A native on-screen dial (until then the Python `dialpad_ui.py` can be used)

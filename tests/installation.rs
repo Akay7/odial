@@ -74,3 +74,25 @@ fn the_service_starts_with_plasma_and_restarts_when_that_can_help() {
     ];
     assert_eq!(lines(SERVICE), expected);
 }
+
+#[test]
+fn the_display_starts_with_wayland_sessions_and_has_no_extra_rights() {
+    let expected = [
+        "[Unit]",
+        "Description=On-screen dial for odial",
+        "ConditionEnvironment=WAYLAND_DISPLAY",
+        "PartOf=graphical-session.target",
+        "After=graphical-session.target",
+        "StartLimitIntervalSec=120",
+        "StartLimitBurst=20",
+        "[Service]",
+        "ExecStart=/usr/local/bin/odial-display",
+        "Restart=on-failure",
+        "RestartSec=3",
+        "RestartPreventExitStatus=2",
+        "NoNewPrivileges=yes",
+        "[Install]",
+        "WantedBy=graphical-session.target",
+    ];
+    assert_eq!(lines("dist/odial-display.service"), expected);
+}

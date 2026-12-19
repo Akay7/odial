@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use odial::config::{Config, Profile};
 use odial::dial::{Direction, Feedback};
-use odial::display::{self, Update};
+use odial::display::{self, MAX_MESSAGE, Update};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
@@ -56,6 +56,7 @@ impl Rig {
         let count = rig.dir.path().join("count").display().to_string();
         rig.send(Update::Profile(profile(&MENU.replace("$COUNT", &count))));
         rig.send(Update::Switch(true));
+        rig.view(None, None);
         rig
     }
 
@@ -78,7 +79,7 @@ impl Rig {
     }
 
     async fn raw(&self) -> Vec<u8> {
-        let mut buffer = [0; 4096];
+        let mut buffer = [0; 2 * MAX_MESSAGE];
         let receive = self.screen.as_ref().unwrap().recv(&mut buffer);
         let received = tokio::time::timeout(Duration::from_secs(10), receive).await;
         let length = received.expect("no message").unwrap();
@@ -96,12 +97,12 @@ fn listen(path: &Path) -> tokio::net::UnixDatagram {
     tokio::net::UnixDatagram::from_std(socket).unwrap()
 }
 
-fn menu(selected: Option<&str>) -> Value {
+fn menu(selected: Option<usize>) -> Value {
     json!({
         "enabled": true,
         "titles": ["Scroll", "Volume", "Broken", null],
         "icons": ["/scroll.svg", null, null, null],
-        "title": selected,
+        "selected": selected,
     })
 }
 
@@ -114,7 +115,7 @@ async fn switching_and_the_menu_are_shown() {
     let rig = Rig::new(true);
     assert_eq!(rig.shown().await, menu(None));
     rig.view(Some(1), None);
-    assert_eq!(rig.shown().await, menu(Some("Volume")));
+    assert_eq!(rig.shown().await, menu(Some(1)));
     rig.send(Update::Switch(false));
     assert_eq!(rig.shown().await, json!({"enabled": false}));
 }
@@ -124,11 +125,11 @@ async fn a_press_is_shown_and_then_the_view_again() {
     let rig = Rig::new(true);
     let pressed = |title| json!({"enabled": true, "input": "center", "value": 1, "title": title});
     rig.view(Some(0), None);
-    assert_eq!(rig.shown().await, menu(Some("Scroll")));
+    assert_eq!(rig.shown().await, menu(Some(0)));
     rig.send(Update::Feedback(Feedback::Press(true)));
     assert_eq!(rig.shown().await, pressed("Scroll"));
     rig.send(Update::Feedback(Feedback::Press(false)));
-    assert_eq!(rig.shown().await, menu(Some("Scroll")));
+    assert_eq!(rig.shown().await, menu(Some(0)));
     rig.view(None, Some(1));
     rig.shown().await;
     rig.send(Update::Feedback(Feedback::Press(true)));
@@ -162,7 +163,7 @@ async fn fast_rotation_shows_only_the_latest_state() {
         rig.step(1);
     }
     rig.view(Some(0), None);
-    assert_eq!(rig.shown().await, menu(Some("Scroll")));
+    assert_eq!(rig.shown().await, menu(Some(0)));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.value_runs(), 0, "a replaced state needs no value");
 }
@@ -246,19 +247,17 @@ async fn messages_fit_the_display() {
             format!(
                 "[[default.function]]\ntitle = \"{i} {{ü}} {}\"\npress = {{ scroll = 1 }}\n\
                  icon = \"/usr/share/icons/breeze/actions/22/some-long-icon-name.svg\"\n",
-                "x".repeat(i * 10)
+                "x".repeat(i * 100)
             )
         })
         .collect();
     rig.send(Update::Profile(profile(&functions)));
     rig.view(Some(35), None);
     let message = rig.raw().await;
-    assert!(message.len() <= 1024, "{} bytes", message.len());
-    // dialpad_ui.py takes everything up to the first brace as one message.
-    assert_eq!(message.iter().position(|byte| *byte == b'}'), Some(message.len() - 1));
+    assert!(message.len() <= MAX_MESSAGE, "{} bytes", message.len());
     let message: Value = serde_json::from_slice(&message).unwrap();
-    assert_eq!(message["titles"][35], message["title"], "still found as the selection");
-    assert!(message["title"].as_str().unwrap().starts_with("35"));
+    assert_eq!(message["selected"], 35);
+    assert!(message["titles"][35].as_str().unwrap().starts_with("35"));
 }
 
 #[tokio::test]
@@ -274,4 +273,45 @@ async fn another_users_display_gets_nothing() {
         feed.await.unwrap();
         assert_eq!(screen.try_recv(&mut [0; 1024]).is_ok(), expected);
     }
+}
+
+#[tokio::test]
+async fn a_closed_dial_is_not_shown() {
+    let rig = Rig::new(true);
+    rig.view(None, Some(1));
+    assert_eq!(rig.shown().await, function("Volume", Some("40"), Some("%")));
+    let runs = rig.value_runs();
+    rig.send(Update::Feedback(Feedback::Closed));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+    rig.send(Update::Switch(false));
+    rig.shown().await;
+    rig.send(Update::Switch(true));
+    assert_eq!(rig.shown().await, json!({"enabled": false}), "on, but not open yet");
+    assert_eq!(rig.value_runs(), runs);
+}
+
+#[tokio::test]
+async fn only_a_view_opens_the_display() {
+    let off = json!({"enabled": false});
+    let rig = Rig::new(true);
+    rig.shown().await;
+    // Without being closed first, as when the dial is switched by a gesture.
+    for on in [false, true] {
+        rig.send(Update::Switch(on));
+        assert_eq!(rig.shown().await, off);
+    }
+    rig.send(Update::Profile(profile(&MENU.replace("Broken", "Other"))));
+    assert_eq!(rig.shown().await, off);
+    for pressed in [true, false] {
+        rig.send(Update::Feedback(Feedback::Press(pressed)));
+        assert_eq!(rig.shown().await, off);
+    }
+    rig.step(0);
+    assert_eq!(rig.shown().await, off);
+    rig.view(None, None);
+    assert_ne!(rig.shown().await, off);
+    rig.send(Update::Switch(false));
+    assert_eq!(rig.shown().await, off);
+    rig.view(Some(0), None);
+    assert_eq!(rig.shown().await, off, "not while it is switched off");
 }

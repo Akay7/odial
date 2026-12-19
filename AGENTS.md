@@ -29,13 +29,18 @@ Install it with `npm install -g @fission-ai/openspec`.
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
+
+A test must stay harmless when the code it checks is broken: no input that never ends, such as `/dev/zero`. Run experiments with deliberately broken code under a memory limit: `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 <command>`.
+
+The tests of the pictures need at least one font on the system. What `display/src/overlay.rs` does can only be tried on a desktop.
 
 ## Design rules
 
 - Decision logic stays pure: no I/O, and time is passed in, so it can be tested without hardware.
 - The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks `session` before every effect; do not rely on an earlier answer.
 - Only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
+- The on-screen dial is a program of its own (`display/`), without extra rights. Nothing that draws, or reads fonts or icons, belongs into `odial`.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

@@ -125,7 +125,8 @@ impl Rig {
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
-            let dial = Dial::new(config.settings.clone(), LAYOUT, 4000.0, profile);
+            let dial =
+                Dial::new(config.settings.clone(), LAYOUT, Point { x: 4000.0, y: 2400.0 }, profile);
             let stop = async { drop(stopped.await) };
             daemon::operate(
                 &config,

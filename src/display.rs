@@ -1,4 +1,5 @@
-//! Tells an on-screen dial what to show, in the protocol of `dialpad_ui.py`.
+//! Tells the on-screen dial, `odial-display`, what to show. The messages come from
+//! `dialpad_ui.py` of the Python project.
 //!
 //! Every message describes the whole picture, so it does not matter if the display misses
 //! some or starts late, and only the newest state is worth sending.
@@ -22,11 +23,10 @@ use tracing::debug;
 use crate::config::{Function, Profile};
 use crate::dial::Feedback;
 
-pub const SOCKET: &str = "/tmp/dialpad.sock";
-
-/// The display reads one message in this time, and at most this many bytes of it.
+/// More pictures than one in this time would not be seen.
 const PACE: Duration = Duration::from_millis(50);
-const MAX_MESSAGE: usize = 1024;
+/// The longest message that the display reads.
+pub const MAX_MESSAGE: usize = 16 * 1024;
 /// Gives the desktop time to act on a step before the new value is read.
 const SETTLE_TIME: Duration = Duration::from_millis(50);
 const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -50,6 +50,7 @@ pub async fn feed(
         menu_slices,
         profile: None,
         on: false,
+        open: false,
         pressed: false,
         selected: None,
         active: None,
@@ -97,6 +98,8 @@ struct Screen {
     menu_slices: usize,
     profile: Option<Arc<Profile>>,
     on: bool,
+    /// Switched on alone does not show anything yet.
+    open: bool,
     pressed: bool,
     selected: Option<usize>,
     active: Option<usize>,
@@ -110,19 +113,24 @@ impl Screen {
                 self.selected = None;
                 self.active = None;
             }
-            Update::Switch(on) => self.on = on,
+            Update::Switch(on) => {
+                self.on = on;
+                self.open = false;
+            }
             Update::Feedback(Feedback::View { selected, active }) => {
+                self.open = true;
                 self.selected = selected;
                 self.active = active;
             }
             Update::Feedback(Feedback::Press(pressed)) => self.pressed = pressed,
+            Update::Feedback(Feedback::Closed) => self.open = false,
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
         }
     }
 
     async fn picture(&self) -> Value {
-        let Some(profile) = self.profile.as_ref().filter(|_| self.on) else {
+        let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
             return json!({"enabled": false});
         };
         let functions = &profile.functions;
@@ -148,30 +156,24 @@ impl Screen {
             "enabled": true,
             "titles": padded(|function| Some(&function.title)),
             "icons": padded(|function| function.icon.as_ref()),
-            "title": title(function(self.selected)),
+            "selected": self.selected,
         })
     }
 }
 
-/// Encodes a message so that `dialpad_ui.py` can read it: short enough for its buffer, and
-/// without a closing brace before the end, where it looks for one.
+/// Encodes a message and leaves out what does not fit.
 fn encode(mut message: Value) -> Vec<u8> {
-    let text = |message: &Value| {
-        let text = message.to_string();
-        // Other braces can only be inside strings.
-        format!("{}}}", text[..text.len() - 1].replace('}', "\\u007d"))
-    };
-    let mut encoded = text(&message);
+    let mut encoded = message.to_string();
     if encoded.len() > MAX_MESSAGE && message.get("icons").is_some() {
         message["icons"] = json!([]);
-        encoded = text(&message);
+        encoded = message.to_string();
     }
-    for length in [40, 20, 10, 4] {
+    for length in [100, 40, 20] {
         if encoded.len() <= MAX_MESSAGE {
             break;
         }
         shorten(&mut message, length);
-        encoded = text(&message);
+        encoded = message.to_string();
     }
     encoded.into_bytes()
 }

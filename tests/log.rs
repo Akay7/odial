@@ -68,7 +68,12 @@ async fn log_of_a_touch(filter: &str, hide_touches: bool) -> String {
     // Holding the icon for no time at all switches the dial on.
     let config = Config::parse("[settings]\nactivation_time = 0.0").unwrap();
     let layout = config.layout_for(0x2808, 0x0357, true).unwrap();
-    let dial = Dial::new(config.settings.clone(), layout, 4010.0, Arc::new(config.default.clone()));
+    let dial = Dial::new(
+        config.settings.clone(),
+        layout,
+        Point { x: 4010.0, y: 2443.0 },
+        Arc::new(config.default.clone()),
+    );
     let (icon, ring) = (Point { x: 3900.0, y: 100.0 }, Point { x: 586.0, y: 273.0 });
     let touches = vec![Touch::Down(icon), Touch::Up, Touch::Down(ring), Touch::Up];
     let (_windows, window) = watch::channel(Window::default());

@@ -1,0 +1,61 @@
+//! What odial tells the display. Every message describes the whole picture.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum View {
+    Off,
+    Menu { slices: Vec<Slice>, selected: Option<usize> },
+    Pressed { title: Option<String> },
+    Function { title: String, value: Option<String>, unit: Option<String> },
+}
+
+/// One part of the menu's ring.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Slice {
+    pub title: Option<String>,
+    pub icon: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Message {
+    Menu {
+        titles: Vec<Option<String>>,
+        /// Empty if they did not fit into the message.
+        icons: Vec<Option<String>>,
+        selected: Option<usize>,
+    },
+    Pressed {
+        #[serde(rename = "input")]
+        _input: String,
+        title: Option<String>,
+    },
+    Function {
+        title: String,
+        value: Option<String>,
+        unit: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    enabled: bool,
+}
+
+/// `None` if the message cannot be understood.
+pub fn parse(text: &[u8]) -> Option<View> {
+    if !serde_json::from_slice::<Switch>(text).ok()?.enabled {
+        return Some(View::Off);
+    }
+    Some(match serde_json::from_slice(text).ok()? {
+        Message::Menu { titles, icons, selected } => {
+            let icons = icons.into_iter().chain(std::iter::repeat(None));
+            let slices = titles.into_iter().zip(icons);
+            let slices = slices.map(|(title, icon)| Slice { title, icon }).collect();
+            View::Menu { slices, selected }
+        }
+        Message::Pressed { title, .. } => View::Pressed { title },
+        Message::Function { title, value, unit } => View::Function { title, value, unit },
+    })
+}

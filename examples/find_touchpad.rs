@@ -9,7 +9,7 @@ async fn main() -> std::io::Result<()> {
     let touchpad = find(Path::new(SYS_CLASS_INPUT))?;
     println!("{touchpad:#?}");
     if let Some(touchpad) = touchpad {
-        println!("width: {}", TouchReader::new(open(&touchpad.event)?)?.width());
+        println!("{:?}", TouchReader::new(open(&touchpad.event)?)?.far_corner());
     }
     Ok(())
 }

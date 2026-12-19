@@ -4,6 +4,7 @@ pub mod config;
 pub mod daemon;
 pub mod dial;
 pub mod display;
+pub mod files;
 pub mod kde;
 pub mod light;
 pub mod log;

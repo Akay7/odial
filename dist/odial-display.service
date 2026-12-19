@@ -1,0 +1,18 @@
+[Unit]
+Description=On-screen dial for odial
+ConditionEnvironment=WAYLAND_DISPLAY
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=20
+
+[Service]
+ExecStart=/usr/local/bin/odial-display
+Restart=on-failure
+RestartSec=3
+# Problems that only the user can fix, such as an invalid configuration
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

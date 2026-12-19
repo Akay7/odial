@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use evdev::KeyCode;
-use odial::config::{Action, Config, Function, Layout, Window};
+use odial::config::{Action, Config, Display, Function, Layout, Position, Window};
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
 
@@ -33,6 +33,8 @@ fn empty_configuration_uses_defaults() {
     assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
     assert_eq!(config.settings.threshold, 90.0);
     assert_eq!(config.settings.menu_slices, 4);
+    assert!(config.settings.swipe);
+    assert!(!parse("[settings]\nswipe = false").settings.swipe);
     assert_eq!(titles(&config, &Window::default()), ["Scroll", "Volume", "Brightness"]);
     assert!(config.layout.is_none());
 }
@@ -297,4 +299,26 @@ fn patterns_are_trimmed_and_executables_ignore_case() {
 #[test]
 fn a_tiny_idle_timeout_is_not_never() {
     assert!(parse("[settings]\nidle_timeout = 1e-10").settings.idle_timeout.is_some());
+}
+
+#[test]
+fn the_display_can_be_placed() {
+    assert_eq!(parse("").display, Display { position: Position::Center, margin: 40 });
+    let corner = parse("[display]\nposition = \"bottom-right\"\nmargin = 8").display;
+    assert_eq!(corner, Display { position: Position::BottomRight, margin: 8 });
+    for (name, position) in [
+        ("top", Position::Top),
+        ("bottom", Position::Bottom),
+        ("left", Position::Left),
+        ("right", Position::Right),
+        ("top-left", Position::TopLeft),
+        ("top-right", Position::TopRight),
+        ("bottom-left", Position::BottomLeft),
+    ] {
+        assert_eq!(parse(&format!("[display]\nposition = \"{name}\"")).display.position, position);
+    }
+    for bad in ["position = \"middle\"", "margin = -1", "margin = 1001", "size = 3"] {
+        let error = Config::parse(&format!("[display]\n{bad}")).unwrap_err().to_string();
+        assert!(error.contains(bad.split(' ').next().unwrap()), "{error}");
+    }
 }

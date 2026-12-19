@@ -1,3 +1,6 @@
+[workspace]
+members = ["display"]
+
 [package]
 name = "odial"
 version = "0.1.0"

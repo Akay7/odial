@@ -2,16 +2,16 @@
 
 ## Purpose
 
-Lets a separate program draw the dial on the screen. The messages are those that `dialpad_ui.py` of the Python project understands.
+Tells `odial-display`, a separate program, what to draw on the screen.
 
 ## Requirements
 
 ### Requirement: Messages
-The system SHALL describe the complete picture in each JSON datagram to `/tmp/dialpad.sock`: whether the dial is on, and the menu, the open function or the pressed centre. A message SHALL fit the display's 1024-byte buffer and SHALL contain `}` only at its end.
+The system SHALL describe the complete picture in each JSON datagram to `odial-display.sock` in the user's runtime directory: whether the dial is on, and the menu, the open function or the pressed centre. A selection SHALL be sent as its number. A message SHALL NOT be longer than 16 KiB.
 
 #### Scenario: Menu
 - **WHEN** the dial shows a menu of 3 functions on 4 slices with the second selected
-- **THEN** the message has 4 titles and 4 icons, the last ones empty, and the second title as the selection
+- **THEN** the message has 4 titles and 4 icons, the last ones empty, and the second as the selection
 
 #### Scenario: Centre released
 - **WHEN** the centre is released
@@ -19,7 +19,11 @@ The system SHALL describe the complete picture in each JSON datagram to `/tmp/di
 
 #### Scenario: Large menu
 - **WHEN** a menu has too many or too long titles for one message
-- **THEN** icons are left out and titles are shortened, and the selection can still be found
+- **THEN** icons are left out and titles are shortened, and the display still shows the right selection, even if titles have become equal
+
+#### Scenario: Two accounts
+- **WHEN** two accounts are logged in and each has a display
+- **THEN** each odial reaches the display of its own account
 
 ### Requirement: Pace
 The system SHALL send at most one message every 50 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
@@ -60,3 +64,10 @@ The system SHALL only send messages to a socket that belongs to its own user.
 #### Scenario: Another account's display
 - **WHEN** the socket belongs to another user
 - **THEN** nothing is sent, and the dial works as without a display
+
+### Requirement: Closed dial
+While the dial is switched on but closed, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
+
+#### Scenario: Switched on
+- **WHEN** the dial is switched on
+- **THEN** nothing appears on the screen until the dial opens

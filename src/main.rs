@@ -1,4 +1,3 @@
-use std::env;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use odial::config::{Config, Profile, Window};
 use odial::daemon::{self, Machine};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
+use odial::files;
 use odial::kde::{self, PointerHold};
 use odial::light::Light;
 use odial::log;
@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     let filter = EnvFilter::try_from_env("ODIAL_LOG").unwrap_or_else(|_| "odial=info".into());
     log::subscriber(filter, granted, io::stderr).init();
 
-    let config = match load_config(arguments.config) {
+    let config = match files::load_config(arguments.config.as_deref()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("odial: {error:#}");
@@ -134,28 +134,6 @@ impl Devices {
             touchpad,
         })
     }
-}
-
-/// Reads the named file, or the user's file if there is one, or else uses the defaults.
-fn load_config(named: Option<PathBuf>) -> anyhow::Result<Config> {
-    let (path, required) = match named {
-        Some(path) => (path, true),
-        None => (user_directory("XDG_CONFIG_HOME", ".config")?.join("config.toml"), false),
-    };
-    let text = match std::fs::read_to_string(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !required => String::new(),
-        text => text.with_context(|| format!("cannot read {}", path.display()))?,
-    };
-    Config::parse(&text).with_context(|| format!("{} is invalid", path.display()))
-}
-
-/// odial's directory below an XDG base directory or its default in the home directory.
-fn user_directory(variable: &str, default: &str) -> anyhow::Result<PathBuf> {
-    let base = match env::var_os(variable).map(PathBuf::from).filter(|path| path.is_absolute()) {
-        Some(base) => base,
-        None => PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(default),
-    };
-    Ok(base.join("odial"))
 }
 
 /// `installed` means that this program can open devices that the user's others cannot.
@@ -217,15 +195,20 @@ async fn run(config: &Config, devices: Devices, installed: bool) -> anyhow::Resu
             .with_context(|| format!("cannot read {}", touchpad.event.display()))?;
         let (display, updates) = mpsc::unbounded_channel();
         let feed =
-            display::feed(display::SOCKET.into(), user, config.settings.menu_slices, updates);
+            display::feed(files::display_socket(), user, config.settings.menu_slices, updates);
         let feed = tokio::spawn(feed);
         let light = usable_light(light);
         let mut hardware =
             Hardware { config, uinput: Some(uinput), output: None, light, pointer, display };
 
         let profile = Arc::new(config.default.clone());
-        let dial = Dial::new(config.settings.clone(), layout, reader.width(), profile);
-        info!("ready; hold the corner icon to switch the dial on");
+        let dial = Dial::new(config.settings.clone(), layout, reader.far_corner(), profile);
+        let gesture = if config.settings.swipe {
+            "swipe from the corner icon or hold it"
+        } else {
+            "hold the corner icon"
+        };
+        info!("ready; {gesture} to switch the dial on");
         let result =
             daemon::operate(config, dial, &mut reader, windows, &mut presence, &mut hardware, stop)
                 .await;
@@ -273,7 +256,7 @@ impl Desktop {
             .await
             .map_err(|_| zbus::Error::Failure("the session bus does not answer".into()))??;
 
-        let state = user_directory("XDG_STATE_HOME", ".local/state")
+        let state = files::user_directory("XDG_STATE_HOME", ".local/state")
             .map_err(|error| zbus::Error::Failure(error.to_string()))?;
         let mut hold = PointerHold::new(&connection, event, state.join("pointer-held")).await?;
         if let Err(error) = hold.recover().await {
@@ -282,8 +265,7 @@ impl Desktop {
         let (pointer, wanted) = watch::channel(false);
         let pointer_task = tokio::spawn(hold.follow(wanted));
 
-        let runtime = env::var_os("XDG_RUNTIME_DIR").map_or_else(env::temp_dir, PathBuf::from);
-        let script = runtime.join("odial-active-window.js");
+        let script = files::runtime_directory().join("odial-active-window.js");
         let script_task = tokio::spawn({
             let (connection, script) = (connection.clone(), script.clone());
             async move {

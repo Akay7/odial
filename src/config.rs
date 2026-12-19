@@ -10,6 +10,7 @@ use serde::Deserialize;
 /// The shipped example, which is also the source of the built-in default profile.
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 
+const MAX_MARGIN: u16 = 1000;
 const MAX_MENU_SLICES: usize = 36;
 /// Wheel steps per action.
 const MAX_SCROLL: i32 = 100;
@@ -44,9 +45,39 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, ConfigError> {
 pub struct Config {
     pub settings: Settings,
     pub layout: Option<Layout>,
+    pub display: Display,
     pub apps: Vec<App>,
     /// Used when no app matches the active window.
     pub default: Profile,
+}
+
+/// Where the on-screen dial appears.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Display {
+    pub position: Position,
+    /// Distance from the edges of the screen, or from the panels there, in points.
+    pub margin: u16,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self { position: Position::Center, margin: 40 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Position {
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +90,8 @@ pub struct Settings {
     pub threshold: f64,
     /// The menu ring is divided into at least this many slices.
     pub menu_slices: usize,
+    /// Whether a swipe from the corner icon to the centre switches the dial too.
+    pub swipe: bool,
 }
 
 /// Where the corner icon and the dial are, in touchpad units.
@@ -125,6 +158,8 @@ struct RawConfig {
     #[serde(default)]
     settings: RawSettings,
     layout: Option<Layout>,
+    #[serde(default)]
+    display: Display,
     #[serde(default, rename = "app")]
     apps: Vec<RawApp>,
     default: Option<RawProfile>,
@@ -137,11 +172,18 @@ struct RawSettings {
     idle_timeout: f64,
     threshold: f64,
     menu_slices: usize,
+    swipe: bool,
 }
 
 impl Default for RawSettings {
     fn default() -> Self {
-        Self { activation_time: 1.0, idle_timeout: 120.0, threshold: 90.0, menu_slices: 4 }
+        Self {
+            activation_time: 1.0,
+            idle_timeout: 120.0,
+            threshold: 90.0,
+            menu_slices: 4,
+            swipe: true,
+        }
     }
 }
 
@@ -218,9 +260,13 @@ impl Config {
         if let Some(layout) = &raw.layout {
             layout.validate()?;
         }
+        if raw.display.margin > MAX_MARGIN {
+            return invalid(format!("`margin` must be at most {MAX_MARGIN}"));
+        }
         Ok(Self {
             settings: raw.settings.try_into()?,
             layout: raw.layout,
+            display: raw.display,
             apps: raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?,
             default: Profile::new(default.functions, "the default profile")?,
         })
@@ -261,6 +307,7 @@ impl TryFrom<RawSettings> for Settings {
             idle_timeout: (!never).then_some(idle_timeout),
             threshold: threshold(raw.threshold)?,
             menu_slices: raw.menu_slices,
+            swipe: raw.swipe,
         })
     }
 }

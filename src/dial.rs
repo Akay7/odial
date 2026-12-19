@@ -1,7 +1,7 @@
 //! Decides what touches on the dial mean. Pure: touches and time in, effects out.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::config::{Action, Layout, Profile, Settings};
 use crate::touch::{Point, Touch};
@@ -26,9 +26,17 @@ pub enum Effect {
 /// What an on-screen dial needs to know. Numbers are indexes into the profile's functions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Feedback {
-    View { selected: Option<usize>, active: Option<usize> },
+    View {
+        selected: Option<usize>,
+        active: Option<usize>,
+    },
+    /// The dial is on, but not open on the screen. A `View` opens it.
+    Closed,
     Press(bool),
-    Step { function: usize, direction: Direction },
+    Step {
+        function: usize,
+        direction: Direction,
+    },
 }
 
 /// A finger resting on the edge of the centre button wobbles. A press tolerates leaving it by
@@ -37,6 +45,15 @@ const PRESS_MARGIN: f64 = 1.15;
 /// ...and a turning finger is only over the button when it is this deep inside.
 const TURN_MARGIN: f64 = 0.85;
 
+/// How far a swipe goes, as a part of the way from its start to the centre of the touchpad...
+const SWIPE_LENGTH: f64 = 0.2;
+/// ...how far from that direction, in degrees...
+const SWIPE_DEVIATION: f64 = 30.0;
+/// ...how far below the horizontal at least, because moving the pointer along the top is common...
+const SWIPE_DESCENT: f64 = 12.0;
+/// ...and how long it may take.
+const SWIPE_TIME: Duration = Duration::from_secs(1);
+
 /// What the current touch is used for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Contact {
@@ -44,6 +61,12 @@ enum Contact {
     /// Started on the corner icon and still on it.
     Icon {
         since: Instant,
+        start: Point,
+    },
+    /// Started on the corner icon and left it, which may become a swipe.
+    Swipe {
+        since: Instant,
+        start: Point,
     },
     /// Started on the centre button and still on it.
     Button,
@@ -59,13 +82,17 @@ enum Contact {
 pub struct Dial {
     settings: Settings,
     layout: Layout,
-    /// Horizontal size of the touchpad, to find the icon in its right corner.
-    width: f64,
+    /// The bottom right corner of the touchpad. The icon is at the top of that side.
+    far_corner: Point,
     profile: Arc<Profile>,
     on: bool,
     contact: Contact,
     pointer_held: bool,
     last_touch: Option<Instant>,
+    /// Open on the screen. Only possible while it is on.
+    shown: bool,
+    /// Whether it was open before the current touch.
+    shown_before: bool,
     /// The menu entry under, or last under, the finger.
     selected: Option<usize>,
     /// The selection before the current touch, in case that turns out to be no dial touch.
@@ -75,16 +102,23 @@ pub struct Dial {
 }
 
 impl Dial {
-    pub fn new(settings: Settings, layout: Layout, width: f64, profile: Arc<Profile>) -> Self {
+    pub fn new(
+        settings: Settings,
+        layout: Layout,
+        far_corner: Point,
+        profile: Arc<Profile>,
+    ) -> Self {
         Self {
             settings,
             layout,
-            width,
+            far_corner,
             profile,
             on: false,
             contact: Contact::None,
             pointer_held: false,
             last_touch: None,
+            shown: false,
+            shown_before: false,
             selected: None,
             selected_before: None,
             opened: None,
@@ -97,7 +131,7 @@ impl Dial {
         self.last_touch = Some(now);
         match touch {
             Touch::Down(point) => self.start(point, now, &mut effects),
-            Touch::Move(point) => self.slide(point, &mut effects),
+            Touch::Move(point) => self.slide(point, now, &mut effects),
             Touch::Up => self.end(true, &mut effects),
             Touch::Cancel => self.end(false, &mut effects),
         }
@@ -108,13 +142,7 @@ impl Dial {
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         if self.deadline().is_some_and(|deadline| now >= deadline) {
-            if self.on {
-                self.switch_off(&mut effects);
-            } else {
-                self.on = true;
-                effects.push(Effect::Switch(true));
-                effects.push(self.view());
-            }
+            self.switch(&mut effects);
             if self.contact != Contact::None {
                 self.contact = Contact::Ignored;
             }
@@ -125,7 +153,7 @@ impl Dial {
     /// When something happens if there are no touches until then.
     pub fn deadline(&self) -> Option<Instant> {
         match self.contact {
-            Contact::Icon { since } => Some(since + self.settings.activation_time),
+            Contact::Icon { since, .. } => Some(since + self.settings.activation_time),
             Contact::None if self.on => Some(self.last_touch? + self.settings.idle_timeout?),
             _ => None,
         }
@@ -143,7 +171,7 @@ impl Dial {
         if let Contact::Ring { .. } = self.contact {
             self.contact = Contact::Ignored;
         }
-        if self.on {
+        if self.shown {
             effects.push(self.view());
         }
         effects
@@ -160,8 +188,18 @@ impl Dial {
         effects
     }
 
+    fn switch(&mut self, effects: &mut Vec<Effect>) {
+        if self.on {
+            self.switch_off(effects);
+        } else {
+            self.on = true;
+            effects.push(Effect::Switch(true));
+        }
+    }
+
     fn switch_off(&mut self, effects: &mut Vec<Effect>) {
         self.on = false;
+        self.shown = false;
         self.close_menu();
         self.release_pointer(effects);
         effects.push(Effect::Switch(false));
@@ -175,8 +213,21 @@ impl Dial {
 
     fn abandon_press(&mut self, effects: &mut Vec<Effect>) {
         if self.contact == Contact::Button {
-            effects.push(Effect::Feedback(Feedback::Press(false)));
+            self.show_press(false, effects);
             self.contact = Contact::Ignored;
+        }
+    }
+
+    fn show_press(&self, pressed: bool, effects: &mut Vec<Effect>) {
+        if self.shown {
+            effects.push(Effect::Feedback(Feedback::Press(pressed)));
+        }
+    }
+
+    fn close(&mut self, effects: &mut Vec<Effect>) {
+        self.close_menu();
+        if std::mem::take(&mut self.shown) {
+            effects.push(Effect::Feedback(Feedback::Closed));
         }
     }
 
@@ -188,13 +239,14 @@ impl Dial {
 
     fn start(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         self.selected_before = self.selected;
+        self.shown_before = self.shown;
         self.contact = if self.on_icon(point) {
-            Contact::Icon { since: now }
+            Contact::Icon { since: now, start: point }
         } else if self.on && self.radius(point) <= self.layout.diameter / 2.0 {
             self.pointer_held = true;
             effects.push(Effect::HoldPointer(true));
             if self.radius(point) < self.button_radius() {
-                effects.push(Effect::Feedback(Feedback::Press(true)));
+                self.show_press(true, effects);
                 Contact::Button
             } else {
                 Contact::Ring { last: point, collected: 0.0 }
@@ -205,11 +257,19 @@ impl Dial {
         self.turn(point, effects);
     }
 
-    fn slide(&mut self, point: Point, effects: &mut Vec<Effect>) {
+    fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         match self.contact {
-            Contact::Icon { .. } if !self.on_icon(point) => self.contact = Contact::Ignored,
+            Contact::Icon { since, start } if !self.on_icon(point) => {
+                self.contact = if self.settings.swipe {
+                    Contact::Swipe { since, start }
+                } else {
+                    Contact::Ignored
+                };
+                self.swipe(point, now, effects);
+            }
+            Contact::Swipe { .. } => self.swipe(point, now, effects),
             Contact::Button if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
-                effects.push(Effect::Feedback(Feedback::Press(false)));
+                self.show_press(false, effects);
                 self.contact = Contact::Ring { last: point, collected: 0.0 };
             }
             _ => {}
@@ -217,12 +277,34 @@ impl Dial {
         self.turn(point, effects);
     }
 
+    /// Decides once the finger is far enough from where it started.
+    fn swipe(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
+        let Contact::Swipe { since, start } = self.contact else { return };
+        let way = (point.x - start.x, point.y - start.y);
+        let to_centre = (self.far_corner.x / 2.0 - start.x, self.far_corner.y / 2.0 - start.y);
+        if way.0.hypot(way.1) < to_centre.0.hypot(to_centre.1) * SWIPE_LENGTH {
+            return;
+        }
+        self.contact = Contact::Ignored;
+        let direction = |(x, y): (f64, f64)| y.atan2(x).to_degrees();
+        let deviation = shortest_turn(direction(to_centre), direction(way));
+        let descent = way.1.atan2(way.0.abs()).to_degrees();
+        if deviation.abs() <= SWIPE_DEVIATION
+            && descent >= SWIPE_DESCENT
+            && now - since <= SWIPE_TIME
+        {
+            self.switch(effects);
+        }
+    }
+
     fn end(&mut self, lifted: bool, effects: &mut Vec<Effect>) {
         if self.contact == Contact::Button {
-            effects.push(Effect::Feedback(Feedback::Press(false)));
+            self.show_press(false, effects);
             if lifted {
                 self.press(effects);
             }
+        } else if !lifted && self.shown && !self.shown_before {
+            self.close(effects);
         } else if !lifted && self.selected != self.selected_before {
             self.selected = self.selected_before;
             effects.push(self.view());
@@ -231,18 +313,25 @@ impl Dial {
         self.release_pointer(effects);
     }
 
+    /// Opens the dial, and then the selected function. If there is nothing to open, runs the
+    /// press action, if there is one, and closes the dial.
     fn press(&mut self, effects: &mut Vec<Effect>) {
-        if self.opened.take().is_some() {
+        if !std::mem::replace(&mut self.shown, true) {
             effects.push(self.view());
             return;
         }
-        let Some(index) = self.active().or(self.selected) else { return };
-        if let Some(action) = &self.profile.functions[index].press {
-            effects.push(Effect::Run(action.clone()));
-        } else if self.is_menu() {
-            self.opened = Some(index);
-            effects.push(self.view());
+        if self.opened.is_none()
+            && let Some(index) = self.active().or(self.selected)
+        {
+            if let Some(action) = &self.profile.functions[index].press {
+                effects.push(Effect::Run(action.clone()));
+            } else if self.is_menu() {
+                self.opened = Some(index);
+                effects.push(self.view());
+                return;
+            }
         }
+        self.close(effects);
     }
 
     /// Follows the finger on the ring: picks from the menu or collects rotation.
@@ -250,9 +339,17 @@ impl Dial {
         let Contact::Ring { last, mut collected } = self.contact else { return };
         let centre = self.button_radius() * TURN_MARGIN;
         match self.active() {
-            None if self.radius(point) >= centre => self.select(self.angle(point), effects),
+            None if self.radius(point) >= centre => {
+                let changed = self.select(self.angle(point));
+                if !std::mem::replace(&mut self.shown, true) || changed {
+                    effects.push(self.view());
+                }
+            }
             // Passing the centre swings the angle around without any turning.
             Some(index) if self.closest_radius(last, point) >= centre => {
+                if !std::mem::replace(&mut self.shown, true) {
+                    effects.push(self.view());
+                }
                 collected += shortest_turn(self.angle(last), self.angle(point));
                 self.run_steps(index, &mut collected, effects);
             }
@@ -261,15 +358,13 @@ impl Dial {
         self.contact = Contact::Ring { last: point, collected };
     }
 
-    fn select(&mut self, angle: f64, effects: &mut Vec<Effect>) {
+    /// Tells whether the selection has changed.
+    fn select(&mut self, angle: f64) -> bool {
         let functions = self.profile.functions.len();
         let slices = functions.max(self.settings.menu_slices);
         let slice = (angle / 360.0 * slices as f64) as usize;
         let selected = (slice < functions).then_some(slice);
-        if selected != self.selected {
-            self.selected = selected;
-            effects.push(self.view());
-        }
+        std::mem::replace(&mut self.selected, selected) != selected
     }
 
     fn run_steps(&self, index: usize, collected: &mut f64, effects: &mut Vec<Effect>) {
@@ -303,7 +398,7 @@ impl Dial {
     }
 
     fn on_icon(&self, point: Point) -> bool {
-        point.x >= self.width - self.layout.icon_width && point.y <= self.layout.icon_height
+        point.x >= self.far_corner.x - self.layout.icon_width && point.y <= self.layout.icon_height
     }
 
     fn button_radius(&self) -> f64 {

@@ -39,3 +39,10 @@ The service SHALL be installed once for all accounts, so that no account has to 
 #### Scenario: New account
 - **WHEN** an account that has never used odial logs in to Plasma
 - **THEN** odial runs with the default configuration, or with the account's own if there is one
+
+### Requirement: Display service
+The display SHALL be installed as a program without extra rights, with a service for all accounts that starts with the graphical session and starts it again after a failure. The dial SHALL work without it.
+
+#### Scenario: Login
+- **WHEN** an account logs in to Plasma
+- **THEN** its display runs, and appears when the dial is switched on

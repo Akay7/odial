@@ -7,7 +7,7 @@ use odial::touch::{Point, Touch};
 
 const NOTHING: [bool; 0] = [];
 const NO_SCROLL: [i32; 0] = [];
-const WIDTH: f64 = 4000.0;
+const FAR_CORNER: Point = Point { x: 4000.0, y: 2400.0 };
 const CENTER: f64 = 500.0;
 const RING: f64 = 300.0;
 const ICON: Point = Point { x: 3900.0, y: 100.0 };
@@ -70,12 +70,23 @@ struct Rig {
 impl Rig {
     fn off(functions: &str) -> Self {
         let settings = Config::parse(functions).unwrap().settings;
-        Self { dial: Dial::new(settings, LAYOUT, WIDTH, profile(functions)), now: Instant::now() }
+        Self {
+            dial: Dial::new(settings, LAYOUT, FAR_CORNER, profile(functions)),
+            now: Instant::now(),
+        }
     }
 
     fn on(functions: &str) -> Self {
         let mut rig = Self::off(functions);
         rig.hold_icon();
+        rig
+    }
+
+    /// On, and opened by a touch that has ended. Nothing is selected.
+    fn open(functions: &str) -> Self {
+        let mut rig = Self::on(functions);
+        rig.down(at(315.0));
+        rig.up();
         rig
     }
 
@@ -159,6 +170,10 @@ fn views(effects: &[Effect]) -> Vec<(Option<usize>, Option<usize>)> {
     effects.iter().filter_map(view).collect()
 }
 
+fn closes(effects: &[Effect]) -> bool {
+    effects.contains(&Effect::Feedback(Feedback::Closed))
+}
+
 // Corner icon
 
 #[test]
@@ -201,7 +216,7 @@ fn short_or_sliding_icon_touches_do_nothing() {
     assert_eq!(rig.wait(5.0), []);
 
     rig.down(ICON);
-    rig.slide(ELSEWHERE);
+    rig.slide(Point { x: 3900.0, y: 700.0 });
     rig.slide(ICON);
     assert_eq!(rig.wait(5.0), []);
     rig.up();
@@ -215,6 +230,146 @@ fn short_or_sliding_icon_touches_do_nothing() {
     rig.touch(Touch::Cancel);
     assert_eq!(rig.wait(5.0), []);
     assert_eq!(rig.dial.deadline(), None);
+}
+
+// Swipe from the corner icon
+
+/// A part of the way from the icon to the centre of the touchpad, turned by some degrees.
+fn towards_centre(part: f64, turned: f64) -> Point {
+    let (x, y) = (2000.0 - ICON.x, 1200.0 - ICON.y);
+    let (sin, cos) = turned.to_radians().sin_cos();
+    Point { x: ICON.x + part * (x * cos - y * sin), y: ICON.y + part * (x * sin + y * cos) }
+}
+
+/// Goes from the icon to part `to` of the way in 20 steps.
+fn swipe(rig: &mut Rig, to: f64, turned: f64, seconds: f64) -> Vec<Effect> {
+    let mut effects = rig.down(ICON);
+    for step in 1..=20 {
+        effects.extend(rig.wait(seconds / 20.0 - 0.001));
+        effects.extend(rig.slide(towards_centre(to * f64::from(step) / 20.0, turned)));
+    }
+    effects
+}
+
+#[test]
+fn a_swipe_from_the_icon_to_the_centre_switches_on_and_off() {
+    let mut rig = Rig::off(ONE);
+    for on in [true, false, true] {
+        assert_eq!(switches(&swipe(&mut rig, 1.0, 0.0, 0.3)), [on]);
+        assert_eq!(rig.up(), []);
+        assert_eq!(rig.wait(5.0), []);
+    }
+}
+
+#[test]
+fn a_swipe_may_be_short_and_a_little_off_course() {
+    for (to, turned, seconds) in
+        [(0.22, 0.0, 0.2), (0.6, 15.0, 0.3), (0.6, -25.0, 0.3), (1.0, 0.0, 0.95), (0.22, 0.0, 0.9)]
+    {
+        let mut rig = Rig::off(ONE);
+        assert_eq!(switches(&swipe(&mut rig, to, turned, seconds)), [true], "{to} {turned}");
+    }
+    // The touchpad may report only its start and end.
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    assert_eq!(switches(&rig.slide(ELSEWHERE)), [true]);
+}
+
+#[test]
+fn other_movements_from_the_icon_are_no_swipe() {
+    for (to, turned, seconds) in
+        [(0.18, 0.0, 0.2), (1.0, 35.0, 0.3), (1.0, -35.0, 0.3), (0.3, 0.0, 3.0), (0.22, 0.0, 1.2)]
+    {
+        let mut rig = Rig::off(ONE);
+        assert_eq!(swipe(&mut rig, to, turned, seconds), [], "{to} {turned} {seconds}");
+        rig.up();
+        assert_eq!(rig.wait(5.0), []);
+    }
+}
+
+#[test]
+fn turning_into_the_right_direction_later_is_no_swipe() {
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    // Along the right edge first, farther than a swipe has to be.
+    assert_eq!(rig.slide(Point { x: 3900.0, y: 1800.0 }), []);
+    assert_eq!(rig.slide(ELSEWHERE), []);
+}
+
+#[test]
+fn a_second_finger_or_another_start_is_no_swipe() {
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    rig.slide(towards_centre(0.15, 0.0));
+    assert_eq!(rig.touch(Touch::Cancel), []);
+    rig.down(Point { x: 3700.0, y: 100.0 });
+    assert_eq!(rig.slide(ICON), []);
+    assert_eq!(rig.slide(ELSEWHERE), []);
+}
+
+#[test]
+fn a_swipe_that_goes_on_to_the_dial_does_not_use_it() {
+    let mut rig = Rig::off(MENU);
+    assert_eq!(switches(&swipe(&mut rig, 0.5, 0.0, 0.2)), [true]);
+    assert_eq!(rig.slide(at(45.0)), []);
+    assert_eq!(rig.slide(BUTTON), []);
+    assert_eq!(rig.up(), []);
+    assert_eq!(views(&rig.down(at(135.0))), [(Some(1), None)]);
+}
+
+#[test]
+fn a_held_icon_does_not_switch_again_by_a_swipe() {
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    assert_eq!(switches(&rig.wait(1.0)), [true]);
+    assert_eq!(rig.slide(ELSEWHERE), []);
+}
+
+/// Seen from the icon, the centre is not far below the horizontal.
+#[test]
+fn moving_the_pointer_along_the_top_is_no_swipe() {
+    let real = Point { x: 4010.0, y: 2443.0 };
+    for (x, y) in [(3765.0, 5.0), (3765.0, 245.0), (3890.0, 120.0), (4010.0, 0.0), (4010.0, 245.0)]
+    {
+        for (down, expected) in
+            [(-0.05, NOTHING.as_slice()), (0.0, &[]), (0.1, &[]), (0.17, &[]), (0.35, &[true])]
+        {
+            let settings = Config::parse(ONE).unwrap().settings;
+            let mut dial = Dial::new(settings, LAYOUT, real, profile(ONE));
+            let start = Instant::now();
+            dial.touch(Touch::Down(Point { x, y }), start);
+            let mut effects = Vec::new();
+            for step in 1..=10 {
+                let left = 100.0 * f64::from(step);
+                let point = Point { x: x - left, y: y + left * down };
+                let now = start + Duration::from_millis(20 * step as u64);
+                effects.extend(dial.touch(Touch::Move(point), now));
+            }
+            assert_eq!(switches(&effects), expected, "from {x} {y}, {down} down");
+        }
+    }
+}
+
+#[test]
+fn a_swipe_survives_a_profile_change_but_not_a_shutdown() {
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    rig.slide(towards_centre(0.15, 0.0));
+    rig.dial.set_profile(profile(MENU));
+    assert_eq!(switches(&rig.slide(towards_centre(0.3, 0.0))), [true]);
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    rig.slide(towards_centre(0.15, 0.0));
+    rig.dial.shut_down();
+    assert_eq!(rig.slide(towards_centre(0.3, 0.0)), []);
+}
+
+#[test]
+fn the_swipe_can_be_switched_off() {
+    let mut rig = Rig::off(&format!("[settings]\nswipe = false\n{ONE}"));
+    assert_eq!(swipe(&mut rig, 1.0, 0.0, 0.3), []);
+    rig.up();
+    assert_eq!(switches(&rig.hold_icon()), [true]);
 }
 
 // Idle
@@ -382,16 +537,20 @@ fn touching_a_slice_selects_without_running() {
 }
 
 #[test]
-fn pressing_opens_the_selection_and_pressing_again_closes_it() {
+fn pressing_opens_the_selection_and_pressing_again_closes_the_dial() {
     let mut rig = Rig::on(MENU);
     rig.down(at(45.0));
     rig.up();
-    assert_eq!(views(&rig.press()), [(Some(0), Some(0))]);
+    let effects = rig.press();
+    assert_eq!((views(&effects), closes(&effects)), (vec![(Some(0), Some(0))], false));
     rig.down(at(0.0));
     assert_eq!(rig.turn(0.0, 60.0), [1, 1]);
     rig.up();
-    assert_eq!(views(&rig.press()), [(Some(0), None)]);
-    rig.down(at(0.0));
+    let effects = rig.press();
+    assert_eq!((views(&effects), closes(&effects)), (vec![], true));
+    assert_eq!(switches(&effects), NOTHING, "the light stays on");
+    // It starts with the menu again.
+    assert_eq!(views(&rig.down(at(0.0))), [(Some(0), None)]);
     assert_eq!(rig.turn(0.0, 60.0), NO_SCROLL);
 }
 
@@ -407,22 +566,26 @@ fn functions_without_a_threshold_use_the_setting() {
 }
 
 #[test]
-fn pressing_a_press_function_runs_it_and_keeps_the_menu() {
+fn pressing_a_press_function_runs_it_and_closes_the_dial() {
     let mut rig = Rig::on(MENU);
     rig.down(at(200.0));
     rig.up();
-    for _ in 0..2 {
-        let effects = rig.press();
-        assert_eq!(scrolls(&effects), [3]);
-        assert_eq!(views(&effects), []);
-    }
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![3], true));
+    let effects = rig.press();
+    assert_eq!(
+        (scrolls(&effects), views(&effects)),
+        (vec![], vec![(None, None)]),
+        "it opens again"
+    );
 }
 
 #[test]
-fn pressing_without_a_selection_does_nothing() {
-    let mut rig = Rig::on(MENU);
+fn pressing_without_a_selection_only_closes() {
+    let mut rig = Rig::open(MENU);
     let effects = rig.press();
     assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![]));
+    assert!(closes(&effects));
 }
 
 #[test]
@@ -438,16 +601,135 @@ fn more_functions_than_slices_share_the_ring() {
 
 #[test]
 fn a_single_function_runs_its_press_action() {
-    let mut rig = Rig::on(ONE);
-    let effects = rig.press();
-    assert_eq!(scrolls(&effects), [50]);
     let pressed = |down| Effect::Feedback(Feedback::Press(down));
+    let mut rig = Rig::open(ONE);
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![50], true));
     assert!(effects.contains(&pressed(true)) && effects.contains(&pressed(false)));
+    // On a closed dial, the centre opens it first.
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![(None, Some(0))]));
+    assert_eq!(scrolls(&rig.press()), [50]);
+}
+
+#[test]
+fn a_single_function_without_a_press_action_closes() {
+    let mut rig = Rig::open(&ONE.replace("press =", "# press ="));
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![], true));
+}
+
+// Opening
+
+#[test]
+fn switching_on_does_not_open_the_dial() {
+    for functions in [ONE, MENU] {
+        let mut rig = Rig::off(functions);
+        assert_eq!(rig.hold_icon(), [Effect::Switch(true)]);
+        assert_eq!(rig.dial.set_profile(profile(&functions.replace("Second", "Other"))), []);
+        assert_eq!(switches(&rig.hold_icon()), [false]);
+    }
+}
+
+#[test]
+fn the_first_touch_of_the_ring_opens_the_dial() {
+    let mut rig = Rig::on(MENU);
+    assert_eq!(views(&rig.down(at(135.0))), [(Some(1), None)]);
+    rig.up();
+    let mut rig = Rig::on(MENU);
+    assert_eq!(views(&rig.down(at(315.0))), [(None, None)], "also where there is no function");
+    assert_eq!(views(&rig.slide(at(310.0))), []);
+    let mut rig = Rig::on(ONE);
+    assert_eq!(views(&rig.down(at(0.0))), [(None, Some(0))]);
+    assert_eq!(rig.turn(0.0, 30.0), [1]);
+    rig.up();
+    assert_eq!(views(&rig.down(at(0.0))), [], "it is open already");
+}
+
+#[test]
+fn pressing_the_centre_opens_the_dial() {
+    let mut rig = Rig::on(MENU);
+    assert_eq!(rig.down(BUTTON), [Effect::HoldPointer(true)], "not before the finger lifts");
+    let opened = Effect::Feedback(Feedback::View { selected: None, active: None });
+    assert_eq!(rig.up(), [opened, Effect::HoldPointer(false)]);
+    // Nothing is highlighted yet, so the next press closes it again.
+    assert!(closes(&rig.press()));
+    // Pick, open, use and close, all after opening with the centre.
+    rig.press();
+    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
+    rig.up();
+    assert_eq!(views(&rig.press()), [(Some(0), Some(0))]);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [1]);
+    rig.up();
+    assert!(closes(&rig.press()));
+}
+
+#[test]
+fn only_a_press_of_the_centre_opens_the_dial() {
+    let mut rig = Rig::on(MENU);
+    rig.down(BUTTON);
+    assert_eq!(rig.touch(Touch::Cancel), [Effect::HoldPointer(false)], "a second finger");
+    rig.down(BUTTON);
+    let opened = Feedback::View { selected: Some(0), active: None };
+    assert_eq!(rig.slide(at(45.0)), [Effect::Feedback(opened)], "the ring opens it");
+    assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+    let mut rig = Rig::off(MENU);
+    assert_eq!(rig.press(), []);
+}
+
+#[test]
+fn only_the_centre_closes_an_open_dial() {
+    let still_open = |rig: &mut Rig| {
+        // An open dial has nothing new to show when the same slice is touched again.
+        let effects = rig.down(at(315.0));
+        assert_eq!(effects, [Effect::HoldPointer(true)]);
+        rig.up();
+    };
+    let mut rig = Rig::open(MENU);
+    rig.down(BUTTON);
+    assert!(!closes(&rig.touch(Touch::Cancel)), "a second finger on the centre");
+    still_open(&mut rig);
+    rig.down(ELSEWHERE);
+    rig.slide(Point { x: 2500.0, y: 1500.0 });
+    rig.up();
+    still_open(&mut rig);
+    rig.down(ICON);
+    rig.up();
+    still_open(&mut rig);
+}
+
+#[test]
+fn an_open_dial_switches_off_when_idle() {
+    let mut rig = Rig::open(MENU);
+    assert_eq!(switches(&rig.wait(119.0)), NOTHING);
+    assert_eq!(switches(&rig.wait(2.0)), [false]);
+}
+
+#[test]
+fn a_second_finger_closes_the_dial_even_after_a_profile_change() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(45.0));
+    rig.dial.set_profile(profile(ONE));
+    assert!(closes(&rig.touch(Touch::Cancel)));
+}
+
+#[test]
+fn a_second_finger_closes_what_the_first_opened() {
+    for functions in [ONE, MENU] {
+        let mut rig = Rig::on(functions);
+        rig.down(at(45.0));
+        assert!(closes(&rig.touch(Touch::Cancel)));
+        rig.down(at(45.0));
+        rig.up();
+        rig.down(at(45.0));
+        assert!(!closes(&rig.touch(Touch::Cancel)), "it was open before");
+    }
 }
 
 #[test]
 fn leaving_or_cancelling_is_not_a_press() {
-    let mut rig = Rig::on(ONE);
+    let mut rig = Rig::open(ONE);
     rig.down(BUTTON);
     assert_eq!(rig.slide(at(0.0)), [Effect::Feedback(Feedback::Press(false))]);
     rig.slide(BUTTON);
@@ -480,7 +762,7 @@ fn a_new_profile_stops_the_current_touch() {
 
 #[test]
 fn a_new_profile_cancels_a_press() {
-    let mut rig = Rig::on(ONE);
+    let mut rig = Rig::open(ONE);
     rig.down(BUTTON);
     let effects = rig.dial.set_profile(profile(&ONE.replace("50", "60")));
     assert!(effects.contains(&Effect::Feedback(Feedback::Press(false))));
@@ -510,7 +792,8 @@ fn switching_off_forgets_the_open_function() {
     rig.up();
     rig.press();
     rig.hold_icon();
-    assert_eq!(views(&rig.hold_icon()), [(None, None)]);
+    rig.hold_icon();
+    assert_eq!(views(&rig.down(at(315.0))), [(None, None)]);
 }
 
 #[test]
@@ -623,7 +906,7 @@ fn scrolling_over_the_menu_keeps_the_earlier_selection() {
 
 #[test]
 fn shutting_down_ends_a_press_and_an_icon_touch() {
-    let mut rig = Rig::on(ONE);
+    let mut rig = Rig::open(ONE);
     rig.down(BUTTON);
     assert!(rig.dial.shut_down().contains(&Effect::Feedback(Feedback::Press(false))));
 

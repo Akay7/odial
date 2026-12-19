@@ -85,3 +85,21 @@ The system SHALL reject a configuration that cannot work: unknown fields, thresh
 #### Scenario: Menu function with rotation and press
 - **WHEN** a profile has several functions and one of them has both rotation and press actions
 - **THEN** the configuration is rejected, because a press in a menu opens the function
+
+### Requirement: Display position
+The configuration SHALL accept a `[display]` section with the position of the on-screen dial: `center`, an edge, or a corner, and its distance, at most 1000 points, from the edges of the area that panels leave free. Without it the dial SHALL be in the centre.
+
+#### Scenario: Corner
+- **WHEN** the position is `bottom-right` and the margin 40
+- **THEN** the dial appears 40 points from the right edge, and 40 points above the panel at the bottom, or above the edge if there is none
+
+#### Scenario: Unknown position
+- **WHEN** the position is none of the known ones
+- **THEN** the configuration is rejected with a message that names the setting
+
+### Requirement: Swipe setting
+The configuration SHALL accept the setting `swipe`, which switches the corner swipe on or off. It SHALL be on by default.
+
+#### Scenario: Switched off
+- **WHEN** `swipe` is false
+- **THEN** only holding the icon switches the dial

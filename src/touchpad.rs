@@ -117,24 +117,27 @@ pub fn open(path: &Path) -> io::Result<File> {
 pub struct TouchReader {
     device: AsyncFd<RawDevice>,
     tracker: TouchTracker,
-    width: f64,
+    far_corner: Point,
 }
 
 impl TouchReader {
     /// `file` is the touchpad's input device. Must be called within a Tokio runtime.
     pub fn new(file: File) -> io::Result<Self> {
         let device = RawDevice::from_fd(file.into())?;
-        let width = device.get_abs_state()?[usize::from(AbsoluteAxisCode::ABS_X.0)].maximum;
+        let axes = device.get_abs_state()?;
+        let largest = |axis: AbsoluteAxisCode| f64::from(axes[usize::from(axis.0)].maximum);
+        let far_corner =
+            Point { x: largest(AbsoluteAxisCode::ABS_X), y: largest(AbsoluteAxisCode::ABS_Y) };
         let tracker = TouchTracker::new(read_state(&device)?);
         // SAFETY: `RawDevice` owns its file descriptor and keeps the same one until it is
         // dropped, and nothing here replaces the device inside the `AsyncFd`.
         let device = unsafe { AsyncFd::register_with_interest(device, Interest::READABLE) }?;
-        Ok(Self { device, tracker, width: width.into() })
+        Ok(Self { device, tracker, far_corner })
     }
 
-    /// The largest horizontal position.
-    pub fn width(&self) -> f64 {
-        self.width
+    /// The largest position, at the bottom right.
+    pub fn far_corner(&self) -> Point {
+        self.far_corner
     }
 
     /// Waits for the next batch of touches, which may be empty. Safe to cancel.
