@@ -39,9 +39,12 @@ fn with_group(program: &str, script: &str) -> Option<Output> {
         fs::remove_file(secret).unwrap();
         output
     };
+    // Where namespaces are forbidden, as in Docker, the `unshare` in `run` would never end.
+    let namespaces = Command::new("unshare").args(["--user", "true"]).output();
+    let allowed = namespaces.is_ok_and(|output| output.status.success());
     // Only the granted group lets a copy of `cat` read the file.
-    let granted = run("/usr/bin/cat", r#"! cat "$2" 2>/dev/null && "$1" "$2""#);
-    if !granted.is_ok_and(|output| output.status.success()) {
+    let granted = || run("/usr/bin/cat", r#"! cat "$2" 2>/dev/null && "$1" "$2""#);
+    if !allowed || !granted().is_ok_and(|output| output.status.success()) {
         eprintln!("skipped: programs cannot get a group from their file here");
         return None;
     }
