@@ -655,7 +655,7 @@ fn the_first_touch_of_the_ring_opens_the_dial() {
     assert_eq!(views(&rig.down(at(0.0))), [(None, Some(0))]);
     assert_eq!(rig.turn(0.0, 30.0), [1]);
     rig.up();
-    assert_eq!(views(&rig.down(at(0.0))), [], "it is open already");
+    assert_eq!(rig.slide(at(5.0)), [], "it is open already");
 }
 
 #[test]
@@ -694,9 +694,8 @@ fn only_a_press_of_the_centre_opens_the_dial() {
 #[test]
 fn only_the_centre_closes_an_open_dial() {
     let still_open = |rig: &mut Rig| {
-        // An open dial has nothing new to show when the same slice is touched again.
-        let effects = rig.down(at(315.0));
-        assert_eq!(effects, [Effect::HoldPointer(true)]);
+        // The menu was never closed if it is the same one as before.
+        assert_eq!(views(&rig.down(at(315.0))), [(None, None)]);
         rig.up();
     };
     let mut rig = Rig::open(MENU);
@@ -725,6 +724,30 @@ fn a_second_finger_closes_the_dial_even_after_a_profile_change() {
     rig.down(at(45.0));
     rig.dial.set_profile(profile(ONE));
     assert!(closes(&rig.touch(Touch::Cancel)));
+}
+
+/// The display may be hidden after a click with the mouse, and shows the dial at a touch.
+#[test]
+fn every_touch_of_an_open_dial_is_told() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(45.0));
+    rig.up();
+    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)], "the selected slice again");
+    assert_eq!(views(&rig.slide(at(50.0))), [], "but only once");
+    rig.up();
+    assert_eq!(views(&rig.down(at(135.0))), [(Some(1), None)], "another slice, also once");
+    rig.up();
+    rig.press();
+    assert_eq!(views(&rig.down(at(0.0))), [(Some(1), Some(1))], "with a function open");
+    rig.up();
+
+    let mut rig = Rig::open(ONE);
+    assert_eq!(views(&rig.down(at(0.0))), [(None, Some(0))], "a single function");
+    rig.up();
+    let pressed = Effect::Feedback(Feedback::Press(true));
+    assert!(rig.down(BUTTON).contains(&pressed), "the centre");
+    let mut rig = Rig::off(MENU);
+    assert_eq!(rig.down(at(45.0)), [], "not while it is off");
 }
 
 #[test]

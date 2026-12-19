@@ -3,6 +3,10 @@ use std::os::unix::net::UnixDatagram;
 use odial_display::message::View;
 use odial_display::receiver::Receiver;
 
+fn latest(receiver: &Receiver) -> Option<View> {
+    receiver.latest().unwrap().map(|message| message.view)
+}
+
 const OFF: &[u8] = br#"{"enabled":false}"#;
 const PRESSED: &[u8] = br#"{"enabled":true,"input":"center","value":1,"title":null}"#;
 
@@ -12,14 +16,14 @@ fn the_last_understandable_message_counts() {
     let path = dir.path().join("display.sock");
     let receiver = Receiver::bind(&path).unwrap();
     let odial = UnixDatagram::unbound().unwrap();
-    assert_eq!(receiver.latest().unwrap(), None);
+    assert_eq!(latest(&receiver), None);
     for message in [OFF, PRESSED, b"nonsense"] {
         odial.send_to(message, &path).unwrap();
     }
-    assert_eq!(receiver.latest().unwrap(), Some(View::Pressed { title: None }));
-    assert_eq!(receiver.latest().unwrap(), None);
+    assert_eq!(latest(&receiver), Some(View::Pressed { title: None }));
+    assert_eq!(latest(&receiver), None);
     odial.send_to(b"nonsense", &path).unwrap();
-    assert_eq!(receiver.latest().unwrap(), None);
+    assert_eq!(latest(&receiver), None);
 }
 
 #[test]
@@ -29,7 +33,7 @@ fn a_socket_left_behind_is_replaced() {
     drop(UnixDatagram::bind(&path).unwrap());
     let receiver = Receiver::bind(&path).unwrap();
     UnixDatagram::unbound().unwrap().send_to(OFF, &path).unwrap();
-    assert_eq!(receiver.latest().unwrap(), Some(View::Off));
+    assert_eq!(latest(&receiver), Some(View::Off));
 }
 
 #[test]
@@ -39,7 +43,7 @@ fn a_running_display_keeps_its_socket() {
     let first = Receiver::bind(&path).unwrap();
     assert!(Receiver::bind(&path).is_err());
     UnixDatagram::unbound().unwrap().send_to(OFF, &path).unwrap();
-    assert_eq!(first.latest().unwrap(), Some(View::Off));
+    assert_eq!(latest(&first), Some(View::Off));
 }
 
 #[test]

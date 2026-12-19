@@ -12,6 +12,9 @@ Restart=on-failure
 RestartSec=3
 # Problems that only the user can fix, such as an invalid configuration
 RestartPreventExitStatus=2
+# Saving in the settings restarts the display, which may have opened them with a click.
+KillMode=process
+OOMPolicy=continue
 NoNewPrivileges=yes
 
 [Install]

@@ -54,6 +54,8 @@ pub async fn feed(
         pressed: false,
         selected: None,
         active: None,
+        touches: 0,
+        has_new_profile: false,
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
@@ -62,7 +64,7 @@ pub async fn feed(
                 screen.apply(update);
             }
             let result = match connect(&socket, user) {
-                Ok(display) => display.send(&encode(screen.picture().await)).map(drop),
+                Ok(display) => display.send(&encode(screen.message().await)).map(drop),
                 // Nobody is listening, which is fine.
                 Err(error) => {
                     debug!("no on-screen dial at {}: {error}", socket.display());
@@ -103,13 +105,27 @@ struct Screen {
     pressed: bool,
     selected: Option<usize>,
     active: Option<usize>,
+    /// How often the user has done something on the dial.
+    touches: u64,
+    /// The next view comes from that, if the dial is open, and not from a touch.
+    has_new_profile: bool,
 }
 
 impl Screen {
     fn apply(&mut self, update: Update) {
+        match &update {
+            // What a new profile causes: a press that ends early, and then the new menu.
+            Update::Feedback(Feedback::Press(false)) if self.has_new_profile => {}
+            Update::Feedback(Feedback::View { .. }) if self.has_new_profile => {
+                self.has_new_profile = false;
+            }
+            Update::Feedback(_) => self.touches += 1,
+            Update::Profile(_) | Update::Switch(_) => {}
+        }
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
+                self.has_new_profile = self.open;
                 self.selected = None;
                 self.active = None;
             }
@@ -127,6 +143,14 @@ impl Screen {
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
         }
+    }
+
+    async fn message(&self) -> Value {
+        let mut message = self.picture().await;
+        if message["enabled"] == true {
+            message["touches"] = self.touches.into();
+        }
+        message
     }
 
     async fn picture(&self) -> Value {

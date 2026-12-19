@@ -30,11 +30,11 @@ While the dial is on, the system SHALL show a ring with a centre. A menu SHALL s
 - **THEN** the title is shown in its place, and no other file is read
 
 ### Requirement: Overlay
-The picture SHALL be above other windows, SHALL NOT take the keyboard focus, and SHALL let mouse clicks through. It SHALL only exist while the dial is on.
+The picture SHALL be above other windows, SHALL NOT take the keyboard focus, and SHALL let mouse clicks beside the dial through. It SHALL only exist while the dial is on.
 
 #### Scenario: Dial used while typing
 - **WHEN** the dial switches on while the user types in a window
-- **THEN** the window keeps the focus, and clicks on the picture reach what is below it
+- **THEN** the window keeps the focus, and clicks beside the dial reach what is below
 
 #### Scenario: Screen removed
 - **WHEN** the screen with the picture is switched off or unplugged while the dial is on
@@ -54,3 +54,52 @@ The system SHALL listen on a socket in the user's runtime directory and SHALL ig
 #### Scenario: Second display
 - **WHEN** a display is already running
 - **THEN** the second one ends with status 2, and the first keeps working
+
+### Requirement: Opening the settings
+A left click on the dial SHALL open the settings window. While a settings window is open, however it was opened, a click SHALL NOT open another one.
+
+#### Scenario: Click
+- **WHEN** the dial is on the screen and the user clicks on it with the left button
+- **THEN** the settings window opens
+
+#### Scenario: Not installed
+- **WHEN** the settings program is missing
+- **THEN** the dial goes on working and the log says what is missing
+
+### Requirement: Memory
+On a system with fontconfig, the display SHALL use less than 10 MB of memory that it does not share with other programs, however many fonts are installed.
+
+#### Scenario: Many fonts
+- **WHEN** thousands of fonts are installed and the dial has been shown
+- **THEN** the display uses less than 10 MB
+
+#### Scenario: Other scripts
+- **WHEN** a title contains characters that the usual font does not have
+- **THEN** they are shown in another installed font that has them
+
+### Requirement: Dragging
+The user SHALL be able to drag the dial with the left mouse button. It SHALL stay completely in the area of its screen that panels leave free, and SHALL appear at the same place from then on. A press without a movement SHALL be a click.
+
+#### Scenario: Drag
+- **WHEN** the user presses the left button on the dial, moves the mouse and releases the button
+- **THEN** the dial follows the mouse and stays there, and the settings do not open
+
+#### Scenario: Later
+- **WHEN** the dial has been dragged and the computer is restarted
+- **THEN** the dial appears where it was dragged to
+
+#### Scenario: Edge
+- **WHEN** the user drags the dial beyond the edge of the screen
+- **THEN** it stops at the edge
+
+#### Scenario: Dial goes off during a drag
+- **WHEN** the dial is switched off or closed while the user drags it, and then appears again
+- **THEN** it is where it was last, and does not follow the mouse
+
+#### Scenario: Settings on top
+- **WHEN** a click opens the settings and the dial changes to the menu of another app because of that
+- **THEN** the dial does not appear until it is touched
+
+#### Scenario: Smaller screen
+- **WHEN** the remembered place is outside the screen
+- **THEN** the dial appears at the nearest place inside

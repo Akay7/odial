@@ -90,9 +90,31 @@ fn the_display_starts_with_wayland_sessions_and_has_no_extra_rights() {
         "Restart=on-failure",
         "RestartSec=3",
         "RestartPreventExitStatus=2",
+        // Saving in the settings restarts the display, which may have started them.
+        "KillMode=process",
+        "OOMPolicy=continue",
         "NoNewPrivileges=yes",
         "[Install]",
         "WantedBy=graphical-session.target",
     ];
     assert_eq!(lines("dist/odial-display.service"), expected);
+}
+
+#[test]
+fn the_settings_are_found_among_the_programs() {
+    let lines = lines("dist/odial-settings.desktop");
+    for line in [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Exec=/usr/local/bin/odial-settings",
+        "Keywords=dial;dialpad;touchpad;asus;",
+        // The same as the application id of the window, so that it gets the right icon.
+        "StartupWMClass=odial-settings",
+    ] {
+        assert!(lines.iter().any(|other| other == line), "{line} is missing in {lines:?}");
+    }
+    match Command::new("desktop-file-validate").arg("dist/odial-settings.desktop").output() {
+        Ok(output) => assert!(output.status.success(), "{output:?}"),
+        Err(_) => eprintln!("skipped: no `desktop-file-validate`"),
+    }
 }

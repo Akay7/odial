@@ -254,7 +254,14 @@ impl Dial {
         } else {
             Contact::Ignored
         };
+        let before = effects.len();
         self.turn(point, effects);
+        // Also if nothing has changed: the display may have hidden the dial after a click, and
+        // shows it again at a touch.
+        let is_on_ring = matches!(self.contact, Contact::Ring { .. });
+        if is_on_ring && self.shown && effects.len() == before {
+            effects.push(self.view());
+        }
     }
 
     fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {

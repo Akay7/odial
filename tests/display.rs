@@ -86,8 +86,16 @@ impl Rig {
         buffer[..length].to_vec()
     }
 
+    /// Without the number of touches, which has its own test.
     async fn shown(&self) -> Value {
-        serde_json::from_slice(&self.raw().await).unwrap()
+        let mut message: Value = serde_json::from_slice(&self.raw().await).unwrap();
+        message.as_object_mut().unwrap().remove("touches");
+        message
+    }
+
+    async fn touches(&self) -> u64 {
+        let message: Value = serde_json::from_slice(&self.raw().await).unwrap();
+        message["touches"].as_u64().unwrap_or_else(|| panic!("no number in {message}"))
     }
 }
 
@@ -314,4 +322,42 @@ async fn only_a_view_opens_the_display() {
     assert_eq!(rig.shown().await, off);
     rig.view(Some(0), None);
     assert_eq!(rig.shown().await, off, "not while it is switched off");
+}
+
+/// So that the display can tell what the user does from what the desktop does.
+#[tokio::test]
+async fn only_what_happens_on_the_dial_counts_as_a_touch() {
+    let rig = Rig::new(true);
+    let mut last = rig.touches().await;
+    let other = || Update::Profile(profile(&MENU.replace("Broken", "Other")));
+    for touch in [(Some(0), None), (Some(0), Some(0))] {
+        rig.view(touch.0, touch.1);
+        let now = rig.touches().await;
+        assert_ne!(now, last);
+        last = now;
+    }
+    rig.step(0);
+    let now = rig.touches().await;
+    assert_ne!(now, last);
+    // Another window becomes active: the dial gets a profile, and then shows its menu.
+    rig.send(other());
+    rig.view(None, None);
+    assert_eq!(rig.touches().await, now);
+    rig.view(Some(1), None);
+    assert_ne!(rig.touches().await, now);
+    // The same while a finger is on the centre, which that press then does not count for.
+    rig.send(Update::Feedback(Feedback::Press(true)));
+    let now = rig.touches().await;
+    rig.send(Update::Profile(profile(MENU)));
+    rig.send(Update::Feedback(Feedback::Press(false)));
+    rig.view(None, None);
+    assert_eq!(rig.touches().await, now);
+    // While the dial is closed, a window changes nothing, and opening it is a touch.
+    rig.send(Update::Feedback(Feedback::Closed));
+    rig.raw().await;
+    rig.send(Update::Profile(profile(MENU)));
+    rig.raw().await;
+    let before = now + 1;
+    rig.view(None, None);
+    assert!(rig.touches().await > before);
 }

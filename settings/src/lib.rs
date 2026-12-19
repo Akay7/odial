@@ -1,0 +1,9 @@
+//! The settings window of odial: the dial menu of each application.
+
+pub mod applications;
+pub mod colours;
+pub mod document;
+pub mod file;
+pub mod keys;
+pub mod presets;
+pub mod window;

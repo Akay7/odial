@@ -40,6 +40,16 @@ pub fn display_socket() -> PathBuf {
     runtime_directory().join("odial-display.sock")
 }
 
+/// Every settings window holds a shared lock on this file while it is open.
+pub fn settings_lock() -> PathBuf {
+    runtime_directory().join("odial-settings.lock")
+}
+
+/// Where the on-screen dial remembers the place it was dragged to.
+pub fn display_place() -> anyhow::Result<PathBuf> {
+    Ok(user_directory("XDG_STATE_HOME", ".local/state")?.join("display-place"))
+}
+
 fn absolute(variable: &str) -> Option<PathBuf> {
     env::var_os(variable).map(PathBuf::from).filter(|path| path.is_absolute())
 }

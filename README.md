@@ -20,6 +20,7 @@ You need Rust 1.89 or newer. If you use `asus-dialpad-driver`, stop it and disab
 ```sh
 cargo build --release
 cargo build --release -p odial-display
+cargo build --release -p odial-settings
 
 # The group that may open the touchpad, its light and the virtual input device
 sudo groupadd --force --system odial
@@ -32,7 +33,11 @@ sudo install -D --owner=root --group=odial --mode=2755 target/release/odial /usr
 # The dial on the screen, which needs no special rights
 sudo install -Dm755 target/release/odial-display /usr/local/bin/odial-display
 
-# Start both when someone logs in
+# The settings window, with its entry among the programs
+sudo install -Dm755 target/release/odial-settings /usr/local/bin/odial-settings
+sudo install -Dm644 -t /usr/local/share/applications dist/odial-settings.desktop
+
+# Start the first two when someone logs in
 sudo install -Dm644 -t /etc/systemd/user dist/odial.service dist/odial-display.service
 sudo systemctl --global enable odial odial-display
 ```
@@ -74,6 +79,10 @@ Do step 1 again to switch the dial off. It also switches off after two minutes w
 
 ## Configure
 
+Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. Saving makes odial use the changes at once.
+
+The window keeps to the dial menus. Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
+
 Every account has its own file, `~/.config/odial/config.toml`. Start from a copy of the defaults; the file explains every setting:
 
 ```sh
@@ -100,7 +109,7 @@ odial --check && systemctl --user restart odial odial-display
 
 ## On-screen dial
 
-`odial-display` shows the menu, the open function and its value while the dial is on. It floats above the other windows, never takes the focus, and lets mouse clicks through. Choose its place in the `[display]` section of the configuration.
+`odial-display` shows the menu, the open function and its value while the dial is on. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
 It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick.
 
@@ -118,7 +127,8 @@ It replaces `dialpad_ui.py` of the Python project, which does not work with odia
 ```sh
 systemctl --user stop odial odial-display
 sudo systemctl --global disable odial odial-display
-sudo rm /usr/local/bin/odial /usr/local/bin/odial-display
+sudo rm /usr/local/bin/odial /usr/local/bin/odial-display /usr/local/bin/odial-settings
+sudo rm /usr/local/share/applications/odial-settings.desktop
 sudo rm /etc/systemd/user/odial.service /etc/systemd/user/odial-display.service
 sudo rm /etc/udev/rules.d/70-odial.rules /etc/modules-load.d/odial.conf
 sudo groupdel odial
@@ -135,3 +145,5 @@ Then reboot. That gives the devices their usual owners back and ends the odial o
 odial is an independent rewrite in Rust, inspired by [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver). Thanks to its contributors, who worked out how the hardware is controlled and where the dial is on the touchpads.
 
 odial is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version. It comes without any warranty.
+
+The settings window contains libraries under the Apache License 2.0, which only fits version 3 of the GNU General Public License. A finished `odial-settings` program can therefore be passed on under version 3 or later only.

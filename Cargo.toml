@@ -1,5 +1,5 @@
 [workspace]
-members = ["display"]
+members = ["display", "settings"]
 
 [package]
 name = "odial"

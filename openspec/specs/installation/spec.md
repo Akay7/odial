@@ -46,3 +46,17 @@ The display SHALL be installed as a program without extra rights, with a service
 #### Scenario: Login
 - **WHEN** an account logs in to Plasma
 - **THEN** its display runs, and appears when the dial is switched on
+
+### Requirement: Settings program
+The settings window SHALL be installed without extra rights and SHALL appear among the desktop's programs. odial SHALL work without it.
+
+#### Scenario: Opening
+- **WHEN** a user searches for "dial" in the program menu
+- **THEN** the settings window is found and opens for that user's own configuration
+
+### Requirement: Settings survive a restart
+Restarting the display service SHALL NOT close a settings window that the display has opened.
+
+#### Scenario: Saving
+- **WHEN** the user opens the settings with a click on the dial and saves
+- **THEN** the dial uses the new menus, and the settings window stays open

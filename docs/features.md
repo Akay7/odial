@@ -18,6 +18,10 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 10 | On-screen dial | `odial-display` shows the menu and values as an overlay, for every account, without Python | done |
 | 11 | Corner swipe | A swipe from the corner icon to the centre switches the dial, as on Windows | done |
 | 12 | Opening on touch | Switching on only lights the dial; it appears on the screen when touched, and the centre goes back one step at a time | done |
+| 13 | Settings window | `odial-settings` sets up the dial menu of each app, without editing a file | done |
+| 14 | Settings from the dial | A click on the dial on the screen opens the settings, as on Windows | done |
+| 15 | Lighter display | The dial on the screen uses about 6 MB instead of 36 | done |
+| 16 | Dragging the dial | The dial on the screen can be dragged with the mouse and stays there | done |
 
 ## Later
 

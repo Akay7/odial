@@ -4,12 +4,11 @@ use std::f64::consts::TAU;
 use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::Read;
-use std::process::Command;
 
 use resvg::tiny_skia::{Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
-use resvg::usvg::fontdb::{Database, Family, Query};
-use resvg::usvg::{FontdbResolver, ImageHrefResolver, Options, Resolvers, Tree};
+use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Resolvers, Tree};
 
+use crate::fonts;
 use crate::message::{Slice, View};
 
 /// Width and height of the picture, in points.
@@ -32,7 +31,7 @@ const CENTRE_COLOUR: [u8; 3] = [0x21, 0x25, 0x35];
 const LARGEST_ICON: u64 = 64 * 1024;
 
 pub struct Painter {
-    fonts: FontdbResolver,
+    fonts: Box<dyn FontResolver>,
 }
 
 impl Default for Painter {
@@ -42,9 +41,8 @@ impl Default for Painter {
 }
 
 impl Painter {
-    /// The fonts are only looked for when a text is drawn for the first time.
     pub fn new() -> Self {
-        Self { fonts: FontdbResolver::new(system_fonts) }
+        Self { fonts: fonts::system() }
     }
 
     /// `scale` is the number of pixels per point.
@@ -93,29 +91,9 @@ impl Painter {
             resolve_data: Box::new(|_, _, _, _| None),
             resolve_string: Box::new(|_, _, _| None),
         };
-        let resolvers = Resolvers { font: &self.fonts, image_href };
+        let resolvers = Resolvers { font: &*self.fonts, image_href };
         Tree::from_data(svg, &Options::default(), &resolvers).ok()
     }
-}
-
-/// The fonts of the system, with the preferred one as `sans-serif`.
-fn system_fonts() -> Database {
-    const COMMON: [&str; 5] = ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Cantarell", "Arial"];
-
-    let mut fonts = Database::new();
-    fonts.load_system_fonts();
-    let preferred = Command::new("fc-match").args(["--format=%{family[0]}", "sans-serif"]).output();
-    let preferred = preferred.ok().and_then(|output| String::from_utf8(output.stdout).ok());
-    let is_installed = |name: &&str| {
-        let query = Query { families: &[Family::Name(name)], ..Default::default() };
-        fonts.query(&query).is_some()
-    };
-    let name = preferred.as_deref().into_iter().chain(COMMON).find(is_installed);
-    let first = || fonts.faces().find_map(|face| Some(face.families.first()?.0.as_str()));
-    if let Some(name) = name.or_else(first).map(ToOwned::to_owned) {
-        fonts.set_sans_serif_family(name);
-    }
-    fonts
 }
 
 /// Not by the size that the file claims, because that can be wrong.
@@ -289,6 +267,19 @@ fn segment(from: f64, to: f64) -> String {
         "M{ax:.3} {ay:.3}A{RADIUS} {RADIUS} 0 {large} 1 {bx:.3} {by:.3}\
          L{cx:.3} {cy:.3}A{CENTRE_RADIUS} {CENTRE_RADIUS} 0 {large} 0 {dx:.3} {dy:.3}Z"
     )
+}
+
+/// The area of the dial as rectangles: left, top, width and height, in points.
+pub fn strips() -> Vec<[i32; 4]> {
+    const HEIGHT: i32 = 4;
+
+    let strip = |top: i32| {
+        let distance = f64::from(top) + f64::from(HEIGHT) / 2.0 - MIDDLE;
+        let half = (RADIUS * RADIUS - distance * distance).max(0.0).sqrt().round() as i32;
+        let left = MIDDLE.round() as i32 - half;
+        (half > 0).then_some([left, top, 2 * half, HEIGHT])
+    };
+    (0..SIZE as i32).step_by(HEIGHT as usize).filter_map(strip).collect()
 }
 
 #[cfg(test)]

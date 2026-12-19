@@ -1,0 +1,79 @@
+# Spec Delta
+
+## Purpose
+
+Lets users set up the dial menu of each application without editing a file.
+
+## ADDED Requirements
+
+### Requirement: Applications
+The window SHALL list the applications that have their own menu, after an entry for all other applications. It SHALL let the user add one from the installed programs, with a search, and remove one. An application SHALL be shown with its name, or with its pattern if no installed program fits.
+
+#### Scenario: Add
+- **WHEN** the user adds Firefox
+- **THEN** it appears in the list without functions, and the functions added next belong to it
+
+#### Scenario: Already there
+- **WHEN** the user adds an application that already has a menu
+- **THEN** the existing entry is chosen, which is the one that odial would use
+
+#### Scenario: Remove
+- **WHEN** the user removes an application
+- **THEN** the normal menu applies to it after saving
+
+### Requirement: Functions
+The window SHALL show the functions of the chosen application in their order, and SHALL let the user add, change, move and delete them. A function SHALL be either turned, with an action for each direction, or pressed, with one action. An action SHALL be a shortcut, a command or scrolling.
+
+#### Scenario: Ready-made function
+- **WHEN** the user adds "Zoom" from the list
+- **THEN** turning right sends Ctrl and = and turning left sends Ctrl and -
+
+#### Scenario: Own shortcut
+- **WHEN** the user records a shortcut and presses Ctrl, Shift and Z
+- **THEN** the action sends exactly these keys
+
+#### Scenario: Normal menu
+- **WHEN** the file has no functions for all other applications
+- **THEN** the window shows the built-in ones
+
+### Requirement: Saving
+Nothing SHALL be written before the user saves. Saving SHALL change only what the user changed: other sections and settings that the window does not show SHALL stay, and so SHALL comments, except those of something that the user deletes and those inside a list that is written in one piece, such as `app = [{ ... }]`. The window SHALL NOT write a configuration that odial refuses, and SHALL show the reason instead.
+
+#### Scenario: First use
+- **WHEN** there is no file and the user adds a menu for one application and saves
+- **THEN** the new file contains that application, and the built-in normal menu still applies
+
+#### Scenario: Hidden settings
+- **WHEN** the user changes the title of a function that has a `threshold` and a `value`
+- **THEN** both are still there after saving
+
+#### Scenario: Application without functions
+- **WHEN** an application has no functions and the user saves
+- **THEN** nothing is written, and the window names the application
+
+#### Scenario: File with a mistake
+- **WHEN** the existing file cannot be read by odial
+- **THEN** the window shows the mistake and does not overwrite the file
+
+#### Scenario: File changed meanwhile
+- **WHEN** another program has changed the file since the window was opened
+- **THEN** saving does not overwrite it, and the window says why
+
+#### Scenario: Closing
+- **WHEN** the user closes the window with changes that are not saved, or while something has been entered in a function
+- **THEN** the window asks first
+
+#### Scenario: Use at once
+- **WHEN** saving succeeds and odial runs as a service
+- **THEN** odial uses the new menus without the user doing anything else; if it does not run as a service, the window says so
+
+### Requirement: Appearance
+On KDE Plasma the window SHALL use the colours of the user's colour scheme. Elsewhere, or if they cannot be read, it SHALL use KDE's Breeze colours, light or dark as the desktop asks for.
+
+#### Scenario: Own colour scheme
+- **WHEN** the user has chosen a colour scheme in KDE and opens the window
+- **THEN** its backgrounds, texts, buttons and the selection have the colours of that scheme
+
+#### Scenario: Another desktop
+- **WHEN** the window opens on GNOME in dark mode
+- **THEN** it uses the dark Breeze colours

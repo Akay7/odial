@@ -1,0 +1,347 @@
+//! Changes the text of the configuration, and only where the user changed something.
+
+use odial::config::{Config, DEFAULT_CONFIG};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+
+/// Whose functions: an application of the file, by its place, or all others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Normal,
+    App(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Names such as `KEY_LEFTCTRL`.
+    Keys(Vec<String>),
+    Scroll(i64),
+    Command(String),
+}
+
+/// Everything that a function can have in the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Function {
+    pub title: String,
+    pub icon: Option<String>,
+    pub threshold: Option<f64>,
+    pub clockwise: Option<Action>,
+    pub counterclockwise: Option<Action>,
+    pub press: Option<Action>,
+    pub value: Option<String>,
+    pub unit: Option<String>,
+}
+
+/// What an application is recognised by.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct App {
+    pub patterns: Vec<String>,
+    pub titles: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Document {
+    toml: DocumentMut,
+    /// The text in the file, and what `toml` writes for it. They can differ in what the
+    /// library does not keep, such as the line ends of Windows.
+    file: String,
+    unchanged: String,
+}
+
+/// Some programs put it at the start of a text.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+impl Document {
+    /// Fails with odial's own message if it would refuse the text.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        Config::parse(text).map_err(|error| error.to_string())?;
+        let toml: DocumentMut =
+            text.parse().map_err(|error: toml_edit::TomlError| error.to_string())?;
+        let unchanged = toml.to_string();
+        Ok(Self { toml, file: text.to_owned(), unchanged })
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.toml.to_string() != self.unchanged
+    }
+
+    /// Call it when `text`, from the function of that name, is in the file.
+    pub fn mark_saved(&mut self, text: &str) {
+        self.file = text.to_owned();
+        self.unchanged = self.toml.to_string();
+    }
+
+    /// The entry that odial uses for a window with one of these classes. The title of a window
+    /// can lead to another one, but that is not known here.
+    pub fn app_for(&self, classes: &[String]) -> Option<usize> {
+        let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
+        self.apps().iter().position(|app| {
+            let mut patterns = app.patterns.iter().map(|pattern| pattern.trim().to_lowercase());
+            patterns.any(|pattern| classes.iter().any(|class| class.contains(&pattern)))
+        })
+    }
+
+    pub fn apps(&self) -> Vec<App> {
+        let texts = |app: &dyn TableLike, key| {
+            let list = app.get(key).and_then(Item::as_array);
+            let texts = list.into_iter().flatten().filter_map(Value::as_str);
+            texts.map(ToOwned::to_owned).collect()
+        };
+        let apps = self.toml.get("app").map(tables).unwrap_or_default();
+        apps.iter()
+            .map(|app| App { patterns: texts(*app, "match"), titles: texts(*app, "title") })
+            .collect()
+    }
+
+    /// For the normal menu, these are the built-in ones unless the file has its own.
+    pub fn functions(&self, menu: Menu) -> Vec<Function> {
+        match self.function_list(menu) {
+            Some(list) => tables(list).into_iter().map(read_function).collect(),
+            None if menu == Menu::Normal => {
+                tables(&built_in_functions()).into_iter().map(read_function).collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn function_list(&self, menu: Menu) -> Option<&Item> {
+        match menu {
+            Menu::Normal => self.toml.get("default")?.get("function"),
+            Menu::App(index) => tables(self.toml.get("app")?).get(index)?.get("function"),
+        }
+    }
+
+    /// Adds an application without functions at the end and returns its place.
+    pub fn add_app(&mut self, patterns: &[String]) -> usize {
+        let is_first = self.toml.to_string().is_empty();
+        let mut app = Table::new();
+        app.insert(
+            "match",
+            Item::Value(Array::from_iter(patterns.iter().map(String::as_str)).into()),
+        );
+        app.decor_mut().set_prefix(if is_first { "" } else { "\n" });
+        let apps = as_tables(self.toml.entry("app").or_insert(Item::None));
+        apps.push(app);
+        let index = apps.len() - 1;
+        self.number();
+        index
+    }
+
+    pub fn remove_app(&mut self, index: usize) {
+        as_tables(self.toml.entry("app").or_insert(Item::None)).remove(index);
+        self.number();
+    }
+
+    pub fn add_function(&mut self, menu: Menu, function: &Function) {
+        let mut table = Table::new();
+        table.decor_mut().set_prefix("\n");
+        table.insert("title", Item::Value(function.title.as_str().into()));
+        let titled = Function { title: function.title.clone(), ..Default::default() };
+        write_changes(&mut table, &titled, function);
+        self.functions_mut(menu).push(table);
+        self.number();
+    }
+
+    pub fn set_function(&mut self, menu: Menu, index: usize, function: &Function) {
+        let old = self.functions(menu).swap_remove(index);
+        if old == *function {
+            return;
+        }
+        let table = self.functions_mut(menu).get_mut(index).expect("it was read just now");
+        write_changes(table, &old, function);
+    }
+
+    pub fn remove_function(&mut self, menu: Menu, index: usize) {
+        self.functions_mut(menu).remove(index);
+        self.number();
+    }
+
+    pub fn move_function(&mut self, menu: Menu, from: usize, to: usize) {
+        let functions = self.functions_mut(menu);
+        let function = functions.remove(from);
+        functions.insert(to, function);
+        self.number();
+    }
+
+    /// The text to save, or why odial would refuse it.
+    pub fn text(&self) -> Result<String, String> {
+        if self.functions(Menu::Normal).is_empty() {
+            // Without any, odial would silently use the built-in ones again.
+            return Err("the menu for all other apps has no functions".into());
+        }
+        if !self.is_changed() {
+            return Ok(self.file.clone());
+        }
+        let mut text = self.toml.to_string();
+        let lines = self.file.matches('\n').count();
+        if lines > 0 && self.file.matches("\r\n").count() == lines {
+            text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        }
+        if self.file.starts_with(BYTE_ORDER_MARK) && !text.starts_with(BYTE_ORDER_MARK) {
+            text.insert(0, BYTE_ORDER_MARK);
+        }
+        Config::parse(&text).map_err(|error| error.to_string())?;
+        Ok(text)
+    }
+
+    /// The functions as `[[...]]` tables, written out if the menu does not have any yet.
+    fn functions_mut(&mut self, menu: Menu) -> &mut ArrayOfTables {
+        let owner: &mut Table = match menu {
+            Menu::Normal => {
+                let owner = self.toml.entry("default").or_insert_with(|| {
+                    let mut owner = Table::new();
+                    owner.set_implicit(true);
+                    Item::Table(owner)
+                });
+                let owner = as_table(owner);
+                owner.entry("function").or_insert_with(built_in_functions);
+                owner
+            }
+            Menu::App(index) => {
+                let apps = as_tables(self.toml.entry("app").or_insert(Item::None));
+                apps.get_mut(index).expect("the application is in the list")
+            }
+        };
+        let functions = owner.entry("function").or_insert(Item::None);
+        let is_converted = functions.as_array_of_tables().is_none();
+        as_tables(functions);
+        if is_converted {
+            self.number();
+        }
+        let owner = match menu {
+            Menu::Normal => &mut self.toml["default"],
+            Menu::App(index) => &mut self.toml["app"][index],
+        };
+        as_tables(&mut owner["function"])
+    }
+
+    /// The text is written in the order of these numbers. They are only right for what was read.
+    fn number(&mut self) {
+        fn number(table: &mut Table, next: &mut isize) {
+            for (_, item) in table.iter_mut() {
+                let tables: Vec<&mut Table> = match item {
+                    Item::Table(table) => vec![table],
+                    Item::ArrayOfTables(tables) => tables.iter_mut().collect(),
+                    _ => continue,
+                };
+                for table in tables {
+                    table.set_position(Some(*next));
+                    *next += 1;
+                    number(table, next);
+                }
+            }
+        }
+        number(self.toml.as_table_mut(), &mut 0);
+    }
+}
+
+fn built_in_functions() -> Item {
+    let built_in: DocumentMut =
+        DEFAULT_CONFIG.parse().expect("the built-in configuration is valid");
+    built_in["default"]["function"].clone()
+}
+
+/// The tables of `[[name]]` or `name = [{ ... }]`.
+fn tables(item: &Item) -> Vec<&dyn TableLike> {
+    match item {
+        Item::ArrayOfTables(tables) => tables.iter().map(|table| table as _).collect(),
+        Item::Value(Value::Array(list)) => {
+            list.iter().filter_map(Value::as_inline_table).map(|table| table as _).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Rewrites `name = [{ ... }]` as `[[name]]`.
+fn as_tables(item: &mut Item) -> &mut ArrayOfTables {
+    if !item.is_array_of_tables() {
+        let tables = std::mem::take(item).into_array_of_tables().unwrap_or_default();
+        *item = Item::ArrayOfTables(tables);
+    }
+    item.as_array_of_tables_mut().expect("it is one now")
+}
+
+/// Rewrites `name = { ... }` as `[name]`.
+fn as_table(item: &mut Item) -> &mut Table {
+    if !item.is_table() {
+        *item = Item::Table(std::mem::take(item).into_table().unwrap_or_default());
+    }
+    item.as_table_mut().expect("it is one now")
+}
+
+fn read_function(table: &dyn TableLike) -> Function {
+    let text = |key| table.get(key).and_then(Item::as_str).map(ToOwned::to_owned);
+    let action = |key| table.get(key).and_then(Item::as_table_like).and_then(read_action);
+    let number = |item: &Item| item.as_float().or_else(|| Some(item.as_integer()? as f64));
+    Function {
+        title: text("title").unwrap_or_default(),
+        icon: text("icon"),
+        threshold: table.get("threshold").and_then(number),
+        clockwise: action("clockwise"),
+        counterclockwise: action("counterclockwise"),
+        press: action("press"),
+        value: text("value"),
+        unit: text("unit"),
+    }
+}
+
+fn read_action(table: &dyn TableLike) -> Option<Action> {
+    if let Some(keys) = table.get("keys").and_then(Item::as_array) {
+        let names = keys.iter().filter_map(Value::as_str);
+        return Some(Action::Keys(names.map(ToOwned::to_owned).collect()));
+    }
+    if let Some(steps) = table.get("scroll").and_then(Item::as_integer) {
+        return Some(Action::Scroll(steps));
+    }
+    table.get("command").and_then(Item::as_str).map(|text| Action::Command(text.to_owned()))
+}
+
+fn action_value(action: &Action) -> Value {
+    let (key, value) = match action {
+        Action::Keys(names) => ("keys", Array::from_iter(names.iter().map(String::as_str)).into()),
+        Action::Scroll(steps) => ("scroll", Value::from(*steps)),
+        Action::Command(text) => ("command", Value::from(text.as_str())),
+    };
+    Value::InlineTable(InlineTable::from_iter([(key, value)]))
+}
+
+fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
+    fn text(text: &Option<String>) -> Option<Value> {
+        text.as_deref().map(Value::from)
+    }
+    fn action(action: &Option<Action>) -> Option<Value> {
+        action.as_ref().map(action_value)
+    }
+    // 45, not 45.0, as people write it.
+    let number = |number: f64| {
+        if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
+    };
+    let mut set = |key: &str, is_changed: bool, value: Option<Value>| {
+        if !is_changed {
+            return;
+        }
+        let Some(mut value) = value else {
+            table.remove(key);
+            return;
+        };
+        // Keeps a comment at the end of the line.
+        if let Some(old) = table.get(key).and_then(Item::as_value) {
+            *value.decor_mut() = old.decor().clone();
+            *table.get_mut(key).expect("it was there just now") = Item::Value(value);
+        } else {
+            table.remove(key);
+            table.insert(key, Item::Value(value));
+        }
+    };
+    set("title", old.title != new.title, Some(new.title.as_str().into()));
+    set("icon", old.icon != new.icon, text(&new.icon));
+    set("threshold", old.threshold != new.threshold, new.threshold.map(number));
+    set("clockwise", old.clockwise != new.clockwise, action(&new.clockwise));
+    set(
+        "counterclockwise",
+        old.counterclockwise != new.counterclockwise,
+        action(&new.counterclockwise),
+    );
+    set("press", old.press != new.press, action(&new.press));
+    set("value", old.value != new.value, text(&new.value));
+    set("unit", old.unit != new.unit, text(&new.unit));
+}
