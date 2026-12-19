@@ -1,0 +1,25 @@
+//! The log.
+
+use tracing::Subscriber;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::SubscriberExt;
+
+/// Writes what `filter` selects to `writer`.
+///
+/// Any program can start an installed odial and read its log, but must not learn the touches
+/// that way. They are logged at trace level, which `hide_touches` leaves out.
+pub fn subscriber<W>(filter: EnvFilter, hide_touches: bool, writer: W) -> impl Subscriber
+where
+    W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
+{
+    let most = if hide_touches { LevelFilter::DEBUG } else { LevelFilter::TRACE };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(writer)
+        // Reporting that the writer is closed would panic, and skip the cleanup.
+        .log_internal_errors(false)
+        .finish()
+        .with(most)
+}

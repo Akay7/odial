@@ -1,31 +1,41 @@
 use std::env;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use clap::Parser;
+use evdev::uinput::VirtualDeviceBuilder;
+use nix::unistd::getuid;
 use odial::config::{Config, Profile, Window};
 use odial::daemon::{self, Machine};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::kde::{self, PointerHold};
 use odial::light::Light;
-use odial::output::Output;
-use odial::touchpad::{self, TouchReader};
+use odial::log;
+use odial::output::{self, Output};
+use odial::privilege::with_granted_group;
+use odial::session::{self, ActiveUser};
+use odial::touchpad::{self, TouchReader, Touchpad};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::util::SubscriberInitExt;
 use zbus::Connection;
 use zbus::connection::Builder;
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
+const EXIT_FAILURE: u8 = 1;
+
+const UINPUT: &str = "/dev/uinput";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Enough to read a value and send the last message to the display.
@@ -35,6 +45,11 @@ const DISPLAY_TIMEOUT: Duration = Duration::from_secs(1);
 enum UserError {
     #[error("the touchpad {0:04x}:{1:04x} is not known; describe it in the [layout] section")]
     UnknownTouchpad(u16, u16),
+    #[error(
+        "may not open {}. An administrator has to set odial up once for this computer, see \
+         \"Install\" in its README. Then start the installed program, not a copy of it", .0.display()
+    )]
+    NoAccess(PathBuf),
     #[error("odial is already running")]
     AlreadyRunning,
 }
@@ -52,15 +67,20 @@ struct Arguments {
 }
 
 fn main() -> ExitCode {
-    let filter = EnvFilter::try_from_env("ODIAL_LOG").unwrap_or_else(|_| "odial=info".into());
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(io::stderr)
-        // Reporting that stderr is closed would panic, and skip the cleanup.
-        .log_internal_errors(false)
-        .init();
-
     let arguments = Arguments::parse();
+    // Nothing else may happen with the group that the installed program has here: the
+    // configuration, the environment and the desktop belong to the user.
+    let opened = with_granted_group(|| (!arguments.check).then(Devices::open));
+    let (devices, granted) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            eprintln!("odial: cannot give up the group of the program file: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let filter = EnvFilter::try_from_env("ODIAL_LOG").unwrap_or_else(|_| "odial=info".into());
+    log::subscriber(filter, granted, io::stderr).init();
+
     let config = match load_config(arguments.config) {
         Ok(config) => config,
         Err(error) => {
@@ -68,16 +88,51 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USER);
         }
     };
-    if arguments.check {
+    let Some(devices) = devices else {
         println!("The configuration is valid.");
         return ExitCode::SUCCESS;
-    }
-    match run(&config) {
+    };
+    match devices.and_then(|devices| run(&config, devices, granted)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("odial: {error:#}");
-            if error.is::<UserError>() { ExitCode::from(EXIT_USER) } else { ExitCode::FAILURE }
+            ExitCode::from(exit_code(&error))
         }
+    }
+}
+
+fn exit_code(error: &anyhow::Error) -> u8 {
+    if error.is::<UserError>() { EXIT_USER } else { EXIT_FAILURE }
+}
+
+fn cannot_open(path: &Path, error: io::Error, installed: bool) -> anyhow::Error {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied if !installed => UserError::NoAccess(path.into()).into(),
+        // With the group, access may only be late: a device that has just come back first
+        // belongs to root. So this is worth trying again.
+        _ => anyhow!(error).context(format!("cannot open {}", path.display())),
+    }
+}
+
+/// The devices, opened before anything is known about the configuration. Errors wait until it
+/// is clear that they matter.
+struct Devices {
+    touchpad: Touchpad,
+    events: io::Result<File>,
+    uinput: io::Result<VirtualDeviceBuilder<'static>>,
+    light: Option<io::Result<Light>>,
+}
+
+impl Devices {
+    fn open() -> anyhow::Result<Self> {
+        let touchpad = touchpad::find(Path::new(touchpad::SYS_CLASS_INPUT))?
+            .context("no ASUS touchpad found")?;
+        Ok(Self {
+            events: touchpad::open(&touchpad.event),
+            uinput: output::open(),
+            light: touchpad.hidraw.as_deref().map(Light::open),
+            touchpad,
+        })
     }
 }
 
@@ -103,8 +158,9 @@ fn user_directory(variable: &str, default: &str) -> anyhow::Result<PathBuf> {
     Ok(base.join("odial"))
 }
 
+/// `installed` means that this program can open devices that the user's others cannot.
 #[tokio::main(flavor = "current_thread")]
-async fn run(config: &Config) -> anyhow::Result<()> {
+async fn run(config: &Config, devices: Devices, installed: bool) -> anyhow::Result<()> {
     // First, so that a signal during the start also ends in a clean stop.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -117,12 +173,28 @@ async fn run(config: &Config) -> anyhow::Result<()> {
         }
     };
 
-    let touchpad =
-        touchpad::find(Path::new(touchpad::SYS_CLASS_INPUT))?.context("no ASUS touchpad found")?;
-    let Some(layout) = config.layout_for(touchpad.vendor, touchpad.product) else {
+    let Devices { touchpad, events, uinput, light } = devices;
+    // Otherwise any program could show odial a dial as large as the touchpad, and learn from
+    // the dial's actions where the user touches it.
+    let Some(layout) = config.layout_for(touchpad.vendor, touchpad.product, installed) else {
         bail!(UserError::UnknownTouchpad(touchpad.vendor, touchpad.product));
     };
+    if config.layout.is_some_and(|configured| configured != layout) {
+        warn!("ignoring the [layout] section, because an installed odial knows this touchpad");
+    }
+    let events = events.map_err(|error| cannot_open(&touchpad.event, error, installed))?;
+    let uinput = uinput.map_err(|error| cannot_open(Path::new(UINPUT), error, installed))?;
     info!("using {} at {}", touchpad.name, touchpad.event.display());
+
+    let user = getuid().as_raw();
+    let presence = async {
+        let login_manager = session::connect(session::system_bus()).await?;
+        ActiveUser::new(&login_manager, user).await
+    };
+    let mut presence = timeout(CONNECT_TIMEOUT, presence)
+        .await
+        .context("the login manager does not answer")?
+        .context("cannot ask the login manager who is at the screen")?;
 
     let desktop = match Desktop::connect(&touchpad.event).await {
         Ok(desktop) => Some(desktop),
@@ -141,26 +213,25 @@ async fn run(config: &Config) -> anyhow::Result<()> {
     let pointer = desktop.as_ref().map(|desktop| desktop.pointer.clone());
 
     let result = async {
-        let mut reader = TouchReader::open(&touchpad.event)
+        let mut reader = TouchReader::new(events)
             .with_context(|| format!("cannot read {}", touchpad.event.display()))?;
-        let output =
-            Output::new(config).context("cannot create a virtual device with /dev/uinput")?;
         let (display, updates) = mpsc::unbounded_channel();
-        let feed = display::feed(display::SOCKET.into(), config.settings.menu_slices, updates);
+        let feed =
+            display::feed(display::SOCKET.into(), user, config.settings.menu_slices, updates);
         let feed = tokio::spawn(feed);
+        let light = usable_light(light);
         let mut hardware =
-            Hardware { output, light: open_light(touchpad.hidraw.as_deref()), pointer, display };
-        // They may still be on from a run that was killed.
-        hardware.switch_light(false);
-        hardware.show(Update::Switch(false));
+            Hardware { config, uinput: Some(uinput), output: None, light, pointer, display };
 
         let profile = Arc::new(config.default.clone());
         let dial = Dial::new(config.settings.clone(), layout, reader.width(), profile);
         info!("ready; hold the corner icon to switch the dial on");
-        let result = daemon::operate(config, dial, &mut reader, windows, &mut hardware, stop).await;
+        let result =
+            daemon::operate(config, dial, &mut reader, windows, &mut presence, &mut hardware, stop)
+                .await;
         drop(hardware);
         let _ = timeout(DISPLAY_TIMEOUT, feed).await;
-        result.context("lost a device")
+        result.context("the dial had to stop")
     }
     .await;
     if let Some(desktop) = desktop {
@@ -169,14 +240,14 @@ async fn run(config: &Config) -> anyhow::Result<()> {
     result
 }
 
-fn open_light(path: Option<&Path>) -> Option<Light> {
-    let Some(path) = path else {
+fn usable_light(light: Option<io::Result<Light>>) -> Option<Light> {
+    let Some(light) = light else {
         warn!("the touchpad has no hidraw device, so the dial works without its light");
         return None;
     };
-    Light::open(path)
+    light
         .inspect_err(|error| {
-            warn!("cannot open {}, so the dial works without its light: {error}", path.display());
+            warn!("cannot open the light (hidraw), so the dial works without it: {error}")
         })
         .ok()
 }
@@ -237,14 +308,17 @@ impl Desktop {
     }
 }
 
-struct Hardware {
-    output: Output,
+struct Hardware<'a> {
+    config: &'a Config,
+    /// Until there is an `output`.
+    uinput: Option<VirtualDeviceBuilder<'static>>,
+    output: Option<Output>,
     light: Option<Light>,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
 }
 
-impl Hardware {
+impl Hardware<'_> {
     fn switch_light(&mut self, on: bool) {
         if let Some(light) = &self.light
             && let Err(error) = light.set(on)
@@ -260,9 +334,20 @@ impl Hardware {
     }
 }
 
-impl Machine for Hardware {
+impl Machine for Hardware<'_> {
     fn use_profile(&mut self, profile: &Arc<Profile>) {
         self.show(Update::Profile(profile.clone()));
+    }
+
+    fn arrive(&mut self) -> io::Result<()> {
+        // Not earlier, because the new device also shows up for whoever is at the screen.
+        if let Some(uinput) = self.uinput.take() {
+            self.output = Some(Output::new(uinput, self.config)?);
+        }
+        // They may still be on from a run that was killed.
+        self.switch_light(false);
+        self.show(Update::Switch(false));
+        Ok(())
     }
 
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
@@ -277,9 +362,30 @@ impl Machine for Hardware {
                     pointer.send_replace(hold);
                 }
             }
-            Effect::Run(action) => self.output.perform(&action)?,
+            Effect::Run(action) => {
+                if let Some(output) = &mut self.output {
+                    output.perform(&action)?;
+                }
+            }
             Effect::Feedback(feedback) => self.show(Update::Feedback(feedback)),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_access_is_for_an_administrator_unless_odial_is_installed() {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let error = cannot_open(Path::new("/dev/input/event13"), denied(), false);
+        let message = format!("{error:#}");
+        assert!(message.contains("event13") && message.contains("administrator"), "{message}");
+        assert_eq!(exit_code(&error), 2);
+        assert_eq!(exit_code(&cannot_open(Path::new(UINPUT), denied(), true)), 1);
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert_eq!(exit_code(&cannot_open(Path::new(UINPUT), gone, false)), 1);
     }
 }

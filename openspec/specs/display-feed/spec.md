@@ -53,3 +53,10 @@ The system SHALL work without a display program and SHALL NOT run value commands
 #### Scenario: Nobody listens
 - **WHEN** no program listens, even if one has left its socket behind
 - **THEN** the dial works and no value command runs
+
+### Requirement: Own display only
+The system SHALL only send messages to a socket that belongs to its own user.
+
+#### Scenario: Another account's display
+- **WHEN** the socket belongs to another user
+- **THEN** nothing is sent, and the dial works as without a display

@@ -239,10 +239,11 @@ impl Config {
             .map_or(&self.default, |app| &app.profile)
     }
 
-    /// The configured layout, or the known one for this touchpad.
-    pub fn layout_for(&self, vendor: u16, product: u16) -> Option<Layout> {
-        self.layout
-            .or_else(|| KNOWN_TOUCHPADS.contains(&(vendor, product)).then_some(PROART_LAYOUT))
+    /// The configured layout or the one known for this touchpad. If there are both, the known
+    /// one is only used if `known_first` is set.
+    pub fn layout_for(&self, vendor: u16, product: u16, known_first: bool) -> Option<Layout> {
+        let known = KNOWN_TOUCHPADS.contains(&(vendor, product)).then_some(PROART_LAYOUT);
+        if known_first { known.or(self.layout) } else { self.layout.or(known) }
     }
 }
 

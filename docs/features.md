@@ -13,6 +13,8 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 5 | KDE integration | Functions follow the active window; the pointer stays still while the dial is used | done |
 | 6 | Daemon | The `odial` command that ties it together, and the feed for the on-screen dial | done |
 | 7 | Installation | systemd user service and udev rules, so device access survives a reboot | done |
+| 8 | Device access | Only odial can open the devices, not every program of the user | done |
+| 9 | Several accounts | Every account can use the dial with its own configuration, and only whoever is at the screen controls it | done |
 
 ## Later
 

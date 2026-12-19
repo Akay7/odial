@@ -3,7 +3,7 @@
 use std::io;
 use std::process::Stdio;
 
-use evdev::uinput::VirtualDevice;
+use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, RelativeAxisCode};
 use tokio::process::Command;
 use tracing::warn;
@@ -13,13 +13,18 @@ use crate::config::{Action, Config};
 /// What the kernel calls one wheel step in its high-resolution axis.
 const FINE_STEPS: i32 = 120;
 
+/// Opens `/dev/uinput`, for `Output`.
+pub fn open() -> io::Result<VirtualDeviceBuilder<'static>> {
+    VirtualDevice::builder()
+}
+
 pub struct Output {
     device: VirtualDevice,
 }
 
 impl Output {
     /// Creates the virtual device that can send everything `config` uses.
-    pub fn new(config: &Config) -> io::Result<Self> {
+    pub fn new(uinput: VirtualDeviceBuilder, config: &Config) -> io::Result<Self> {
         // The button and X/Y are never sent. Without them udev takes the device for a mere
         // keyboard, and the desktop then ignores its scrolling.
         let keys: AttributeSet<_> =
@@ -32,7 +37,7 @@ impl Output {
         ]
         .into_iter()
         .collect();
-        let device = VirtualDevice::builder()?
+        let device = uinput
             .name("odial DialPad")
             // Not the default, USB: the desktop may switch the touchpad off while an
             // external mouse is connected.

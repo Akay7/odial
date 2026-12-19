@@ -229,17 +229,26 @@ impl PointerHold {
 
     /// Does what was last requested until the sender is gone, then releases the touchpad.
     pub async fn follow(mut self, mut wanted: watch::Receiver<bool>) {
+        let mut failures = 0;
         loop {
             let hold = *wanted.borrow_and_update();
             let changed = match self.set(hold).await {
-                Ok(()) => wanted.changed().await,
+                Ok(()) => {
+                    failures = 0;
+                    wanted.changed().await
+                }
                 Err(error) if hold => {
                     warn!("cannot hold the pointer: {error}");
                     wanted.changed().await
                 }
                 Err(error) => {
-                    warn!("cannot give the touchpad back completely, trying again: {error}");
-                    let retry = tokio::time::timeout(RETRY_DELAY, wanted.changed()).await;
+                    if failures == 0 {
+                        warn!("cannot give the touchpad back completely, trying again: {error}");
+                    }
+                    // KWin may not know the device while another user is at the screen.
+                    let delay = RETRY_DELAY * 2_u32.pow(failures.min(4));
+                    failures += 1;
+                    let retry = tokio::time::timeout(delay, wanted.changed()).await;
                     retry.unwrap_or(Ok(()))
                 }
             };

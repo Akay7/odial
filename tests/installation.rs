@@ -3,7 +3,7 @@ use std::process::Command;
 
 use odial::config::KNOWN_TOUCHPADS;
 
-/// Must sort before 73-seat-late.rules, which acts on the uaccess tag.
+/// Must sort after 50-udev-default.rules, which gives input devices to the group `input`.
 const RULES: &str = "dist/70-odial.rules";
 const SERVICE: &str = "dist/odial.service";
 
@@ -17,7 +17,7 @@ fn lines(path: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_rules_open_the_known_touchpads_and_uinput_and_nothing_else() {
+fn the_rules_give_the_known_touchpads_and_uinput_to_the_group_and_nothing_else() {
     // Bus 0018 is I2C; the kernel appends an instance number.
     let touchpads: Vec<_> = KNOWN_TOUCHPADS
         .iter()
@@ -26,12 +26,12 @@ fn the_rules_open_the_known_touchpads_and_uinput_and_nothing_else() {
     let touchpads = touchpads.join("|");
     let expected = [
         format!(
-            r#"SUBSYSTEM=="input", KERNEL=="event*", ENV{{ID_INPUT_TOUCHPAD}}=="1", KERNELS=="{touchpads}", TAG+="uaccess""#
+            r#"SUBSYSTEM=="input", KERNEL=="event*", ENV{{ID_INPUT_TOUCHPAD}}=="1", KERNELS=="{touchpads}", GROUP="odial", MODE="0660""#
         ),
         format!(
-            r#"SUBSYSTEM=="hidraw", KERNEL=="hidraw*", KERNELS=="{touchpads}", TAG+="uaccess""#
+            r#"SUBSYSTEM=="hidraw", KERNEL=="hidraw*", KERNELS=="{touchpads}", GROUP="odial", MODE="0660""#
         ),
-        r#"SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", TAG+="uaccess""#
+        r#"SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", GROUP="odial", MODE="0660""#
             .to_owned(),
     ];
     assert_eq!(lines(RULES), expected);
@@ -40,7 +40,10 @@ fn the_rules_open_the_known_touchpads_and_uinput_and_nothing_else() {
 #[test]
 fn udev_accepts_the_rules() {
     // `udevadm verify` is missing on some systems and in older versions of systemd.
-    let verify = |path: &str| Command::new("udevadm").args(["verify", path]).output();
+    // The group `odial` only exists where odial is installed.
+    let verify = |path: &str| {
+        Command::new("udevadm").args(["verify", "--resolve-names=never", path]).output()
+    };
     match verify("--help") {
         Ok(output) if output.status.success() => {
             let output = verify(RULES).unwrap();
@@ -60,7 +63,7 @@ fn the_service_starts_with_plasma_and_restarts_when_that_can_help() {
         "StartLimitIntervalSec=120",
         "StartLimitBurst=20",
         "[Service]",
-        "ExecStart=%h/.local/bin/odial",
+        "ExecStart=/usr/local/bin/odial",
         "Restart=on-failure",
         "RestartSec=3",
         "RestartPreventExitStatus=2",

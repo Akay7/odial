@@ -1,11 +1,12 @@
 use std::io;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use odial::config::{Action, Config, Layout, Profile, Window};
-use odial::daemon::{self, Machine, Touches};
+use odial::daemon::{self, Machine, Presence, Touches};
 use odial::dial::{Dial, Effect};
 use odial::touch::{Point, Touch};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -49,9 +50,26 @@ impl Touches for Script {
     }
 }
 
+/// Who is at the screen, and the news about it, which can be late.
+struct Seat {
+    present: Arc<AtomicBool>,
+    news: mpsc::UnboundedReceiver<()>,
+}
+
+impl Presence for Seat {
+    async fn changed(&mut self) -> io::Result<()> {
+        self.news.recv().await.ok_or_else(|| io::Error::other("nobody knows"))
+    }
+
+    async fn check(&mut self) -> io::Result<bool> {
+        Ok(self.present.load(Ordering::Relaxed))
+    }
+}
+
 #[derive(Clone, Default)]
 struct Recorder {
     log: Arc<Mutex<Vec<String>>>,
+    arrivals: Arc<AtomicUsize>,
     broken: bool,
 }
 
@@ -60,7 +78,13 @@ impl Machine for Recorder {
         self.log.lock().unwrap().push(format!("profile {}", profile.functions[0].title));
     }
 
+    fn arrive(&mut self) -> io::Result<()> {
+        self.arrivals.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
+        assert_ne!(self.arrivals.load(Ordering::Relaxed), 0, "{effect:?} before arriving");
         let mut log = self.log.lock().unwrap();
         match effect {
             Effect::Switch(on) => log.push(format!("switch {on}")),
@@ -76,6 +100,9 @@ impl Machine for Recorder {
 struct Rig {
     touches: mpsc::UnboundedSender<io::Result<Vec<Touch>>>,
     windows: watch::Sender<Window>,
+    present: Arc<AtomicBool>,
+    news: mpsc::UnboundedSender<()>,
+    arrivals: Arc<AtomicUsize>,
     stop: oneshot::Sender<()>,
     log: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<io::Result<()>>,
@@ -83,19 +110,49 @@ struct Rig {
 
 impl Rig {
     fn start(broken: bool) -> Self {
+        Self::start_at(broken, true)
+    }
+
+    fn start_at(broken: bool, at_the_screen: bool) -> Self {
         let config = Config::parse(CONFIG).unwrap();
         let (touches, script) = mpsc::unbounded_channel();
         let (windows, window) = watch::channel(Window::default());
+        let present = Arc::new(AtomicBool::new(at_the_screen));
+        let (news, receiver) = mpsc::unbounded_channel();
+        let mut seat = Seat { present: present.clone(), news: receiver };
         let (stop, stopped) = oneshot::channel::<()>();
         let mut machine = Recorder { broken, ..Default::default() };
-        let log = machine.log.clone();
+        let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
             let dial = Dial::new(config.settings.clone(), LAYOUT, 4000.0, profile);
             let stop = async { drop(stopped.await) };
-            daemon::operate(&config, dial, &mut Script(script), window, &mut machine, stop).await
+            daemon::operate(
+                &config,
+                dial,
+                &mut Script(script),
+                window,
+                &mut seat,
+                &mut machine,
+                stop,
+            )
+            .await
         });
-        Self { touches, windows, stop, log, task }
+        Self { touches, windows, present, news, arrivals, stop, log, task }
+    }
+
+    /// Another user, or ours again. The news follows with `announce`.
+    fn at_the_screen(&self, present: bool) {
+        self.present.store(present, Ordering::Relaxed);
+    }
+
+    async fn announce(&self) {
+        self.news.send(()).unwrap();
+        self.wait(0.01).await;
+    }
+
+    fn arrivals(&self) -> usize {
+        self.arrivals.load(Ordering::Relaxed)
     }
 
     /// Sends touches and lets a little (paused) time pass, so that they are handled.
@@ -160,7 +217,7 @@ async fn the_functions_follow_the_window() {
 async fn the_dial_works_on_when_window_tracking_ends() {
     let rig = Rig::start(false);
     rig.switch_on().await;
-    let Rig { touches, windows, stop: _stop, log, task: _task } = rig;
+    let Rig { touches, windows, stop: _stop, log, task: _task, news: _news, .. } = rig;
     drop(windows);
     touches.send(Ok(vec![TOP, TURN])).unwrap();
     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -205,6 +262,93 @@ async fn one_failed_effect_does_not_stop_the_others() {
     rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert!(rig.task.await.unwrap().is_err());
     assert_eq!(*rig.log.lock().unwrap(), ["hold true", "hold false", "switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_user_at_the_screen_pauses_the_dial() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP]).await;
+    rig.take_log();
+    rig.at_the_screen(false);
+    rig.announce().await;
+    assert_eq!(rig.take_log(), ["hold false", "switch false"]);
+
+    // Neither what the other user does nor time has an effect.
+    rig.touch(&[TURN, Touch::Up]).await;
+    rig.touch(&[ICON]).await;
+    rig.wait(500.0).await;
+    assert!(rig.take_log().is_empty());
+
+    // A finger that is still down belongs to the other user's touch.
+    rig.at_the_screen(true);
+    rig.announce().await;
+    rig.wait(5.0).await;
+    rig.touch(&[Touch::Up]).await;
+    assert!(rig.take_log().is_empty());
+    assert_eq!(rig.arrivals(), 2);
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    assert_eq!(rig.take_log(), ["switch true"]);
+}
+
+/// A user can stop their odial, let someone else come to the screen and let it go on. It then
+/// sees that person's touches before the news that its user has left.
+#[tokio::test(start_paused = true)]
+async fn touches_before_late_news_do_nothing() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.at_the_screen(false);
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold false", "switch false"]);
+    rig.touch(&[ICON]).await;
+    rig.wait(5.0).await;
+    rig.announce().await;
+    assert!(rig.take_log().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_before_late_news_does_nothing() {
+    let rig = Rig::start(false);
+    rig.wait(0.01).await;
+    rig.take_log();
+    rig.touch(&[ICON]).await;
+    rig.at_the_screen(false);
+    rig.wait(5.0).await;
+    assert!(!rig.take_log().contains(&"switch true".to_owned()));
+}
+
+/// What the dial gives back must not get lost with the rest.
+#[tokio::test(start_paused = true)]
+async fn the_light_goes_off_when_the_user_left_at_that_moment() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.at_the_screen(false);
+    rig.wait(130.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_started_for_an_absent_user_does_nothing() {
+    let rig = Rig::start_at(false, false);
+    rig.touch(&[ICON]).await;
+    rig.wait(5.0).await;
+    rig.touch(&[Touch::Up, TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["profile Scroll"]);
+    assert_eq!(rig.arrivals(), 0);
+    rig.at_the_screen(true);
+    rig.announce().await;
+    assert_eq!(rig.arrivals(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn not_knowing_who_is_at_the_screen_ends_the_dial() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    drop(rig.news);
+    let ended = tokio::time::timeout(Duration::from_secs(10), rig.task).await.expect("goes on");
+    assert_eq!(ended.unwrap().unwrap_err().to_string(), "nobody knows");
+    assert_eq!(*rig.log.lock().unwrap(), ["switch false"]);
 }
 
 // Command line

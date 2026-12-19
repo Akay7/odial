@@ -115,7 +115,7 @@ fn a_title_does_not_match_a_class_pattern() {
 
 #[test]
 fn layout_comes_from_the_touchpad_unless_configured() {
-    let known = parse("").layout_for(0x2808, 0x0357).unwrap();
+    let known = parse("").layout_for(0x2808, 0x0357, false).unwrap();
     let proart = Layout {
         icon_width: 250.0,
         icon_height: 250.0,
@@ -128,12 +128,21 @@ fn layout_comes_from_the_touchpad_unless_configured() {
     for (vendor, product) in
         [(0x2808, 0x0220), (0x2808, 0x0234), (0x093a, 0x3013), (0x093a, 0x3014)]
     {
-        assert_eq!(parse("").layout_for(vendor, product), Some(proart));
+        assert_eq!(parse("").layout_for(vendor, product, false), Some(proart));
     }
-    assert!(parse("").layout_for(0x1234, 0x5678).is_none());
-    let custom = parse(PROART).layout_for(0x2808, 0x0357).unwrap();
+    assert!(parse("").layout_for(0x1234, 0x5678, false).is_none());
+    let custom = parse(PROART).layout_for(0x2808, 0x0357, false).unwrap();
     assert_eq!(custom.center_x, 100.0);
-    assert!(parse(PROART).layout_for(0x1234, 0x5678).is_some());
+    assert!(parse(PROART).layout_for(0x1234, 0x5678, false).is_some());
+}
+
+#[test]
+fn a_known_layout_can_take_precedence() {
+    let known = parse("").layout_for(0x2808, 0x0357, true);
+    assert!(known.is_some());
+    assert_eq!(parse(PROART).layout_for(0x2808, 0x0357, true), known);
+    let custom = parse(PROART).layout_for(0x1234, 0x5678, true).unwrap();
+    assert_eq!(custom.center_x, 100.0);
 }
 
 #[test]

@@ -8,7 +8,8 @@ idle_timeout = 120      # seconds without touch before the dial switches off, 0 
 threshold = 90          # degrees of rotation per step (1 to 360), unless a function sets its own
 menu_slices = 4         # the menu ring is divided into at least this many parts
 
-# The layout is chosen by touchpad. Set it only if yours is not supported yet.
+# The layout is chosen by touchpad. Set it only if yours is not supported yet: an installed
+# odial ignores this section for touchpads it knows.
 # Values are in touchpad units, as shown by `evtest`.
 # [layout]
 # icon_width = 250

@@ -33,6 +33,10 @@ fn profile(text: &str) -> Arc<Profile> {
     Arc::new(Config::parse(text).unwrap().default)
 }
 
+fn me() -> u32 {
+    nix::unistd::getuid().as_raw()
+}
+
 struct Rig {
     updates: Option<mpsc::UnboundedSender<Update>>,
     screen: Option<tokio::net::UnixDatagram>,
@@ -47,7 +51,7 @@ impl Rig {
         let path = dir.path().join("dial.sock");
         let screen = with_screen.then(|| listen(&path));
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(path, 4, receiver));
+        let feed = tokio::spawn(display::feed(path, me(), 4, receiver));
         let rig = Self { updates: Some(updates), screen, feed, dir };
         let count = rig.dir.path().join("count").display().to_string();
         rig.send(Update::Profile(profile(&MENU.replace("$COUNT", &count))));
@@ -255,4 +259,19 @@ async fn messages_fit_the_display() {
     let message: Value = serde_json::from_slice(&message).unwrap();
     assert_eq!(message["titles"][35], message["title"], "still found as the selection");
     assert!(message["title"].as_str().unwrap().starts_with("35"));
+}
+
+#[tokio::test]
+async fn another_users_display_gets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dial.sock");
+    let screen = listen(&path);
+    for (user, expected) in [(me() + 1, false), (me(), true)] {
+        let (updates, receiver) = mpsc::unbounded_channel();
+        let feed = tokio::spawn(display::feed(path.clone(), user, 4, receiver));
+        updates.send(Update::Switch(false)).unwrap();
+        drop(updates);
+        feed.await.unwrap();
+        assert_eq!(screen.try_recv(&mut [0; 1024]).is_ok(), expected);
+    }
 }

@@ -4,14 +4,18 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use evdev::raw_stream::RawDevice;
-use evdev::{AbsoluteAxisCode, InputEvent, KeyCode};
+use evdev::{AbsoluteAxisCode, EventType, InputEvent, KeyCode, SynchronizationCode};
 use nix::libc::O_NONBLOCK;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 use crate::touch::{PadState, Point, Touch, TouchTracker};
+
+/// Touches that waited longer were made while odial did not run, perhaps by another user.
+const MAX_AGE: Duration = Duration::from_secs(1);
 
 pub const SYS_CLASS_INPUT: &str = "/sys/class/input";
 
@@ -77,15 +81,19 @@ fn first_entry(directory: &Path) -> Option<std::ffi::OsString> {
     Some(fs::read_dir(directory).ok()?.next()?.ok()?.file_name())
 }
 
-/// Turns a batch of events into touches. If events were dropped, the rest of the batch is
-/// outdated; it is discarded and the tracker continues from what `read_state` returns.
+/// Turns a batch of events into touches. If events were dropped, or are from before `oldest`,
+/// the batch is outdated; it is discarded and the tracker continues from what `read_state`
+/// returns.
 pub fn follow(
     tracker: &mut TouchTracker,
     events: impl Iterator<Item = InputEvent>,
+    oldest: SystemTime,
     read_state: impl FnOnce() -> io::Result<PadState>,
 ) -> io::Result<Vec<Touch>> {
     let mut touches = Vec::new();
     for event in events {
+        let outdated = event.timestamp() < oldest;
+        let event = if outdated { dropped() } else { event };
         touches.extend(tracker.handle(event));
         if tracker.lost_events() {
             tracker.resync(read_state()?);
@@ -93,6 +101,16 @@ pub fn follow(
         }
     }
     Ok(touches)
+}
+
+/// What the kernel sends when it had to drop events.
+fn dropped() -> InputEvent {
+    InputEvent::new(EventType::SYNCHRONIZATION.0, SynchronizationCode::SYN_DROPPED.0, 0)
+}
+
+/// Opens an input device so that `TouchReader` can read it.
+pub fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)
 }
 
 /// Reads touches from the real touchpad, without keeping them from the desktop.
@@ -103,8 +121,8 @@ pub struct TouchReader {
 }
 
 impl TouchReader {
-    pub fn open(path: &Path) -> io::Result<Self> {
-        let file: File = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
+    /// `file` is the touchpad's input device. Must be called within a Tokio runtime.
+    pub fn new(file: File) -> io::Result<Self> {
         let device = RawDevice::from_fd(file.into())?;
         let width = device.get_abs_state()?[usize::from(AbsoluteAxisCode::ABS_X.0)].maximum;
         let tracker = TouchTracker::new(read_state(&device)?);
@@ -131,7 +149,10 @@ impl TouchReader {
             });
             if let Ok(events) = events {
                 let device = self.device.get_ref();
-                return follow(&mut self.tracker, events?.into_iter(), || read_state(device));
+                let oldest = SystemTime::now() - MAX_AGE;
+                return follow(&mut self.tracker, events?.into_iter(), oldest, || {
+                    read_state(device)
+                });
             }
         }
     }

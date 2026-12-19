@@ -3,7 +3,9 @@
 //! Every message describes the whole picture, so it does not matter if the display misses
 //! some or starts late, and only the newest state is worth sending.
 
+use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -36,9 +38,11 @@ pub enum Update {
     Feedback(Feedback),
 }
 
-/// Keeps the display at `socket` up to date until the sender is gone.
+/// Keeps the display at `socket` up to date until the sender is gone. It only counts if it
+/// belongs to `user`.
 pub async fn feed(
     socket: PathBuf,
+    user: u32,
     menu_slices: usize,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
@@ -56,7 +60,7 @@ pub async fn feed(
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
             }
-            let result = match connect(&socket) {
+            let result = match connect(&socket, user) {
                 Ok(display) => display.send(&encode(screen.picture().await)).map(drop),
                 // Nobody is listening, which is fine.
                 Err(error) => {
@@ -78,8 +82,11 @@ pub async fn feed(
     }
 }
 
-/// Fails if no program is listening, even if one has left its socket behind.
-fn connect(socket: &Path) -> io::Result<UnixDatagram> {
+/// Fails if no program of `user` is listening, even if one has left its socket behind.
+fn connect(socket: &Path, user: u32) -> io::Result<UnixDatagram> {
+    if fs::metadata(socket)?.uid() != user {
+        return Err(io::Error::other("it belongs to another user"));
+    }
     let display = UnixDatagram::unbound()?;
     display.set_nonblocking(true)?;
     display.connect(socket)?;

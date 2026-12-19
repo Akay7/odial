@@ -36,5 +36,6 @@ cargo test
 ## Design rules
 
 - Decision logic stays pure: no I/O, and time is passed in, so it can be tested without hardware.
-- The daemon runs as the desktop user, never as root.
+- The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks `session` before every effect; do not rely on an earlier answer.
+- Only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

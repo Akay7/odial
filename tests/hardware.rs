@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel};
 use odial::config::Config;
@@ -78,8 +78,10 @@ fn a_batch_may_hold_several_touches() {
     let mut tracker = TouchTracker::new(pad(false, 0.0));
     let lift = frame(&[(EventType::KEY, KeyCode::BTN_TOUCH.0, 0)]);
     let batch = [down(5), lift, down(6)].concat();
-    let touches =
-        touchpad::follow(&mut tracker, batch.into_iter(), || panic!("nothing was lost")).unwrap();
+    let touches = touchpad::follow(&mut tracker, batch.into_iter(), UNIX_EPOCH, || {
+        panic!("nothing was lost")
+    })
+    .unwrap();
     let at = |x| Touch::Down(Point { x, y: 0.0 });
     assert_eq!(touches, [at(5.0), Touch::Up, at(6.0)]);
 }
@@ -90,7 +92,7 @@ fn dropped_events_are_replaced_by_the_real_state() {
     let dropped = vec![InputEvent::new(EventType::SYNCHRONIZATION.0, 3, 0)];
     let batch = [down(5), dropped, down(6)].concat();
     let reads = Cell::new(0);
-    let touches = touchpad::follow(&mut tracker, batch.into_iter(), || {
+    let touches = touchpad::follow(&mut tracker, batch.into_iter(), UNIX_EPOCH, || {
         reads.set(reads.get() + 1);
         Ok(pad(false, 50.0))
     })
@@ -98,6 +100,26 @@ fn dropped_events_are_replaced_by_the_real_state() {
     assert_eq!(touches, [Touch::Down(Point { x: 5.0, y: 0.0 }), Touch::Cancel]);
     assert_eq!(reads.get(), 1);
     assert!(!tracker.lost_events());
+}
+
+/// `InputEvent::new` makes events from 1970, so they wait longer than the ones made now.
+#[test]
+fn touches_that_waited_too_long_are_not_followed() {
+    let now =
+        |event: InputEvent| InputEvent::new_now(event.event_type().0, event.code(), event.value());
+    let oldest = UNIX_EPOCH + Duration::from_secs(1);
+    let mut tracker = TouchTracker::new(pad(false, 0.0));
+    let fresh = down(5).into_iter().map(now);
+    let touches = touchpad::follow(&mut tracker, fresh, oldest, || panic!("not old")).unwrap();
+    assert_eq!(touches, [Touch::Down(Point { x: 5.0, y: 0.0 })]);
+
+    // The finger may be another one by now, so it only counts after a new start.
+    let old = [down(6), down(7)].concat().into_iter();
+    let touches = touchpad::follow(&mut tracker, old, oldest, || Ok(pad(true, 8.0))).unwrap();
+    assert_eq!(touches, [Touch::Cancel]);
+    let moved = down(9).into_iter().map(now);
+    let touches = touchpad::follow(&mut tracker, moved, oldest, || panic!("not old")).unwrap();
+    assert_eq!(touches, []);
 }
 
 // Light

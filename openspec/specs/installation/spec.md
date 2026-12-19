@@ -7,18 +7,22 @@ Lets odial start with the desktop as an ordinary user, with access to exactly th
 ## Requirements
 
 ### Requirement: Device access
-The udev rules SHALL give the user of the active local session access to the input and `hidraw` devices of every supported touchpad and to `/dev/uinput`. They SHALL NOT open other input devices, such as keyboards.
+The udev rules SHALL give access to the input and `hidraw` devices of every supported touchpad and to `/dev/uinput` to the group `odial` only, and not to the user. They SHALL NOT open other input devices, such as keyboards. The installed program SHALL belong to root, SHALL NOT be writable by the user and SHALL be the only one that gets the group. Every account SHALL be able to start it.
 
 #### Scenario: Supported touchpad
 - **WHEN** odial has a layout for a touchpad
 - **THEN** the rules cover that touchpad's input and `hidraw` devices
+
+#### Scenario: Another program of the user
+- **WHEN** a program other than odial opens the touchpad or its `hidraw` device
+- **THEN** the system denies it
 
 #### Scenario: Keyboard
 - **WHEN** a keyboard is connected
 - **THEN** the rules do not match it
 
 ### Requirement: Service
-The service SHALL start with the graphical session, SHALL stop odial before KWin, SHALL start odial again after a failure but not after one that only the user can fix, and SHALL leave applications that the dial started running.
+The service SHALL be installed once for all accounts, so that no account has to install anything. It SHALL start with the graphical session, SHALL stop odial before KWin, SHALL start odial again after a failure but not after one that only the user can fix, and SHALL leave applications that the dial started running.
 
 #### Scenario: Configuration error
 - **WHEN** odial ends with status 2
@@ -31,3 +35,7 @@ The service SHALL start with the graphical session, SHALL stop odial before KWin
 #### Scenario: Touchpad lost
 - **WHEN** odial ends because it lost a device
 - **THEN** it is started again after a short delay
+
+#### Scenario: New account
+- **WHEN** an account that has never used odial logs in to Plasma
+- **THEN** odial runs with the default configuration, or with the account's own if there is one
