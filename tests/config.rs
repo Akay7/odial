@@ -334,6 +334,36 @@ fn the_built_in_volume_and_brightness_show_percent() {
     }
 }
 
+/// Runs the command with a shell function in place of `pactl`, which prints what the real one does.
+#[test]
+fn the_volume_is_read_from_the_default_output() {
+    let config = parse("");
+    let functions = &config.default.functions;
+    let volume = functions.iter().find(|function| function.title == "Volume").unwrap();
+    let command = volume.value.as_deref().unwrap();
+    let run = |pactl: &str| {
+        let script = format!(
+            "pactl() {{ [ \"$*\" = 'get-sink-volume @DEFAULT_SINK@' ] && {pactl}; }}\n{command}"
+        );
+        let output = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let stereo = |left: &str, right: &str| {
+        run(&format!(
+            "printf 'Volume: front-left: 29491 /  {left}%% / -20.81 dB,   front-right: 29491 /  {right}%% / -20.81 dB\\n        balance 0.00\\n\\n'"
+        ))
+    };
+    assert_eq!(stereo("45", "45"), "45");
+    assert_eq!(stereo("0", "0"), "0");
+    assert_eq!(stereo("120", "90"), "120", "only the first channel");
+    assert_eq!(
+        run("printf 'Volume: mono: 65536 / 100%% / 0.00 dB\\n        balance 0.00\\n'"),
+        "100"
+    );
+    assert_eq!(run("printf 'Volume: (invalid)\\n        balance 0.00\\n'"), "");
+    assert_eq!(run("false"), "", "no sound server");
+}
+
 /// Runs the command on a made-up backlight instead of the real one.
 #[test]
 fn the_brightness_is_read_from_the_backlight() {

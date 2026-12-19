@@ -15,7 +15,24 @@ This is an early version. See [docs/features.md](docs/features.md) for what is p
 
 Once per computer, an administrator installs odial. After that, every account can use it without installing anything.
 
-You need Rust 1.89 or newer. If you use `asus-dialpad-driver`, stop it and disable its services first: both drivers would react to every touch.
+If you use `asus-dialpad-driver`, stop it and disable its services first: both drivers would react to every touch.
+
+### openSUSE Tumbleweed
+
+If you installed odial by hand before, [remove](#remove) that first.
+
+```sh
+sudo zypper addrepo https://download.opensuse.org/repositories/home:/Crazyrussian/openSUSE_Tumbleweed/home:Crazyrussian.repo
+sudo zypper refresh
+sudo zypper install odial
+sudo systemctl --global enable odial odial-display
+```
+
+Then reboot. Updates come with the system's, and also need a reboot.
+
+### By hand
+
+You need Rust 1.89 or newer. Or unpack the archive of a [release](https://github.com/Akay7/odial/releases) and run the commands in its folder, without the `cargo build` lines; its programs need glibc 2.39 or newer.
 
 ```sh
 cargo build --release
@@ -83,7 +100,7 @@ Click on the dial on the screen, or open **Dial settings** from the program menu
 
 The window keeps to the dial menus. Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
 
-Every account has its own file, `~/.config/odial/config.toml`. Start from a copy of the defaults; the file explains every setting:
+Every account has its own file, `~/.config/odial/config.toml`. Start from a copy of the defaults; the file explains every setting. The openSUSE package has it in `/usr/share/doc/packages/odial/default.toml`, otherwise it is in `config`:
 
 ```sh
 install -Dm644 config/default.toml ~/.config/odial/config.toml
@@ -118,11 +135,20 @@ It replaces `dialpad_ui.py` of the Python project, which does not work with odia
 ## If something is wrong
 
 - `journalctl --user -u odial` shows what odial is doing. For more detail, run `ODIAL_LOG=odial=debug odial` in a terminal after stopping the service. The installed odial never logs touches, because any program could read them that way.
-- **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l /usr/local/bin/odial` must start with `-rwxr-sr-x` and show `root odial`. Repeat the `sudo` commands above and reboot.
+- **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l $(which odial)` must start with `-rwxr-sr-x` and show `root odial`. Install odial again as above and reboot.
 - **Nothing appears on the screen:** `systemctl --user status odial-display` shows whether the display runs and why not.
 - **The touchpad stays off:** odial switches it off in KDE while you use the dial. Starting odial again switches it back on. You can also do it in System Settings → Mouse & Touchpad.
 
 ## Remove
+
+The openSUSE package:
+
+```sh
+sudo systemctl --global disable odial odial-display
+sudo zypper remove odial
+```
+
+An installation by hand:
 
 ```sh
 systemctl --user stop odial odial-display
@@ -138,7 +164,7 @@ Then reboot. That gives the devices their usual owners back and ends the odial o
 
 ## Development
 
-[AGENTS.md](AGENTS.md) describes the workflow and the checks.
+[AGENTS.md](AGENTS.md) describes the workflow and the checks, [docs/releasing.md](docs/releasing.md) how versions and the openSUSE package are published.
 
 ## Credits and license
 
@@ -146,4 +172,6 @@ odial is an independent rewrite in Rust, inspired by [asus-dialpad-driver](https
 
 odial is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version. It comes without any warranty.
 
-The settings window contains libraries under the Apache License 2.0, which only fits version 3 of the GNU General Public License. A finished `odial-settings` program can therefore be passed on under version 3 or later only.
+The settings window contains libraries under the Apache License 2.0, which only fits version 3 of the GNU General Public License. A finished `odial-settings` program can therefore be passed on under version 3 or later only. It also contains the font Cantarell under the SIL Open Font License 1.1. These texts are in [LICENSES](LICENSES).
+
+Releases and packages come with `THIRD-PARTY.txt`, which has the notices and licence texts of all libraries. If you pass on programs that you built yourself, add it: `packaging/notices.py > THIRD-PARTY.txt`.

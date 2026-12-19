@@ -37,6 +37,10 @@ A test must stay harmless when the code it checks is broken: no input that never
 
 The tests of the pictures need at least one font on the system. What `display/src/overlay.rs` does can only be tried on a desktop.
 
+## Releases
+
+[docs/releasing.md](docs/releasing.md) describes how a version is published. A new program or installed file also needs an entry in `packaging/odial.spec` and `packaging/test-package.sh`.
+
 ## Design rules
 
 - Decision logic stays pure: no I/O, and time is passed in, so it can be tested without hardware.

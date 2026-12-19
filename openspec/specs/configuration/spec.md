@@ -107,6 +107,10 @@ The configuration SHALL accept the setting `swipe`, which switches the corner sw
 ### Requirement: Values of the built-in functions
 The built-in Volume and Brightness functions SHALL show their current value in percent, using only what a KDE Plasma system already has.
 
+#### Scenario: Volume
+- **WHEN** the built-in Volume function is open and the default output is at 45 %
+- **THEN** its value is 45 with the unit %
+
 #### Scenario: Brightness
 - **WHEN** the built-in Brightness function is open and the backlight is at 300000 of 400000
 - **THEN** its value is 75 with the unit %

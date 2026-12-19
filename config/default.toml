@@ -43,7 +43,7 @@ icon = "/usr/share/icons/breeze/status/16/audio-volume-medium-symbolic.svg"
 threshold = 30
 clockwise = { keys = ["KEY_VOLUMEUP"] }
 counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
-value = "pactl get-sink-volume @DEFAULT_SINK@ | grep -oP '\\d+(?=%)' | head -n 1"
+value = "pactl get-sink-volume @DEFAULT_SINK@ | awk -F/ 'NR == 1 && $2 ~ /%/ { print $2 + 0 }'"
 unit = "%"
 
 [[default.function]]

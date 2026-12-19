@@ -1,0 +1,52 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  opensuse-package:
+    runs-on: ubuntu-24.04
+    container: registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - name: Install the build tools
+        run: >
+          zypper --non-interactive install --no-recommends
+          git-core tar gzip zstd rpm-build cargo cargo-packaging python3-base
+          systemd systemd-rpm-macros sysuser-tools udev dejavu-fonts fontconfig desktop-file-utils
+      - uses: actions/checkout@v7
+      - name: Pack the sources
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/sources.sh /tmp/sources
+      - name: Build and test as an ordinary user, like OBS
+        run: |
+          useradd --create-home build
+          chmod -R a+rX /tmp/sources
+          runuser -u build -- env HOME=/home/build \
+            rpmbuild -bb --define "_sourcedir /tmp/sources" /tmp/sources/odial.spec
+      - name: Install the package and check it
+        run: packaging/test-package.sh /home/build/rpmbuild/RPMS/x86_64/odial-[0-9]*.rpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: opensuse-sources
+          path: /tmp/sources
+          if-no-files-found: error

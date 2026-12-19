@@ -22,6 +22,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 14 | Settings from the dial | A click on the dial on the screen opens the settings, as on Windows | done |
 | 15 | Lighter display | The dial on the screen uses about 6 MB instead of 36 | done |
 | 16 | Dragging the dial | The dial on the screen can be dragged with the mouse and stays there | done |
+| 17 | Packages and releases | A version tag publishes the programs on GitHub and a package for openSUSE Tumbleweed | done |
 
 ## Later
 

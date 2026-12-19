@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/check-version.sh "$GITHUB_REF_NAME"
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  github:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      # One by one, for the same reason as in packaging/odial.spec
+      - run: cargo build --release --locked -p odial
+      - run: cargo build --release --locked -p odial-display
+      - run: cargo build --release --locked -p odial-settings
+      - run: packaging/notices.py > THIRD-PARTY.txt
+      - name: Pack the programs and the files to install them
+        run: |
+          name="odial-${GITHUB_REF_NAME#v}-x86_64-linux"
+          tar --transform "s|^|$name/|" -czf "$name.tar.gz" \
+            target/release/odial target/release/odial-display target/release/odial-settings \
+            dist config README.md LICENSE LICENSES THIRD-PARTY.txt
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes odial-*-x86_64-linux.tar.gz*
+
+  opensuse:
+    needs: checks
+    # Skipped until the account is set, see docs/releasing.md.
+    if: vars.OBS_USERNAME != ''
+    runs-on: ubuntu-24.04
+    container: registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - name: Install the OBS client
+        run: zypper --non-interactive install --no-recommends osc openssh-clients git-core tar gzip
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: opensuse-sources
+          path: sources
+      - name: Send the sources to OBS
+        env:
+          OBS_USERNAME: ${{ vars.OBS_USERNAME }}
+          OBS_SSH_KEY: ${{ secrets.OBS_SSH_KEY }}
+        run: packaging/publish-obs.sh sources "${GITHUB_REF_NAME#v}"
