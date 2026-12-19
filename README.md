@@ -132,4 +132,6 @@ Then reboot. That gives the devices their usual owners back and ends the odial o
 
 ## Credits and license
 
-odial is a Rust port of [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver) by its contributors, who worked out the hardware protocol and the touchpad layouts. Like the original, it is licensed under the [GNU General Public License version 2](LICENSE).
+odial is an independent rewrite in Rust, inspired by [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver). Thanks to its contributors, who worked out how the hardware is controlled and where the dial is on the touchpads.
+
+odial is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version. It comes without any warranty.
