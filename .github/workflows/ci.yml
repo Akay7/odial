@@ -30,19 +30,35 @@ jobs:
       - name: Install the build tools
         run: >
           zypper --non-interactive install --no-recommends
-          git-core tar gzip zstd rpm-build cargo cargo-packaging python3-base
+          git-core tar gzip zstd rpm-build cargo cargo-packaging sccache python3-base
           systemd systemd-rpm-macros sysuser-tools udev dejavu-fonts fontconfig desktop-file-utils
       - uses: actions/checkout@v7
       - name: Pack the sources
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           packaging/sources.sh /tmp/sources
+      - id: rust
+        run: echo "version=$(rpm -q --qf '%{VERSION}' rust)" >> "$GITHUB_OUTPUT"
+      - name: Keep the compiled libraries for the next run
+        uses: actions/cache@v6
+        with:
+          path: /tmp/sccache
+          key: sccache-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: sccache-${{ steps.rust.outputs.version }}-
+      # Without the packages for debugging, which nobody uses here. OBS decides about its own.
       - name: Build and test as an ordinary user, like OBS
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_DIR: /tmp/sccache
         run: |
           useradd --create-home build
           chmod -R a+rX /tmp/sources
+          mkdir -p /tmp/sccache
+          chown -R build /tmp/sccache
           runuser -u build -- env HOME=/home/build \
-            rpmbuild -bb --define "_sourcedir /tmp/sources" /tmp/sources/odial.spec
+            rpmbuild -bb --define "_sourcedir /tmp/sources" --define "debug_package %{nil}" \
+            /tmp/sources/odial.spec
+          runuser -u build -- sccache --stop-server
       - name: Install the package and check it
         run: packaging/test-package.sh /home/build/rpmbuild/RPMS/x86_64/odial-[0-9]*.rpm
       - uses: actions/upload-artifact@v7
