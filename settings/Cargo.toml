@@ -1,6 +1,6 @@
 [package]
 name = "odial-settings"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-or-later"
@@ -11,7 +11,7 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 evdev = "0.13.2"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "linux-theme-detection", "thread-pool"] }
-odial = { version = "0.1.0", path = ".." }
+odial = { version = "0.2.0", path = ".." }
 toml_edit = "0.25.22"
 
 [dev-dependencies]
