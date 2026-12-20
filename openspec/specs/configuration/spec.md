@@ -118,3 +118,14 @@ The built-in Volume and Brightness functions SHALL show their current value in p
 #### Scenario: No backlight
 - **WHEN** the computer has no backlight, or its brightness or maximum cannot be read
 - **THEN** the function works without a value
+
+### Requirement: Hiding time
+The configuration SHALL accept the setting `hide_after`, the number of seconds without a touch of the dial before it disappears from the screen. It SHALL be 5 by default, and 0 SHALL mean never.
+
+#### Scenario: Left out
+- **WHEN** the configuration does not mention `hide_after`
+- **THEN** the dial hides after 5 seconds
+
+#### Scenario: Never
+- **WHEN** `hide_after` is 0
+- **THEN** the dial stays on the screen until it is closed or switched off

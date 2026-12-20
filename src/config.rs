@@ -86,6 +86,8 @@ pub struct Settings {
     pub activation_time: Duration,
     /// Time without touch before the dial switches off; `None` means never.
     pub idle_timeout: Option<Duration>,
+    /// Time without a touch of the dial before it leaves the screen; `None` means never.
+    pub hide_after: Option<Duration>,
     /// Degrees of rotation per step, unless a function sets its own.
     pub threshold: f64,
     /// The menu ring is divided into at least this many slices.
@@ -115,7 +117,7 @@ pub struct App {
     pub profile: Profile,
 }
 
-/// A non-empty list of functions: one is active right away, several form a menu.
+/// A non-empty list of functions. They form a menu, or a single one is active right away.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
@@ -170,6 +172,7 @@ struct RawConfig {
 struct RawSettings {
     activation_time: f64,
     idle_timeout: f64,
+    hide_after: f64,
     threshold: f64,
     menu_slices: usize,
     swipe: bool,
@@ -180,6 +183,7 @@ impl Default for RawSettings {
         Self {
             activation_time: 1.0,
             idle_timeout: 120.0,
+            hide_after: 5.0,
             threshold: 90.0,
             menu_slices: 4,
             swipe: true,
@@ -297,14 +301,15 @@ impl TryFrom<RawSettings> for Settings {
     type Error = ConfigError;
 
     fn try_from(raw: RawSettings) -> Result<Self, ConfigError> {
-        let idle_timeout = duration("idle_timeout", raw.idle_timeout)?;
-        let never = raw.idle_timeout == 0.0;
+        let zero_is_never =
+            |name, seconds| duration(name, seconds).map(|time| (seconds != 0.0).then_some(time));
         if !(1..=MAX_MENU_SLICES).contains(&raw.menu_slices) {
             return invalid(format!("`menu_slices` must be between 1 and {MAX_MENU_SLICES}"));
         }
         Ok(Self {
             activation_time: duration("activation_time", raw.activation_time)?,
-            idle_timeout: (!never).then_some(idle_timeout),
+            idle_timeout: zero_is_never("idle_timeout", raw.idle_timeout)?,
+            hide_after: zero_is_never("hide_after", raw.hide_after)?,
             threshold: threshold(raw.threshold)?,
             menu_slices: raw.menu_slices,
             swipe: raw.swipe,
@@ -355,6 +360,11 @@ impl TryFrom<RawApp> for App {
 }
 
 impl Profile {
+    /// Whether a function has to be picked first. A single one that turns is always active.
+    pub fn is_menu(&self) -> bool {
+        self.functions.len() > 1 || !self.functions.iter().any(Function::turns)
+    }
+
     fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
         if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
             return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
@@ -378,12 +388,15 @@ impl Profile {
 }
 
 impl Function {
+    fn turns(&self) -> bool {
+        self.clockwise.is_some() || self.counterclockwise.is_some()
+    }
+
     fn validate(&self, in_menu: bool) -> Result<(), ConfigError> {
         if let Some(value) = self.threshold {
             threshold(value)?;
         }
-        let rotates = self.clockwise.is_some() || self.counterclockwise.is_some();
-        match (rotates, self.press.is_some()) {
+        match (self.turns(), self.press.is_some()) {
             (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
             (true, true) if in_menu => invalid(
                 "in a menu a press opens the function, so it cannot have `press` as well as rotation",

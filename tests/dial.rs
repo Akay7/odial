@@ -48,6 +48,9 @@ title = "Third"
 press = { scroll = 3 }
 "#;
 
+/// Cannot be turned, only run.
+const PROGRAM: &str = "[[default.function]]\ntitle = \"Program\"\npress = { scroll = 7 }\n";
+
 fn profile(text: &str) -> Arc<Profile> {
     Arc::new(Config::parse(text).unwrap().default)
 }
@@ -402,6 +405,176 @@ fn zero_idle_timeout_means_never() {
     assert_eq!(rig.wait(1e6), []);
 }
 
+// Hiding when unused
+
+const HIDDEN: [Effect; 1] = [Effect::Feedback(Feedback::Closed)];
+
+#[test]
+fn an_unused_dial_hides_and_switches_off_later() {
+    for functions in [ONE, MENU] {
+        let mut rig = Rig::open(functions);
+        let lifted = rig.now;
+        assert_eq!(rig.dial.deadline(), Some(lifted + Duration::from_secs(5)));
+        assert_eq!(rig.wait(4.9), []);
+        assert_eq!(rig.wait(0.1), HIDDEN);
+        assert_eq!(rig.dial.deadline(), Some(lifted + Duration::from_secs(120)));
+        assert_eq!(rig.wait(114.9), [], "only once");
+        assert_eq!(switches(&rig.wait(0.1)), [false]);
+    }
+}
+
+#[test]
+fn a_dial_that_is_not_on_the_screen_does_not_hide() {
+    let mut rig = Rig::on(MENU);
+    assert_eq!(rig.wait(60.0), []);
+    rig.press();
+    assert!(closes(&rig.press()));
+    assert_eq!(rig.wait(60.0), []);
+}
+
+#[test]
+fn moving_the_pointer_does_not_keep_the_dial_on_the_screen() {
+    let mut rig = Rig::open(MENU);
+    rig.wait(3.0);
+    assert_eq!(rig.down(ELSEWHERE), []);
+    assert_eq!(rig.wait(1.0), []);
+    assert_eq!(rig.wait(1.0), HIDDEN, "with the finger still moving the pointer");
+    assert_eq!(rig.up(), []);
+    // The idle time counts from that touch, as ever.
+    assert_eq!(rig.wait(119.0), []);
+    assert_eq!(switches(&rig.wait(1.0)), [false]);
+}
+
+#[test]
+fn a_second_finger_elsewhere_does_not_bring_a_hidden_dial_back() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(200.0));
+    rig.up();
+    rig.wait(4.5);
+    rig.down(ELSEWHERE);
+    assert_eq!(rig.wait(0.5), HIDDEN);
+    assert_eq!(rig.touch(Touch::Cancel), []);
+}
+
+#[test]
+fn a_very_late_timer_switches_off_instead_of_hiding() {
+    let mut rig = Rig::open(MENU);
+    rig.now += Duration::from_secs(200);
+    assert_eq!(switches(&rig.press()), [false]);
+}
+
+#[test]
+fn a_finger_on_the_dial_keeps_it_on_the_screen() {
+    for (functions, point) in [(ONE, at(0.0)), (MENU, at(45.0)), (MENU, BUTTON)] {
+        let mut rig = Rig::open(functions);
+        rig.down(point);
+        assert_eq!(rig.dial.deadline(), None);
+        assert_eq!(rig.wait(60.0), []);
+        rig.touch(if point == BUTTON { Touch::Cancel } else { Touch::Up });
+        assert_eq!(rig.wait(4.9), []);
+        assert_eq!(rig.wait(0.1), HIDDEN);
+    }
+}
+
+#[test]
+fn a_finger_that_no_longer_turns_still_keeps_the_dial() {
+    let mut rig = Rig::open(ONE);
+    rig.down(at(0.0));
+    rig.dial.set_profile(profile(MENU));
+    assert_eq!(rig.wait(60.0), []);
+    rig.up();
+    assert_eq!(rig.wait(5.0), HIDDEN);
+}
+
+#[test]
+fn the_icon_works_while_the_dial_hides() {
+    let mut rig = Rig::open(MENU);
+    rig.wait(4.5);
+    rig.down(ICON);
+    assert_eq!(rig.wait(0.6), HIDDEN);
+    assert_eq!(switches(&rig.wait(0.4)), [false]);
+}
+
+#[test]
+fn hiding_forgets_what_is_highlighted_in_the_menu() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(200.0));
+    rig.up();
+    assert_eq!(rig.wait(5.0), HIDDEN);
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![(None, None)]));
+    assert!(closes(&rig.press()));
+}
+
+/// The menu with its first function open, hidden.
+fn hidden_function() -> Rig {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(45.0));
+    rig.up();
+    rig.press();
+    assert_eq!(rig.wait(5.0), HIDDEN);
+    rig
+}
+
+#[test]
+fn a_hidden_function_goes_on_turning() {
+    let mut rig = hidden_function();
+    assert_eq!(views(&rig.down(at(0.0))), [(Some(0), Some(0))]);
+    assert_eq!(rig.turn(0.0, 60.0), [1, 1]);
+}
+
+#[test]
+fn the_centre_only_shows_a_hidden_function() {
+    let mut rig = hidden_function();
+    let effects = rig.press();
+    assert_eq!((views(&effects), closes(&effects)), (vec![(Some(0), Some(0))], false));
+    assert_eq!(views(&rig.press()), [(None, None)], "back to the menu, as always");
+    assert!(closes(&rig.press()));
+}
+
+#[test]
+fn a_second_finger_does_not_lose_a_hidden_function() {
+    let mut rig = hidden_function();
+    rig.down(at(0.0));
+    assert!(closes(&rig.touch(Touch::Cancel)));
+    assert_eq!(views(&rig.down(at(0.0))), [(Some(0), Some(0))]);
+}
+
+#[test]
+fn another_window_or_switching_off_ends_a_hidden_function() {
+    let mut rig = hidden_function();
+    assert_eq!(rig.dial.set_profile(profile(&MENU.replace("Third", "Other"))), []);
+    assert_eq!(views(&rig.press()), [(None, None)]);
+    let mut rig = hidden_function();
+    rig.hold_icon();
+    rig.hold_icon();
+    assert_eq!(views(&rig.press()), [(None, None)]);
+}
+
+#[test]
+fn a_late_timer_still_hides_before_the_next_touch() {
+    let mut rig = Rig::on(MENU);
+    rig.down(at(200.0));
+    rig.up();
+    rig.now += Duration::from_secs(6);
+    let effects = rig.press();
+    assert_eq!(scrolls(&effects), NO_SCROLL, "the press only shows the menu");
+    assert_eq!(views(&effects), [(None, None)]);
+}
+
+#[test]
+fn the_hiding_time_can_be_changed() {
+    let mut rig = Rig::open(&format!("[settings]\nhide_after = 20\n{MENU}"));
+    assert_eq!(rig.wait(19.9), []);
+    assert_eq!(rig.wait(0.1), HIDDEN);
+    let mut rig = Rig::open(&format!("[settings]\nhide_after = 0\n{MENU}"));
+    assert_eq!(rig.wait(119.9), []);
+    assert_eq!(switches(&rig.wait(0.1)), [false]);
+    // Longer than the idle time: the dial just switches off.
+    let mut rig = Rig::open(&format!("[settings]\nhide_after = 300\n{MENU}"));
+    assert_eq!(rig.wait(120.0), [Effect::Switch(false)]);
+}
+
 // Holding the pointer
 
 #[test]
@@ -514,6 +687,16 @@ fn a_missing_direction_is_silent() {
 }
 
 #[test]
+fn a_single_function_may_turn_only_one_way() {
+    for (direction, to) in [("clockwise", 40.0), ("counterclockwise", -40.0)] {
+        let function = format!("title = \"T\"\nthreshold = 30\n{direction} = {{ scroll = 1 }}");
+        let mut rig = Rig::on(&format!("[[default.function]]\n{function}"));
+        rig.down(at(0.0));
+        assert_eq!(scrolls(&rig.slide(at(to))), [1], "{direction} works right away");
+    }
+}
+
+#[test]
 fn a_step_is_reported_for_display() {
     let mut rig = Rig::on(ONE);
     rig.down(at(0.0));
@@ -581,15 +764,34 @@ fn functions_without_a_threshold_use_the_setting() {
 }
 
 #[test]
-fn pressing_a_press_function_runs_it_and_keeps_the_menu() {
+fn a_press_function_runs_once_and_the_next_press_closes() {
     let mut rig = Rig::on(MENU);
-    rig.down(at(200.0));
-    rig.up();
     for _ in 0..2 {
+        rig.down(at(200.0));
+        rig.up();
         let effects = rig.press();
         assert_eq!((scrolls(&effects), closes(&effects)), (vec![3], false));
-        assert_eq!(views(&effects), [], "still the same menu");
+        assert_eq!(views(&effects), [(None, None)], "the menu, with nothing highlighted");
     }
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![], true));
+}
+
+#[test]
+fn a_single_press_function_is_a_menu() {
+    let mut rig = Rig::on(PROGRAM);
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), views(&effects)), (vec![], vec![(None, None)]));
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![], true), "it can be closed");
+
+    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
+    assert_eq!(views(&rig.slide(at(135.0))), [(None, None)], "the other slices are empty");
+    rig.slide(at(45.0));
+    rig.up();
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), views(&effects)), (vec![7], vec![(None, None)]));
+    assert!(closes(&rig.press()));
 }
 
 #[test]

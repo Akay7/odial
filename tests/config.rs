@@ -31,6 +31,7 @@ fn empty_configuration_uses_defaults() {
     let config = parse("");
     assert_eq!(config.settings.activation_time, Duration::from_secs(1));
     assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
+    assert_eq!(config.settings.hide_after, Some(Duration::from_secs(5)));
     assert_eq!(config.settings.threshold, 90.0);
     assert_eq!(config.settings.menu_slices, 4);
     assert!(config.settings.swipe);
@@ -47,9 +48,10 @@ fn the_shipped_file_equals_the_built_in_defaults() {
 
 #[test]
 fn one_changed_setting_keeps_the_others() {
-    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0");
+    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0\nhide_after = 0");
     assert_eq!(config.settings.activation_time, Duration::from_millis(500));
     assert_eq!(config.settings.idle_timeout, None);
+    assert_eq!(config.settings.hide_after, None);
     assert_eq!(config.settings.threshold, 90.0);
 }
 
@@ -157,6 +159,7 @@ fn impossible_settings_are_rejected() {
         "activation_time = -1",
         "activation_time = nan",
         "idle_timeout = -1",
+        "hide_after = -1",
         "idle_timeout = 1e300",
         "menu_slices = 0",
         "menu_slices = 1000",

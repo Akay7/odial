@@ -89,10 +89,12 @@ Your other programs can still start odial or change your odial configuration, as
 
 1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
 2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
-3. Press the centre to open the highlighted function, then turn. A function that has only a `press` action runs instead.
+3. Press the centre to open the highlighted function, then turn. A function that has only a `press` action, such as starting a program, runs instead, and nothing is highlighted any more.
 4. With a function open, press the centre to go back to the menu. With nothing highlighted there, one more press closes the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
-With a single function there is no menu: turning uses it right away, and the centre runs its `press` action, if it has one, and closes the dial.
+With a single function that can be turned there is no menu: turning uses it right away, and the centre runs its `press` action, if it has one, and closes the dial. A single function that has only a `press` action is a menu like any other: highlight it on the ring, then press the centre.
+
+The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, set `hide_after` in the [configuration file](#configure).
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
@@ -130,7 +132,7 @@ odial --check && systemctl --user restart odial odial-display
 
 ## On-screen dial
 
-`odial-display` shows the menu, the open function and its value while the dial is on. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
+`odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
 It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick.
 

@@ -66,11 +66,15 @@ The system SHALL only send messages to a socket that belongs to its own user.
 - **THEN** nothing is sent, and the dial works as without a display
 
 ### Requirement: Closed dial
-While the dial is switched on but closed, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
+While the dial is switched on but closed or hidden, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
 
 #### Scenario: Switched on
 - **WHEN** the dial is switched on
 - **THEN** nothing appears on the screen until the dial opens
+
+#### Scenario: Unused
+- **WHEN** the dial hides because it has not been touched
+- **THEN** the display is told the same as when it is switched off
 
 ### Requirement: Touches in messages
 While the dial is open, each message SHALL carry a number that changes whenever the user does something on the dial, and stays the same when only the active window or a value has changed.
