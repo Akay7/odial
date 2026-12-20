@@ -86,6 +86,8 @@ pub struct Settings {
     pub activation_time: Duration,
     /// Time without touch before the dial switches off; `None` means never.
     pub idle_timeout: Option<Duration>,
+    /// Time without a touch of the dial before it leaves the screen; `None` means never.
+    pub hide_after: Option<Duration>,
     /// Degrees of rotation per step, unless a function sets its own.
     pub threshold: f64,
     /// The menu ring is divided into at least this many slices.
@@ -115,7 +117,7 @@ pub struct App {
     pub profile: Profile,
 }
 
-/// A non-empty list of functions: one is active right away, several form a menu.
+/// A non-empty list of functions. They form a menu, or a single one is active right away.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
@@ -133,6 +135,9 @@ pub struct Function {
     /// Shell command that prints the current value for the on-screen dial.
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// Its own functions, if it is a group.
+    #[serde(rename = "function")]
+    pub functions: Option<Vec<Function>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -170,6 +175,7 @@ struct RawConfig {
 struct RawSettings {
     activation_time: f64,
     idle_timeout: f64,
+    hide_after: f64,
     threshold: f64,
     menu_slices: usize,
     swipe: bool,
@@ -180,6 +186,7 @@ impl Default for RawSettings {
         Self {
             activation_time: 1.0,
             idle_timeout: 120.0,
+            hide_after: 5.0,
             threshold: 90.0,
             menu_slices: 4,
             swipe: true,
@@ -297,14 +304,15 @@ impl TryFrom<RawSettings> for Settings {
     type Error = ConfigError;
 
     fn try_from(raw: RawSettings) -> Result<Self, ConfigError> {
-        let idle_timeout = duration("idle_timeout", raw.idle_timeout)?;
-        let never = raw.idle_timeout == 0.0;
+        let zero_is_never =
+            |name, seconds| duration(name, seconds).map(|time| (seconds != 0.0).then_some(time));
         if !(1..=MAX_MENU_SLICES).contains(&raw.menu_slices) {
             return invalid(format!("`menu_slices` must be between 1 and {MAX_MENU_SLICES}"));
         }
         Ok(Self {
             activation_time: duration("activation_time", raw.activation_time)?,
-            idle_timeout: (!never).then_some(idle_timeout),
+            idle_timeout: zero_is_never("idle_timeout", raw.idle_timeout)?,
+            hide_after: zero_is_never("hide_after", raw.hide_after)?,
             threshold: threshold(raw.threshold)?,
             menu_slices: raw.menu_slices,
             swipe: raw.swipe,
@@ -355,35 +363,90 @@ impl TryFrom<RawApp> for App {
 }
 
 impl Profile {
+    /// Whether a function has to be picked first. A single one that turns is always active.
+    pub fn is_menu(&self) -> bool {
+        self.functions.len() > 1 || !self.functions.iter().any(Function::turns)
+    }
+
+    /// The functions of a group, or those of the main menu.
+    pub fn menu(&self, group: Option<usize>) -> &[Function] {
+        let group = group.and_then(|index| self.functions.get(index)?.functions.as_deref());
+        group.unwrap_or(&self.functions)
+    }
+
     fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
-        if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
-            return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
-        }
-        let is_menu = functions.len() > 1;
-        let mut titles = HashSet::new();
-        for function in &functions {
-            let title = function.title.as_str();
-            if title.trim().is_empty() {
-                return invalid(format!("{owner} has a function without a title"));
+        check_list(&functions, owner)?;
+        let profile = Self { functions };
+        let is_menu = profile.is_menu();
+        for function in &profile.functions {
+            let title = &function.title;
+            match &function.functions {
+                Some(functions) => {
+                    let group = format!("the group `{title}` of {owner}");
+                    function.check_group(&group)?;
+                    check_list(functions, &group)?;
+                    functions.iter().try_for_each(|function| function.check(true, &group))?;
+                }
+                None => function.check(is_menu, owner)?,
             }
-            if !titles.insert(title) {
-                return invalid(format!("{owner} has two functions called `{title}`"));
-            }
-            function
-                .validate(is_menu)
-                .or_else(|problem| invalid(format!("function `{title}` of {owner}: {problem}")))?;
         }
-        Ok(Self { functions })
+        Ok(profile)
     }
 }
 
+/// What is true for the functions of a profile and for those of a group.
+fn check_list(functions: &[Function], owner: &str) -> Result<(), ConfigError> {
+    if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
+        return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
+    }
+    let mut titles = HashSet::new();
+    for function in functions {
+        let title = function.title.as_str();
+        if title.trim().is_empty() {
+            return invalid(format!("{owner} has a function without a title"));
+        }
+        if !titles.insert(title) {
+            return invalid(format!("{owner} has two functions called `{title}`"));
+        }
+    }
+    Ok(())
+}
+
 impl Function {
+    pub fn is_group(&self) -> bool {
+        self.functions.is_some()
+    }
+
+    fn turns(&self) -> bool {
+        self.clockwise.is_some() || self.counterclockwise.is_some()
+    }
+
+    fn check_group(&self, name: &str) -> Result<(), ConfigError> {
+        let has_more = self.turns()
+            || self.press.is_some()
+            || self.threshold.is_some()
+            || self.value.is_some()
+            || self.unit.is_some();
+        if has_more {
+            return invalid(format!("{name} can only have a title, an icon and functions"));
+        }
+        Ok(())
+    }
+
+    /// For one that is not a group.
+    fn check(&self, in_menu: bool, owner: &str) -> Result<(), ConfigError> {
+        self.validate(in_menu)
+            .or_else(|problem| invalid(format!("function `{}` of {owner}: {problem}", self.title)))
+    }
+
     fn validate(&self, in_menu: bool) -> Result<(), ConfigError> {
+        if self.is_group() {
+            return invalid("a group cannot contain another group");
+        }
         if let Some(value) = self.threshold {
             threshold(value)?;
         }
-        let rotates = self.clockwise.is_some() || self.counterclockwise.is_some();
-        match (rotates, self.press.is_some()) {
+        match (self.turns(), self.press.is_some()) {
             (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
             (true, true) if in_menu => invalid(
                 "in a menu a press opens the function, so it cannot have `press` as well as rotation",

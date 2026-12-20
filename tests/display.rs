@@ -70,7 +70,7 @@ impl Rig {
     }
 
     fn view(&self, selected: Option<usize>, active: Option<usize>) {
-        self.send(Update::Feedback(Feedback::View { selected, active }));
+        self.send(Update::Feedback(Feedback::View { group: None, selected, active }));
     }
 
     fn step(&self, function: usize) {
@@ -116,6 +116,62 @@ fn menu(selected: Option<usize>) -> Value {
 
 fn function(title: &str, value: Option<&str>, unit: Option<&str>) -> Value {
     json!({"enabled": true, "title": title, "value": value, "unit": unit})
+}
+
+#[tokio::test]
+async fn a_group_is_shown_like_a_menu() {
+    let rig = Rig::new(true);
+    rig.shown().await;
+    rig.send(Update::Profile(profile(
+        r#"
+[[default.function]]
+title = "Scroll"
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Programs"
+
+[[default.function.function]]
+title = "Konsole"
+icon = "/konsole.svg"
+press = { command = "konsole" }
+
+[[default.function.function]]
+title = "Level"
+clockwise = { scroll = 1 }
+value = "echo 7"
+"#,
+    )));
+    let view = |selected, active| {
+        rig.send(Update::Feedback(Feedback::View { group: Some(1), selected, active }));
+    };
+    let menu = |selected: Option<usize>| {
+        json!({
+            "enabled": true,
+            "titles": ["Konsole", "Level", null, null],
+            "icons": ["/konsole.svg", null, null, null],
+            "selected": selected,
+        })
+    };
+    view(Some(1), None);
+    assert_eq!(rig.shown().await, menu(Some(1)));
+    rig.send(Update::Feedback(Feedback::Press(true)));
+    let pressed = json!({"enabled": true, "input": "center", "value": 1, "title": "Level"});
+    assert_eq!(rig.shown().await, pressed);
+    rig.send(Update::Feedback(Feedback::Press(false)));
+    view(Some(1), Some(1));
+    assert_eq!(rig.shown().await, function("Level", Some("7"), None));
+    view(None, None);
+    assert_eq!(rig.shown().await, menu(None));
+
+    // Another profile starts with its main menu, even with a group at the same place.
+    rig.send(Update::Profile(profile(
+        "[[default.function]]\ntitle = \"One\"\npress = { scroll = 1 }\n\
+         [[default.function]]\ntitle = \"Two\"\n\
+         [[default.function.function]]\ntitle = \"Inner\"\npress = { scroll = 1 }\n",
+    )));
+    let shown = rig.shown().await;
+    assert_eq!(shown["titles"], json!(["One", "Two", null, null]));
 }
 
 #[tokio::test]

@@ -31,6 +31,7 @@ fn empty_configuration_uses_defaults() {
     let config = parse("");
     assert_eq!(config.settings.activation_time, Duration::from_secs(1));
     assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
+    assert_eq!(config.settings.hide_after, Some(Duration::from_secs(5)));
     assert_eq!(config.settings.threshold, 90.0);
     assert_eq!(config.settings.menu_slices, 4);
     assert!(config.settings.swipe);
@@ -47,9 +48,10 @@ fn the_shipped_file_equals_the_built_in_defaults() {
 
 #[test]
 fn one_changed_setting_keeps_the_others() {
-    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0");
+    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0\nhide_after = 0");
     assert_eq!(config.settings.activation_time, Duration::from_millis(500));
     assert_eq!(config.settings.idle_timeout, None);
+    assert_eq!(config.settings.hide_after, None);
     assert_eq!(config.settings.threshold, 90.0);
 }
 
@@ -157,6 +159,7 @@ fn impossible_settings_are_rejected() {
         "activation_time = -1",
         "activation_time = nan",
         "idle_timeout = -1",
+        "hide_after = -1",
         "idle_timeout = 1e300",
         "menu_slices = 0",
         "menu_slices = 1000",
@@ -225,6 +228,7 @@ fn every_part_of_a_function_is_kept() {
         press: Some(Action::Command("true".into())),
         value: Some("echo 5".into()),
         unit: Some("%".into()),
+        functions: None,
     };
     assert_eq!(config.default.functions, [expected]);
 }
@@ -402,4 +406,81 @@ fn the_brightness_is_read_from_the_backlight() {
     }
     let shortest = std::time::Duration::from_millis(4 * 80);
     assert!(start.elapsed() >= shortest, "the screen has no time to follow");
+}
+
+// Groups
+
+const GROUP: &str = r#"
+[[default.function]]
+title = "Scroll"
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Programs"
+icon = "/icon.svg"
+
+[[default.function.function]]
+title = "Konsole"
+press = { command = "konsole" }
+
+[[default.function.function]]
+title = "Scroll"
+clockwise = { scroll = 1 }
+"#;
+
+#[test]
+fn a_function_with_functions_is_a_group() {
+    let config = parse(GROUP);
+    let [scroll, programs] = &config.default.functions[..] else { panic!() };
+    assert!(!scroll.is_group() && programs.is_group());
+    assert_eq!(programs.icon.as_deref(), Some("/icon.svg"));
+    let titles: Vec<_> = programs.functions.iter().flatten().map(|f| f.title.as_str()).collect();
+    assert_eq!(titles, ["Konsole", "Scroll"], "a title may be used again in a group");
+}
+
+#[test]
+fn a_group_works_for_an_application() {
+    let config = parse(&GROUP.replace("[[default.", "[[app.").replacen(
+        "[[app.function]]",
+        "[[app]]\nmatch = [\"kate\"]\n[[app.function]]",
+        1,
+    ));
+    assert!(config.apps[0].profile.functions[1].is_group());
+}
+
+#[test]
+fn groups_that_cannot_work_are_rejected() {
+    let message = |from: &str, to: &str| {
+        assert!(GROUP.contains(from), "{from}");
+        Config::parse(&GROUP.replace(from, to)).unwrap_err().to_string()
+    };
+    for extra in [
+        "clockwise = { scroll = 1 }",
+        "counterclockwise = { scroll = 1 }",
+        "press = { scroll = 1 }",
+        "threshold = 30",
+        "value = \"echo 1\"",
+        "unit = \"%\"",
+    ] {
+        let error = message("icon = \"/icon.svg\"", extra);
+        assert!(error.contains("Programs") && error.contains("group"), "{extra}: {error}");
+    }
+    let error = message("press = { command = \"konsole\" }", "");
+    assert!(error.contains("Konsole") && error.contains("Programs"), "{error}");
+    let error = message(
+        "press = { command = \"konsole\" }",
+        "function = [{ title = \"Deep\", press = { scroll = 1 } }]\npress = { scroll = 1 }",
+    );
+    assert!(error.contains("Konsole") && error.contains("another group"), "{error}");
+    let error = message("title = \"Konsole\"", "title = \"Scroll\"");
+    assert!(error.contains("Scroll") && error.contains("Programs"), "twice: {error}");
+    // As in any menu, a press opens it.
+    let error = message(
+        "press = { command = \"konsole\" }",
+        "press = { command = \"konsole\" }\nclockwise = { scroll = 1 }",
+    );
+    assert!(error.contains("Konsole"), "{error}");
+    let empty = "[[default.function]]\ntitle = \"Empty\"\nfunction = []\n";
+    let error = Config::parse(empty).unwrap_err().to_string();
+    assert!(error.contains("Empty"), "{error}");
 }

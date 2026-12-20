@@ -263,3 +263,139 @@ fn the_entry_that_odial_would_use_is_found() {
         assert_eq!(is_normal, expected.is_none(), "odial agrees on {class}");
     }
 }
+
+// Groups
+
+const GROUPS: &str = r#"
+[[app]]
+match = ["kate"]
+
+[[app.function]]
+title = "Undo"
+clockwise = { scroll = 1 }
+
+# To start
+[[app.function]]
+title = "Programs" # of mine
+icon = "/icon.svg"
+
+# The terminal
+[[app.function.function]]
+title = "Konsole"
+press = { command = "konsole" }
+
+[[app.function.function]]
+title = "Level"
+threshold = 60 # slow
+clockwise = { scroll = 1 }
+
+[[app.function]]
+title = "Zoom"
+clockwise = { scroll = 1 }
+"#;
+
+const PROGRAMS: Menu = Menu::Group { app: Some(0), index: 1 };
+
+/// The titles in the group at that place, as odial reads the saved text.
+fn saved_group(document: &Document, class: &str, index: usize) -> Vec<String> {
+    let config = Config::parse(&document.text().unwrap()).unwrap();
+    let group = &config.profile_for(&window(class)).functions[index];
+    group.functions.iter().flatten().map(|function| function.title.clone()).collect()
+}
+
+#[test]
+fn groups_are_read() {
+    let mut document = Document::parse(GROUPS).unwrap();
+    let functions = document.functions(Menu::App(0));
+    assert_eq!(functions.len(), 3);
+    assert!(functions[0].functions.is_none());
+    assert_eq!(functions[1].functions.as_ref().unwrap(), &document.functions(PROGRAMS));
+    assert_eq!(titles(&document, PROGRAMS), ["Konsole", "Level"]);
+    for (index, function) in document.functions(PROGRAMS).iter().enumerate() {
+        document.set_function(PROGRAMS, index, function);
+    }
+    assert_eq!(document.text().unwrap(), GROUPS, "setting what is there already");
+
+    assert!(document.is_menu(PROGRAMS) && document.is_menu(Menu::App(0)));
+    for (app, index) in [(Some(0), 0), (Some(0), 3), (Some(1), 1), (None, 0), (None, 7)] {
+        assert!(!document.is_menu(Menu::Group { app, index }), "{app:?} {index}");
+    }
+    assert!(!document.is_menu(Menu::App(1)));
+}
+
+#[test]
+fn a_group_moves_and_goes_with_its_functions() {
+    let mut document = Document::parse(GROUPS).unwrap();
+    document.move_function(Menu::App(0), 1, 2);
+    assert_eq!(saved(&document, "kate"), ["Undo", "Zoom", "Programs"]);
+    assert_eq!(saved_group(&document, "kate", 2), ["Konsole", "Level"]);
+    let mut group = document.functions(Menu::App(0)).remove(2);
+    group.title = "Start".into();
+    document.set_function(Menu::App(0), 2, &group);
+    assert_eq!(saved_group(&document, "kate", 2), ["Konsole", "Level"]);
+    let text = document.text().unwrap();
+    for part in ["# To start", "\"Start\" # of mine", "# The terminal", "threshold = 60 # slow"] {
+        assert!(text.contains(part), "{part} is lost in\n{text}");
+    }
+    document.remove_function(Menu::App(0), 2);
+    assert_eq!(saved(&document, "kate"), ["Undo", "Zoom"]);
+    assert!(!document.text().unwrap().contains("konsole"));
+}
+
+#[test]
+fn the_functions_of_a_group_are_changed_in_place() {
+    let mut document = Document::parse(GROUPS).unwrap();
+    let mut level = document.functions(PROGRAMS).remove(1);
+    level.title = "Height".into();
+    document.set_function(PROGRAMS, 1, &level);
+    assert_eq!(document.text().unwrap(), GROUPS.replace("\"Level\"", "\"Height\""));
+    document.add_function(PROGRAMS, &function("New"));
+    document.move_function(PROGRAMS, 2, 0);
+    assert_eq!(saved_group(&document, "kate", 1), ["New", "Konsole", "Height"]);
+    document.remove_function(PROGRAMS, 1);
+    assert_eq!(saved_group(&document, "kate", 1), ["New", "Height"]);
+    assert_eq!(saved(&document, "kate"), ["Undo", "Programs", "Zoom"]);
+}
+
+#[test]
+fn a_new_group_is_filled() {
+    let mut document = Document::parse("").unwrap();
+    let group = |functions| Function {
+        title: "Programs".into(),
+        functions: Some(functions),
+        ..Default::default()
+    };
+    document.add_function(Menu::Normal, &group(vec![]));
+    let menu = Menu::Group { app: None, index: 3 };
+    assert!(document.is_menu(menu) && document.functions(menu).is_empty());
+    assert!(document.text().is_err(), "odial refuses an empty group");
+    document.add_function(menu, &function("One"));
+    document.add_function(menu, &function("Two"));
+    assert_eq!(saved(&document, "any"), ["Scroll", "Volume", "Brightness", "Programs"]);
+    assert_eq!(saved_group(&document, "any", 3), ["One", "Two"]);
+
+    let filled = group(vec![function("Three")]);
+    let app = document.add_app(&["kate".into()]);
+    document.add_function(Menu::App(app), &filled);
+    assert_eq!(document.functions(Menu::App(app)), [filled]);
+    assert_eq!(saved_group(&document, "kate", 0), ["Three"]);
+}
+
+#[test]
+fn other_ways_to_write_groups_are_read_and_changed() {
+    for text in [
+        "[default]\nfunction = [{ title = \"A\", press = { scroll = 1 } }, \
+         { title = \"G\", function = [{ title = \"B\", press = { scroll = 2 } }] }]\n",
+        "[[default.function]]\ntitle = \"A\"\npress = { scroll = 1 }\n[[default.function]]\n\
+         title = \"G\"\nfunction = [{ title = \"B\", press = { scroll = 2 } }]\n",
+    ] {
+        let menu = Menu::Group { app: None, index: 1 };
+        let mut document = Document::parse(text).unwrap();
+        assert_eq!(titles(&document, menu), ["B"]);
+        document.add_function(menu, &function("C"));
+        document.move_function(menu, 1, 0);
+        document.move_function(Menu::Normal, 1, 0);
+        assert_eq!(saved(&document, "any"), ["G", "A"], "{text}");
+        assert_eq!(saved_group(&document, "any", 0), ["C", "B"], "{text}");
+    }
+}

@@ -68,7 +68,7 @@ The system SHALL provide a layout for known touchpads by vendor and product id. 
 - **THEN** no layout is returned, so the caller can explain what to configure
 
 ### Requirement: Validation
-The system SHALL reject a configuration that cannot work: unknown fields, thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles without functions or with more than 36, functions without any action, repeated titles in one profile, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
+The system SHALL reject a configuration that cannot work: unknown fields, thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles and groups without functions or with more than 36, functions without any action, groups with anything but a title, an icon and functions, groups in groups, repeated titles in one menu, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
 
 #### Scenario: Misspelled setting
 - **WHEN** a setting name is misspelled
@@ -85,6 +85,10 @@ The system SHALL reject a configuration that cannot work: unknown fields, thresh
 #### Scenario: Menu function with rotation and press
 - **WHEN** a profile has several functions and one of them has both rotation and press actions
 - **THEN** the configuration is rejected, because a press in a menu opens the function
+
+#### Scenario: Mistake in a group
+- **WHEN** a function in a group has no action
+- **THEN** the configuration is rejected and the message contains the titles of the function and of the group
 
 ### Requirement: Display position
 The configuration SHALL accept a `[display]` section with the position of the on-screen dial: `center`, an edge, or a corner, and its distance, at most 1000 points, from the edges of the area that panels leave free. Without it the dial SHALL be in the centre.
@@ -118,3 +122,21 @@ The built-in Volume and Brightness functions SHALL show their current value in p
 #### Scenario: No backlight
 - **WHEN** the computer has no backlight, or its brightness or maximum cannot be read
 - **THEN** the function works without a value
+
+### Requirement: Hiding time
+The configuration SHALL accept the setting `hide_after`, the number of seconds without a touch of the dial before it disappears from the screen. It SHALL be 5 by default, and 0 SHALL mean never.
+
+#### Scenario: Left out
+- **WHEN** the configuration does not mention `hide_after`
+- **THEN** the dial hides after 5 seconds
+
+#### Scenario: Never
+- **WHEN** `hide_after` is 0
+- **THEN** the dial stays on the screen until it is closed or switched off
+
+### Requirement: Function groups
+A function SHALL be a group if it has a list `function` of its own. Its functions SHALL accept the same settings as those of a menu with several functions. A title MAY be used again in another group or in the main menu.
+
+#### Scenario: Programs
+- **WHEN** the default profile has a function `Programs` with the functions `Konsole` and `Firefox`
+- **THEN** the menu has one entry for them, which is a group with two functions

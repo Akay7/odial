@@ -48,6 +48,9 @@ pub enum Message {
     /// By its place in the list of installed programs.
     PickApp(usize),
     RemoveApp(usize),
+    AddGroup,
+    /// Another name for the open group.
+    Rename,
     AddFunction,
     /// By its place in the list of ready-made functions.
     PickPreset(usize),
@@ -94,9 +97,16 @@ pub struct Window {
 
 enum Page {
     Functions,
-    AddApp { search: String },
+    AddApp {
+        search: String,
+    },
     AddFunction,
     Edit(Box<Editor>),
+    /// The name of a new group, or of the open one.
+    NameGroup {
+        original: Option<String>,
+        title: String,
+    },
 }
 
 impl Window {
@@ -145,9 +155,18 @@ impl Window {
         self.is_editing() || self.document.as_ref().is_some_and(Document::is_changed)
     }
 
-    /// Whether a function is open in which something has been entered.
+    /// Whether something has been entered in a function or in the name of a group.
     fn is_editing(&self) -> bool {
-        matches!(&self.page, Page::Edit(editor) if editor.is_changed())
+        match &self.page {
+            Page::Edit(editor) => editor.is_changed(),
+            Page::NameGroup { original, title } => title != original.as_deref().unwrap_or_default(),
+            _ => false,
+        }
+    }
+
+    /// Whether the page has to be finished before the changes are complete.
+    fn is_unfinished(&self) -> bool {
+        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. })
     }
 
     pub fn update(&mut self, message: Message) -> Option<Effect> {
@@ -186,7 +205,11 @@ impl Window {
         // Two quick clicks can arrive before the window is drawn again, so an index may be old.
         let functions = document.functions(self.menu).len();
         match message {
-            Message::Choose(menu) => self.open(menu),
+            Message::Choose(menu) => {
+                if document.is_menu(menu) {
+                    self.open(menu);
+                }
+            }
             Message::AddApp => self.page = Page::AddApp { search: String::new() },
             Message::Search(text) => self.page = Page::AddApp { search: text },
             Message::PickApp(index) => {
@@ -207,6 +230,18 @@ impl Window {
                     self.open(Menu::Normal);
                 }
             }
+            Message::AddGroup => {
+                if matches!(self.menu, Menu::Group { .. }) {
+                    return None;
+                }
+                self.page = Page::NameGroup { original: None, title: String::new() };
+            }
+            Message::Rename => {
+                let Menu::Group { index, .. } = self.menu else { return None };
+                let group = document.functions(self.menu.outer()).into_iter().nth(index)?;
+                self.page =
+                    Page::NameGroup { original: Some(group.title.clone()), title: group.title };
+            }
             Message::AddFunction => self.page = Page::AddFunction,
             Message::PickPreset(index) => {
                 document.add_function(self.menu, presets::all().get(index)?);
@@ -215,6 +250,9 @@ impl Window {
             Message::OwnFunction => self.page = Page::Edit(Box::new(Editor::new(None))),
             Message::Change(index) => {
                 let function = document.functions(self.menu).into_iter().nth(index)?;
+                if function.functions.is_some() {
+                    return None;
+                }
                 self.page = Page::Edit(Box::new(Editor::new(Some((index, function)))));
             }
             Message::Delete(index) => {
@@ -227,9 +265,8 @@ impl Window {
                     document.move_function(self.menu, from, to);
                 }
             }
-            Message::Done => {
-                let Page::Edit(editor) = &self.page else { return None };
-                match editor.function() {
+            Message::Done => match &self.page {
+                Page::Edit(editor) => match editor.function() {
                     Ok(function) => {
                         match editor.index {
                             Some(index) => document.set_function(self.menu, index, &function),
@@ -238,15 +275,36 @@ impl Window {
                         self.open(self.menu);
                     }
                     Err(reason) => self.notice = Some(reason.into()),
+                },
+                Page::NameGroup { title, .. } if title.trim().is_empty() => {
+                    self.notice = Some("Give the group a name.".into());
                 }
-            }
+                Page::NameGroup { title, .. } => {
+                    let title = title.trim();
+                    if let Menu::Group { index, .. } = self.menu {
+                        let menu = self.menu.outer();
+                        let group = document.functions(menu).into_iter().nth(index)?;
+                        let group = Function { title: title.into(), ..group };
+                        document.set_function(menu, index, &group);
+                        self.open(self.menu);
+                    } else {
+                        document.add_function(self.menu, &presets::group(title));
+                        self.open(self.menu.group(functions));
+                    }
+                }
+                _ => {}
+            },
             Message::Cancel => self.open(self.menu),
             Message::Save => return self.save(),
-            message => {
-                if let Page::Edit(editor) = &mut self.page {
-                    editor.update(message);
+            message => match &mut self.page {
+                Page::Edit(editor) => editor.update(message),
+                Page::NameGroup { title, .. } => {
+                    if let Message::Title(text) = message {
+                        *title = text;
+                    }
                 }
-            }
+                _ => {}
+            },
         }
         None
     }
@@ -258,14 +316,12 @@ impl Window {
     }
 
     fn save(&mut self) -> Option<Effect> {
+        if self.is_unfinished() {
+            return None;
+        }
         let document = self.document.as_ref()?;
-        let apps = document.apps();
-        let empty = (0..apps.len()).find(|app| document.functions(Menu::App(*app)).is_empty());
-        let saved = match empty {
-            Some(app) => Err(format!(
-                "{} has no functions. Add one, or remove the app.",
-                self.app_name(&apps[app])
-            )),
+        let saved = match self.empty_menu(document) {
+            Some(reason) => Err(reason),
             None => document.text().and_then(|text| {
                 file::save(&self.path, &self.original, &text)?;
                 Ok(text)
@@ -285,6 +341,29 @@ impl Window {
                 None
             }
         }
+    }
+
+    /// What to do about an application or a group without functions, if there is one.
+    fn empty_menu(&self, document: &Document) -> Option<String> {
+        let of_group = |menu, owner: &str| {
+            let functions = document.functions(menu);
+            let group = functions.iter().find(|f| f.functions.as_ref().is_some_and(Vec::is_empty));
+            let title = &group?.title;
+            Some(format!(
+                "the group {title} in the menu for {owner} has no functions. Add one, or delete \
+                 the group."
+            ))
+        };
+        let apps = document.apps();
+        let of_app = apps.iter().enumerate().find_map(|(index, app)| {
+            let menu = Menu::App(index);
+            let name = self.app_name(app);
+            if document.functions(menu).is_empty() {
+                return Some(format!("{name} has no functions. Add one, or remove the app."));
+            }
+            of_group(menu, &name)
+        });
+        of_app.or_else(|| of_group(Menu::Normal, "all other apps"))
     }
 
     /// The names of the programs, or what stands in the file for those that are not installed.
@@ -318,6 +397,9 @@ impl Window {
             Page::AddApp { search } => self.view_programs(search),
             Page::AddFunction => view_presets(self.colours),
             Page::Edit(editor) => editor.view(self.colours),
+            Page::NameGroup { original, title } => {
+                view_group_name(original.is_none(), title, self.colours)
+            }
         };
         let content = container(scrollable(container(page).padding(24).width(Fill)).height(Fill));
         column![
@@ -331,7 +413,7 @@ impl Window {
     fn view_apps<'a>(&'a self, document: &Document) -> Element<'a, Message> {
         let colours = self.colours;
         let entry = |name: String, menu| {
-            let is_chosen = menu == self.menu && !matches!(self.page, Page::AddApp { .. });
+            let is_chosen = menu == self.menu.outer() && !matches!(self.page, Page::AddApp { .. });
             button(text(name))
                 .width(Fill)
                 .style(move |_, status| colours.entry(is_chosen, status))
@@ -356,17 +438,27 @@ impl Window {
     fn view_functions<'a>(&'a self, document: &Document) -> Element<'a, Message> {
         let colours = self.colours;
         let apps = document.apps();
-        let (name, remove) = match self.menu {
-            Menu::Normal => ("The menu for all other apps".into(), None),
+        let outer = match self.menu.outer() {
+            Menu::App(index) => self.app_name(&apps[index]),
+            _ => "all other apps".into(),
+        };
+        let (name, change) = match self.menu {
+            Menu::Normal => (format!("The menu for {outer}"), None),
             Menu::App(index) => {
                 let remove = button(text("Remove app"))
                     .style(move |_, status| colours.negative_button(status));
+                (format!("The menu for {outer}"), Some(remove.on_press(Message::RemoveApp(index))))
+            }
+            Menu::Group { index, .. } => {
+                let group = document.functions(self.menu.outer()).into_iter().nth(index);
+                let rename = button(text("Rename")).style(move |_, status| colours.button(status));
                 (
-                    format!("The menu for {}", self.app_name(&apps[index])),
-                    Some(remove.on_press(Message::RemoveApp(index))),
+                    group.map(|group| group.title).unwrap_or_default(),
+                    Some(rename.on_press(Message::Rename)),
                 )
             }
         };
+        let is_group = matches!(self.menu, Menu::Group { .. });
         let functions = document.functions(self.menu);
         let last = functions.len().saturating_sub(1);
         let mut list = Column::new().spacing(8);
@@ -391,7 +483,12 @@ impl Window {
                 description,
                 small("Up", "up", up),
                 small("Down", "down", down),
-                small("Change", "change", Some(Message::Change(index))),
+                match function.functions {
+                    Some(_) => {
+                        small("Open", "change", Some(Message::Choose(self.menu.group(index))))
+                    }
+                    None => small("Change", "change", Some(Message::Change(index))),
+                },
                 small("Delete", "delete", Some(Message::Delete(index))),
             ];
             list = list.push(
@@ -400,11 +497,24 @@ impl Window {
                     .style(move |_| colours.view()),
             );
         }
-        let heading = row![text(name).size(20).width(Fill)].push(remove).align_y(Center);
+        let heading = row![text(name).size(20).width(Fill)].push(change).align_y(Center);
+        let where_it_is = is_group.then(|| {
+            let back = button(text("Back"))
+                .style(move |_, status| colours.button(status))
+                .on_press(Message::Choose(self.menu.outer()));
+            let place = format!("A group in the menu for {outer}");
+            row![back, text(place).size(13).color(colours.quiet_text)].spacing(12).align_y(Center)
+        });
         let add = button(text("Add function"))
             .style(move |_, status| colours.main_button(status))
             .on_press(Message::AddFunction);
-        column![heading, list, add].spacing(16).into()
+        let add_group = (!is_group).then(|| {
+            button(text("Add group"))
+                .style(move |_, status| colours.button(status))
+                .on_press(Message::AddGroup)
+        });
+        let add = row![add].push(add_group).spacing(8);
+        Column::new().push(where_it_is).push(heading).push(list).push(add).spacing(16).into()
     }
 
     fn view_programs(&self, search: &str) -> Element<'_, Message> {
@@ -443,9 +553,9 @@ impl Window {
                     .on_press(Message::KeepEditing),
             ]
         } else {
-            // Not while a function is open: it would look as if that were saved, too.
+            // It would look as if the open function were saved, too.
             let is_changed = self.document.as_ref().is_some_and(Document::is_changed);
-            let can_save = is_changed && !matches!(self.page, Page::Edit(_));
+            let can_save = is_changed && !self.is_unfinished();
             row![
                 text(self.notice.as_deref().unwrap_or_default()).width(Fill),
                 button(text("Save"))
@@ -479,7 +589,29 @@ fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
     column![text("What should the dial do?").size(20), list, buttons].spacing(16).into()
 }
 
+fn view_group_name(is_new: bool, title: &str, colours: Colours) -> Element<'_, Message> {
+    let heading = if is_new { "New group" } else { "Rename group" };
+    let name = text_input("Name", title).id("title").on_input(Message::Title);
+    let name = name.style(move |_, status| colours.field(status));
+    column![text(heading).size(20), name, done_and_cancel(colours)].spacing(16).into()
+}
+
+fn done_and_cancel<'a>(colours: Colours) -> Element<'a, Message> {
+    let done = button(text("Done"))
+        .style(move |_, status| colours.main_button(status))
+        .on_press(Message::Done);
+    let cancel = button(text("Cancel"))
+        .style(move |_, status| colours.button(status))
+        .on_press(Message::Cancel);
+    row![done, cancel].spacing(8).into()
+}
+
 fn describe(function: &Function) -> String {
+    if let Some(functions) = &function.functions {
+        let titles: Vec<_> = functions.iter().map(|function| function.title.as_str()).collect();
+        let titles = if titles.is_empty() { "empty".into() } else { titles.join(", ") };
+        return format!("Group: {titles}");
+    }
     let parts = [
         ("Right", &function.clockwise),
         ("Left", &function.counterclockwise),
@@ -695,21 +827,13 @@ impl Editor {
         for slot in slots {
             actions = actions.push(self.view_action(*slot, colours));
         }
-        let buttons = row![
-            button(text("Done"))
-                .style(move |_, status| colours.main_button(status))
-                .on_press(Message::Done),
-            button(text("Cancel"))
-                .style(move |_, status| colours.button(status))
-                .on_press(Message::Cancel),
-        ];
         column![
             text(heading).size(20),
             title,
             row![when("Turning the ring", false), when("Pressing the centre", true)].spacing(24),
             actions,
             space().height(4),
-            buttons.spacing(8),
+            done_and_cancel(colours),
         ]
         .spacing(16)
         .into()

@@ -35,7 +35,7 @@ fn functions(count: usize, title: impl Fn(usize) -> String) -> String {
 }
 
 fn view(selected: Option<usize>, active: Option<usize>) -> Update {
-    Update::Feedback(Feedback::View { selected, active })
+    Update::Feedback(Feedback::View { group: None, selected, active })
 }
 
 #[tokio::test]

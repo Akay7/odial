@@ -181,13 +181,18 @@ fn keys_of_every_profile_and_action_are_offered() {
         [[app.function]]
         title = "C"
         press = { keys = ["KEY_C"] }
+        [[app.function]]
+        title = "Group"
+        [[app.function.function]]
+        title = "D"
+        clockwise = { keys = ["KEY_D"] }
         "#,
     )
     .unwrap();
     let mut keys = output::keys_used(&config);
     keys.sort_by_key(|key| key.0);
     keys.dedup();
-    let mut expected = [KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C];
+    let mut expected = [KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C, KeyCode::KEY_D];
     expected.sort_by_key(|key| key.0);
     assert_eq!(keys, expected);
 }

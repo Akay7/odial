@@ -67,7 +67,7 @@ With an active function, each time the finger has turned by the function's thres
 - **THEN** rotation continues
 
 ### Requirement: Function menu
-With several functions, the ring SHALL be divided clockwise from the top into equal slices, at least as many as configured. Touching a slice SHALL select its function, or none if the slice is empty. The selection SHALL remain after the finger lifts, and SHALL return to the earlier one if another finger joins.
+With several functions, or a single one that has only a press action, the dial SHALL show a menu: the ring SHALL be divided clockwise from the top into equal slices, at least as many as configured. Touching a slice SHALL select its function, or none if the slice is empty. The selection SHALL remain after the finger lifts, and SHALL return to the earlier one if another finger joins.
 
 #### Scenario: Select
 - **WHEN** there are 3 functions and 4 slices and the finger touches the second slice
@@ -78,7 +78,7 @@ With several functions, the ring SHALL be divided clockwise from the top into eq
 - **THEN** no function is selected
 
 ### Requirement: Centre press
-A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one; without a selection it closes the dial. An open function goes back to the menu, with nothing selected. A single function runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
+A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
 
 #### Scenario: Open and close
 - **WHEN** a function is selected and the centre is pressed
@@ -90,7 +90,7 @@ A touch that starts and ends on the centre button SHALL be a press and go one st
 
 #### Scenario: Press action
 - **WHEN** the selected function has a press action and the centre is pressed
-- **THEN** the action runs, and the menu and its selection stay
+- **THEN** the action runs, and the menu stays with nothing selected, so that the next press closes the dial
 
 #### Scenario: Wobble
 - **WHEN** the finger drifts slightly over the edge of the button during a press
@@ -103,6 +103,10 @@ A touch that starts and ends on the centre button SHALL be a press and go one st
 #### Scenario: Nothing selected
 - **WHEN** the centre is pressed in a menu without a selection
 - **THEN** nothing runs, and the dial closes
+
+#### Scenario: Single press function
+- **WHEN** the only function has just a press action, and the centre of the closed dial is pressed twice
+- **THEN** the dial opens and closes, and the action does not run unless the function was selected on the ring in between
 
 ### Requirement: Changing profile
 When the functions change, the system SHALL drop the selection and any open function. A touch in progress SHALL stop operating the dial, and the pointer SHALL stay held until it ends. An identical profile SHALL change nothing.
@@ -149,9 +153,62 @@ Switching on SHALL leave the dial closed. A closed dial SHALL open when the cent
 - **THEN** the dial opens with the second function selected
 
 #### Scenario: Single function
-- **WHEN** there is one function and a finger turns on the closed dial
+- **WHEN** there is one function, which can be turned, and a finger turns on the closed dial
 - **THEN** the dial opens and the function's actions run
 
 #### Scenario: Two-finger scrolling
 - **WHEN** one finger lands on the ring of a closed dial and a second one follows
 - **THEN** the dial is closed again
+
+### Requirement: Hiding when unused
+Unless it is switched off in the configuration, the system SHALL take the dial off the screen when no finger has touched the dial for the configured time. Touches elsewhere SHALL NOT postpone this, and a finger on the dial SHALL prevent it. The dial SHALL stay switched on.
+
+#### Scenario: Working with the pointer
+- **WHEN** the dial is open and the user keeps moving the pointer with the touchpad
+- **THEN** the dial still disappears
+
+#### Scenario: Finger resting on the dial
+- **WHEN** a finger stays on the dial longer than that time
+- **THEN** the dial stays on the screen, and the time starts when the finger lifts
+
+#### Scenario: Idle later
+- **WHEN** the dial has hidden and the idle timeout passes
+- **THEN** the dial switches off
+
+### Requirement: Hidden dial
+A hidden dial SHALL behave like a closed one, except that it keeps an open function and shows it again when it opens. If a second finger joins the touch that brought it back, it SHALL hide again and still keep that function.
+
+#### Scenario: Menu
+- **WHEN** a function is selected in the menu and the dial hides
+- **THEN** pressing the centre shows the menu with nothing selected
+
+#### Scenario: Open function
+- **WHEN** the dial hides while a function is open, and a finger then turns on the ring
+- **THEN** the dial appears with that function, and its actions run
+
+#### Scenario: Centre of a hidden function
+- **WHEN** the dial hides while a function is open, and the centre is pressed
+- **THEN** the dial shows that function, and nothing else happens
+
+### Requirement: Groups
+A press on a selected group SHALL show a menu of the group's functions with nothing selected. That menu SHALL work like the main one, even if it has only one function. An open function of a group SHALL go back to the group. Closing the dial, switching it off and another profile SHALL forget the group, and so SHALL hiding, unless a function of the group is open.
+
+#### Scenario: In and out
+- **WHEN** a group is selected and the centre is pressed, a function of the group is selected, opened and turned, and the centre is then pressed three times
+- **THEN** that function's actions run, and the presses show the group, show the main menu and close the dial
+
+#### Scenario: Program in a group
+- **WHEN** a function with a press action is selected in a group and the centre is pressed
+- **THEN** the action runs, and the group stays with nothing selected
+
+#### Scenario: One function
+- **WHEN** a group has a single function, which can be turned, and the group is opened
+- **THEN** turning only selects it, until the centre opens it
+
+#### Scenario: Hidden
+- **WHEN** the dial hides while a group is shown and no function is open
+- **THEN** it shows the main menu when it opens again
+
+#### Scenario: Hidden with a function open
+- **WHEN** the dial hides while a function of a group is open
+- **THEN** the next touch of the ring goes on turning that function

@@ -25,6 +25,10 @@ The system SHALL describe the complete picture in each JSON datagram to `odial-d
 - **WHEN** two accounts are logged in and each has a display
 - **THEN** each odial reaches the display of its own account
 
+#### Scenario: Group
+- **WHEN** the dial shows a group of 2 functions on 4 slices
+- **THEN** the message has the titles and icons of these functions, the last two empty, like a menu
+
 ### Requirement: Pace
 The system SHALL send at most one message every 50 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
 
@@ -66,11 +70,15 @@ The system SHALL only send messages to a socket that belongs to its own user.
 - **THEN** nothing is sent, and the dial works as without a display
 
 ### Requirement: Closed dial
-While the dial is switched on but closed, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
+While the dial is switched on but closed or hidden, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
 
 #### Scenario: Switched on
 - **WHEN** the dial is switched on
 - **THEN** nothing appears on the screen until the dial opens
+
+#### Scenario: Unused
+- **WHEN** the dial hides because it has not been touched
+- **THEN** the display is told the same as when it is switched off
 
 ### Requirement: Touches in messages
 While the dial is open, each message SHALL carry a number that changes whenever the user does something on the dial, and stays the same when only the active window or a value has changed.
