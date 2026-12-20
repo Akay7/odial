@@ -1,5 +1,7 @@
 # odial
 
+[![openSUSE package build](https://build.opensuse.org/projects/home:Crazyrussian/packages/odial/badge.svg?type=default)](https://build.opensuse.org/package/show/home:Crazyrussian/odial)
+
 An open DialPad driver for ASUS laptops on Linux.
 
 Some ASUS touchpads have a dial printed in the corner. odial makes it work: turn it to scroll or to change the volume or brightness, or give it other functions for each application.
@@ -22,7 +24,7 @@ If you use `asus-dialpad-driver`, stop it and disable its services first: both d
 If you installed odial by hand before, [remove](#remove) that first. Otherwise the old copy keeps running instead of the package.
 
 ```sh
-sudo zypper addrepo https://download.opensuse.org/repositories/home:/Crazyrussian/openSUSE_Tumbleweed/home:Crazyrussian.repo
+sudo zypper addrepo --refresh https://download.opensuse.org/repositories/home:/Crazyrussian/openSUSE_Tumbleweed/home:Crazyrussian.repo
 sudo zypper refresh
 sudo zypper install odial
 sudo systemctl --global enable odial odial-display
