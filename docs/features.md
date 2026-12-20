@@ -23,6 +23,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 15 | Lighter display | The dial on the screen uses about 6 MB instead of 36 | done |
 | 16 | Dragging the dial | The dial on the screen can be dragged with the mouse and stays there | done |
 | 17 | Packages and releases | A version tag publishes the programs on GitHub and a package for openSUSE Tumbleweed | done |
+| 18 | Layouts for common programs | Adding a known program, such as Firefox, GIMP or Blender, in the settings window fills its menu with fitting functions | done |
 
 ## Later
 

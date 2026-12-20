@@ -136,3 +136,18 @@ fn keys_from_before_the_recording_do_not_count() {
     recorder.press(key(Code::Escape));
     assert_eq!(recorder.release(key(Code::Escape)).unwrap(), ["KEY_ESC"]);
 }
+
+#[test]
+fn keys_of_the_number_pad_have_readable_names() {
+    let label = |name: &str| odial_settings::keys::label(&[name.to_string()]);
+    for (name, expected) in [
+        ("KEY_KPPLUS", "Num +"),
+        ("KEY_KPMINUS", "Num -"),
+        ("KEY_KPASTERISK", "Num *"),
+        ("KEY_KPSLASH", "Num /"),
+        ("KEY_KP7", "Num 7"),
+        ("KEY_KPENTER", "Num Enter"),
+    ] {
+        assert_eq!(label(name), expected);
+    }
+}

@@ -135,7 +135,14 @@ fn key_label(name: &str) -> String {
         "GRAVE" => "`",
         "LEFTBRACE" => "[",
         "RIGHTBRACE" => "]",
+        "KPPLUS" => "Num +",
+        "KPMINUS" => "Num -",
+        "KPASTERISK" => "Num *",
+        "KPSLASH" => "Num /",
         _ => {
+            if let Some(key) = name.strip_prefix("KP") {
+                return format!("Num {}", key_label(key));
+            }
             let mut letters = name.chars();
             let first = letters.next().map(String::from).unwrap_or_default();
             return first + &letters.as_str().to_lowercase();

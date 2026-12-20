@@ -15,7 +15,7 @@ use crate::applications::{Application, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu};
 use crate::keys::{Recorder, label};
-use crate::{file, presets};
+use crate::{file, layouts, presets};
 
 /// When a function does something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,7 +192,13 @@ impl Window {
             Message::PickApp(index) => {
                 let program = self.programs.get(index)?;
                 let existing = document.app_for(&program.classes);
-                let app = existing.unwrap_or_else(|| document.add_app(&program.classes));
+                let app = existing.unwrap_or_else(|| {
+                    let app = document.add_app(&program.patterns());
+                    for function in layouts::for_program(&program.classes) {
+                        document.add_function(Menu::App(app), &function);
+                    }
+                    app
+                });
                 self.open(Menu::App(app));
             }
             Message::RemoveApp(index) => {
@@ -283,10 +289,10 @@ impl Window {
 
     /// The names of the programs, or what stands in the file for those that are not installed.
     fn app_name(&self, app: &App) -> String {
-        // As this window adds them, with all classes of one program.
+        // As this window adds them.
         if app.titles.is_empty()
             && let Some(program) =
-                self.programs.iter().find(|program| program.classes == app.patterns)
+                self.programs.iter().find(|program| program.patterns() == app.patterns)
         {
             return program.name.clone();
         }
