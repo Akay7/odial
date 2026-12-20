@@ -19,7 +19,7 @@ If you use `asus-dialpad-driver`, stop it and disable its services first: both d
 
 ### openSUSE Tumbleweed
 
-If you installed odial by hand before, [remove](#remove) that first.
+If you installed odial by hand before, [remove](#remove) that first. Otherwise the old copy keeps running instead of the package.
 
 ```sh
 sudo zypper addrepo https://download.opensuse.org/repositories/home:/Crazyrussian/openSUSE_Tumbleweed/home:Crazyrussian.repo
