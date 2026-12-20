@@ -121,7 +121,7 @@ fn it_starts_with_the_normal_menu() {
 fn a_menu_for_an_application_is_made_and_saved() {
     let mut rig = Rig::new("");
     rig.click("Add app");
-    rig.click("Firefox");
+    rig.click("Kate");
     assert!(!rig.shows("Scroll"), "it starts without functions");
     rig.click("Add function");
     rig.click("Zoom");
@@ -131,8 +131,28 @@ fn a_menu_for_an_application_is_made_and_saved() {
     assert_eq!(rig.file(), None, "nothing is written before saving");
     rig.click("Save");
     assert_eq!(rig.effects, [Effect::Apply]);
-    assert_eq!(rig.saved_titles("firefox"), ["Zoom", "Switch tab"]);
-    assert_eq!(rig.saved_titles("kate"), ["Scroll", "Volume", "Brightness"]);
+    assert_eq!(rig.saved_titles("org.kde.kate"), ["Zoom", "Switch tab"]);
+    assert_eq!(rig.saved_titles("firefox"), ["Scroll", "Volume", "Brightness"]);
+}
+
+#[test]
+fn a_known_program_starts_with_its_layout() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    rig.click("Firefox");
+    for title in ["Scroll", "Switch tab", "Zoom", "Volume"] {
+        assert!(rig.shows(title), "{title}");
+    }
+    assert!(!rig.shows("Brightness"), "this is not the normal menu");
+    assert_eq!(rig.file(), None, "nothing is written before saving");
+    rig.click_id("delete-0".into());
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("firefox"), ["Switch tab", "Zoom", "Volume"]);
+
+    // It has a menu now, so the layout does not come back.
+    rig.click("Add app");
+    rig.click_id("program-0".into());
+    assert!(!rig.window.is_changed() && !rig.shows("Scroll"));
 }
 
 #[test]
@@ -142,10 +162,8 @@ fn the_list_of_programs_can_be_searched() {
     rig.type_into("search", "STUDIO");
     assert!(rig.shows("Visual Studio Code") && !rig.shows("Kate"));
     rig.click("Visual Studio Code");
-    rig.click("Add function");
-    rig.click("Scroll");
     rig.click("Save");
-    assert_eq!(rig.saved_titles("code"), ["Scroll"]);
+    assert_eq!(rig.saved_titles("code"), ["Scroll", "Switch tab", "Zoom", "Problems"]);
 }
 
 #[test]
@@ -282,10 +300,10 @@ fn a_function_needs_a_name_and_something_to_do() {
 fn what_odial_would_refuse_is_not_saved() {
     let mut rig = Rig::new("");
     rig.click("Add app");
-    rig.click("Firefox");
+    rig.click("Kate");
     rig.click("Save");
     assert_eq!(rig.file(), None);
-    assert!(rig.window.notice().unwrap().contains("Firefox"), "{:?}", rig.window.notice());
+    assert!(rig.window.notice().unwrap().contains("Kate"), "{:?}", rig.window.notice());
     for _ in 0..2 {
         rig.click("Add function");
         rig.click("Zoom");
@@ -430,18 +448,24 @@ fn two_quick_clicks_do_no_harm() {
     assert!(rig.shows("Scroll"), "the normal menu is still there");
 }
 
+/// The versions in the name of its other classes change with every update.
 #[test]
-fn a_program_with_two_classes_has_one_name() {
+fn a_program_with_several_versions_has_one_name() {
     let dir = tempfile::tempdir().unwrap();
-    let program = |name: &str, id: &str| Application {
-        name: name.into(),
-        classes: vec!["blender".into(), id.into()],
+    let blender = |versions: &[&str]| Application {
+        name: "Blender".into(),
+        classes: versions.iter().map(|version| format!("blender{version}")).collect(),
     };
-    let programs =
-        vec![program("Blender 5.1", "blender-5.1"), program("Blender 5.2", "blender-5.2")];
-    let mut window = Window::new(dir.path().join("config.toml"), programs);
-    window.update(Message::PickApp(1));
+    let path = dir.path().join("config.toml");
+    let mut window = Window::new(path.clone(), vec![blender(&["", "-5.1", "-5.2"])]);
+    window.update(Message::PickApp(0));
+    window.update(Message::Save);
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("match = [\"blender\"]"), "{saved}");
+
+    let updated = Window::new(path, vec![blender(&["", "-5.3"])]);
     let size = Size::new(900.0, 900.0);
-    let mut ui = Simulator::with_size(Settings::default(), size, window.view());
-    assert!(ui.find("Blender 5.2").is_ok() && ui.find("Blender 5.1, Blender 5.2").is_err());
+    assert!(
+        Simulator::with_size(Settings::default(), size, updated.view()).find("Blender").is_ok()
+    );
 }

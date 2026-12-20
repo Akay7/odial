@@ -13,6 +13,23 @@ pub struct Application {
     pub classes: Vec<String>,
 }
 
+impl Application {
+    /// The classes to save. odial looks for them inside of the class of a window, so "Blender"
+    /// is enough for "blender-5.1", and it also fits the next version.
+    pub fn patterns(&self) -> Vec<String> {
+        let mut patterns: Vec<String> = Vec::new();
+        for class in &self.classes {
+            let covers =
+                |pattern: &str, class: &str| class.to_lowercase().contains(&pattern.to_lowercase());
+            if !patterns.iter().any(|pattern| covers(pattern, class)) {
+                patterns.retain(|pattern| !covers(class, pattern));
+                patterns.push(class.clone());
+            }
+        }
+        patterns
+    }
+}
+
 /// The folders with `.desktop` files, the most important first.
 pub fn folders() -> Vec<PathBuf> {
     data_folders().into_iter().map(|folder| folder.join("applications")).collect()
@@ -46,7 +63,61 @@ pub fn find(folders: &[PathBuf], language: &str) -> Vec<Application> {
         }
     }
     applications.sort_by_key(|application| application.name.to_lowercase());
+    // The name of merged entries can show that another one belongs to them.
+    loop {
+        let count = applications.len();
+        applications = merge(applications);
+        if applications.len() == count {
+            break;
+        }
+    }
+    applications.sort_by_key(|application| application.name.to_lowercase());
     applications
+}
+
+/// One entry for all versions and packages of a program.
+fn merge(applications: Vec<Application>) -> Vec<Application> {
+    let mut merged: Vec<Application> = Vec::new();
+    for application in applications {
+        // Several, if only this one shows that they belong together.
+        let (mut same, others): (Vec<_>, _) =
+            merged.into_iter().partition(|other| is_same(other, &application));
+        merged = others;
+        same.push(application);
+        merged.extend(same.into_iter().reduce(join));
+    }
+    merged
+}
+
+fn is_same(one: &Application, other: &Application) -> bool {
+    let shares_class = || one.classes.iter().any(|class| contains(&other.classes, class));
+    one.name == other.name || common_name(&one.name, &other.name).is_some() && shares_class()
+}
+
+fn join(mut one: Application, other: Application) -> Application {
+    if one.name != other.name
+        && let Some(name) = common_name(&one.name, &other.name)
+    {
+        one.name = name;
+    }
+    for class in other.classes {
+        if !contains(&one.classes, &class) {
+            one.classes.push(class);
+        }
+    }
+    one
+}
+
+fn contains(classes: &[String], wanted: &str) -> bool {
+    classes.iter().any(|class| class.eq_ignore_ascii_case(wanted))
+}
+
+/// "Blender" for "Blender 5.1" and "Blender 5.2", and nothing if the first words differ.
+fn common_name(one: &str, other: &str) -> Option<String> {
+    let others: Vec<_> = other.split_whitespace().collect();
+    let words = one.split_whitespace().filter(|word| others.contains(word));
+    (one.split_whitespace().next() == others.first().copied())
+        .then(|| words.collect::<Vec<_>>().join(" "))
 }
 
 fn desktop_files(folder: &Path) -> Vec<PathBuf> {

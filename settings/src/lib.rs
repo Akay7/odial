@@ -5,5 +5,6 @@ pub mod colours;
 pub mod document;
 pub mod file;
 pub mod keys;
+pub mod layouts;
 pub mod presets;
 pub mod window;
