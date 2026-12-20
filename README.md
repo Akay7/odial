@@ -13,6 +13,20 @@ Some ASUS touchpads have a dial printed in the corner. odial makes it work: turn
 
 This is an early version. See [docs/features.md](docs/features.md) for what is planned.
 
+## The three programs
+
+odial is installed, updated and removed as a whole, but it consists of three programs:
+
+| Program | What it does | When it runs | Access to the touchpad |
+|---|---|---|---|
+| `odial` | The driver: reads the dial, presses keys, scrolls and starts commands | From login on | Yes |
+| `odial-display` | Draws the dial on the screen | From login on | No |
+| `odial-settings` | The window **Dial settings** | Only while it is open | No |
+
+They are separate so that only the driver gets access to the devices. Drawing windows takes a lot of code, and none of it needs that access. The driver also works without the other two: you then do not see the dial on the screen, and edit the configuration file yourself.
+
+Each program has [its own licence terms](#credits-and-license).
+
 ## Install
 
 Once per computer, an administrator installs odial. After that, every account can use it without installing anything.
@@ -174,8 +188,18 @@ Then reboot. That gives the devices their usual owners back and ends the odial o
 
 odial is an independent rewrite in Rust, inspired by [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver). Thanks to its contributors, who worked out how the hardware is controlled and where the dial is on the touchpads.
 
-odial is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version. It comes without any warranty.
+odial is free software. You can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE) (GPL) as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version. It comes without any warranty.
 
-The settings window contains libraries under the Apache License 2.0, which only fits version 3 of the GNU General Public License. A finished `odial-settings` program can therefore be passed on under version 3 or later only. It also contains the font Cantarell under the SIL Open Font License 1.1. These texts are in [LICENSES](LICENSES).
+That applies to the source code of all three programs. A finished program also contains libraries by others, so its terms can be narrower:
+
+| Finished program | Licence | Why |
+|---|---|---|
+| `odial` | GPL 2 or later | Its libraries fit both versions |
+| `odial-display` | GPL 2 or later | Its libraries fit both versions |
+| `odial-settings` | GPL 3 or later | Some of its libraries are under the Apache License 2.0, which fits version 3 of the GPL but not version 2 |
+
+`odial-settings` also contains the font Cantarell, which stays under the SIL Open Font License 1.1. The texts of these other licences are in [LICENSES](LICENSES).
+
+This only matters if you pass odial on or build something from it. Using it has no conditions.
 
 Releases and packages come with `THIRD-PARTY.txt`, which has the notices and licence texts of all libraries. If you pass on programs that you built yourself, add it: `packaging/notices.py > THIRD-PARTY.txt`.
