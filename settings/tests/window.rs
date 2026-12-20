@@ -7,6 +7,7 @@ use iced::{Settings, Size};
 use iced_test::{Simulator, selector};
 use odial::config::{Action, Config, Window as ActiveWindow};
 use odial_settings::applications::Application;
+use odial_settings::document::Menu;
 use odial_settings::window::{Effect, Message, Window};
 
 struct Rig {
@@ -468,4 +469,194 @@ fn a_program_with_several_versions_has_one_name() {
     assert!(
         Simulator::with_size(Settings::default(), size, updated.view()).find("Blender").is_ok()
     );
+}
+
+// Groups
+
+const GROUP: &str = r#"
+[[app]]
+match = ["kate"]
+[[app.function]]
+title = "Undo"
+clockwise = { scroll = 1 }
+[[app.function]]
+title = "Programs"
+[[app.function.function]]
+title = "Terminal"
+press = { command = "konsole" }
+[[app.function.function]]
+title = "Files"
+press = { command = "dolphin" }
+"#;
+
+impl Rig {
+    fn saved_group(&self, class: &str, index: usize) -> Vec<String> {
+        let functions = self.saved(class)[index].functions.clone();
+        functions.into_iter().flatten().map(|function| function.title).collect()
+    }
+}
+
+#[test]
+fn a_group_is_made_and_filled() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click("Add group");
+    rig.type_into("title", "Views");
+    rig.click("Done");
+    assert!(rig.shows("Views") && rig.shows("No functions yet."), "it is open");
+    assert!(!rig.shows("Undo") && !rig.shows("Add group"), "no groups in a group");
+    for preset in ["Zoom", "Switch tab"] {
+        rig.click("Add function");
+        rig.click(preset);
+        assert!(rig.shows(preset) && rig.shows("Views"), "still in the group");
+    }
+    rig.click("Back");
+    assert!(rig.shows("Undo") && rig.shows("Group: Zoom, Switch tab"));
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("kate"), ["Undo", "Terminal", "Views"]);
+    assert_eq!(rig.saved_group("kate", 2), ["Zoom", "Switch tab"]);
+    let icon = rig.saved("kate")[2].icon.clone().unwrap();
+    assert!(icon.ends_with(".svg"), "{icon}");
+}
+
+#[test]
+fn the_functions_of_a_group_are_edited_like_others() {
+    let mut rig = Rig::new(GROUP);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    assert!(rig.shows("Terminal") && rig.shows("Files") && !rig.shows("Undo"));
+    rig.click_id("down-0".into());
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.click("Done");
+    assert!(rig.shows("Files!") && rig.shows("Terminal"), "back in the group");
+    rig.click_id("delete-1".into());
+    rig.click("Save");
+    assert_eq!(rig.saved_group("kate", 1), ["Files!"]);
+    assert_eq!(rig.saved_titles("kate"), ["Undo", "Programs"]);
+}
+
+#[test]
+fn a_group_is_renamed_moved_and_deleted() {
+    let mut rig = Rig::new(GROUP);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.click("Rename");
+    rig.type_into("title", "!");
+    rig.click("Done");
+    assert!(rig.shows("Programs!") && rig.shows("Terminal"), "still in the group");
+    rig.click("Rename");
+    rig.type_into("title", "?");
+    rig.click("Cancel");
+    assert!(rig.shows("Programs!") && rig.shows("Terminal"));
+    rig.click("Back");
+    rig.click_id("up-1".into());
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("kate"), ["Programs!", "Undo"]);
+    assert_eq!(rig.saved_group("kate", 0), ["Terminal", "Files"]);
+    rig.click_id("delete-0".into());
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("kate"), ["Undo"]);
+}
+
+#[test]
+fn an_application_without_functions_can_be_chosen_again() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    rig.click("Kate");
+    rig.click("All other apps");
+    assert!(rig.shows("Scroll"));
+    rig.click("Kate");
+    assert!(rig.shows("The menu for Kate") && rig.shows("No functions yet."));
+}
+
+#[test]
+fn the_name_of_a_group_is_tidy() {
+    let mut rig = Rig::new(GROUP);
+    rig.click("Kate");
+    rig.click("Add group");
+    assert!(rig.shows("New group"));
+    rig.type_into("title", " Views ");
+    rig.click("Done");
+    assert!(rig.shows("Views") && rig.shows("A group in the menu for Kate"));
+    rig.click("Back");
+    rig.click_id("change-1".into());
+    let is_changed = rig.window.is_changed();
+    rig.click("Rename");
+    assert!(rig.shows("Rename group"));
+    assert_eq!(rig.window.is_changed(), is_changed, "the same name is no change");
+    rig.click("All other apps");
+    assert!(rig.shows("Scroll"), "so nothing is lost");
+}
+
+#[test]
+fn an_empty_group_is_named_and_not_saved() {
+    for app in ["All other apps", "Kate"] {
+        let mut rig = Rig::new(KATE);
+        rig.click(app);
+        rig.click("Add group");
+        rig.click("Done");
+        assert!(rig.shows("Give the group a name."));
+        rig.type_into("title", "Views");
+        rig.click("Done");
+        rig.click("Save");
+        let notice = rig.window.notice().unwrap();
+        assert!(notice.contains("Views") && notice.contains("no functions"), "{notice}");
+        assert!(notice.contains(&app.to_lowercase()) || notice.contains(app), "{notice}");
+        assert_eq!(rig.file().unwrap(), KATE);
+        assert_eq!(rig.effects, []);
+    }
+}
+
+#[test]
+fn the_name_of_a_group_is_not_lost() {
+    let mut rig = Rig::new(GROUP);
+    rig.click("Add group");
+    rig.click("Kate");
+    assert!(rig.shows("Undo"), "nothing was entered, so nothing is lost");
+    rig.click("Add group");
+    rig.type_into("title", "Views");
+    rig.click("All other apps");
+    assert!(rig.shows("Choose Done or Cancel first."));
+    rig.send(vec![Message::Save]);
+    assert_eq!(rig.file().unwrap(), GROUP, "it is not finished");
+    rig.send(vec![Message::CloseRequested]);
+    assert_eq!(rig.effects, []);
+    rig.click("Keep editing");
+    rig.click("Cancel");
+    assert!(rig.shows("Undo") && !rig.window.is_changed());
+}
+
+#[test]
+fn another_application_is_chosen_from_within_a_group() {
+    let mut rig = Rig::new(GROUP);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.click("All other apps");
+    assert!(rig.shows("Scroll") && !rig.shows("Terminal"));
+    rig.click("Kate");
+    assert!(rig.shows("Undo"), "its menu, not the group");
+}
+
+#[test]
+fn quick_clicks_on_a_group_do_no_harm() {
+    let group = Menu::Group { app: Some(0), index: 1 };
+    let mut rig = Rig::new(GROUP);
+    rig.click("Kate");
+    rig.send(vec![Message::Choose(group), Message::Choose(group)]);
+    assert!(rig.shows("Terminal") && rig.shows("Files") && !rig.window.is_changed());
+    rig.send(vec![Message::AddGroup]);
+    assert!(rig.shows("Terminal"), "there are no groups in a group");
+    rig.click("Back");
+    rig.send(vec![Message::Change(1)]);
+    assert!(rig.shows("Undo"), "a group is not a function to change");
+    rig.send(vec![Message::Delete(1), Message::Choose(group), Message::Delete(1)]);
+    assert!(rig.shows("Undo"), "there is no such group any more");
+    rig.click("Add group");
+    rig.type_into("title", "Views");
+    rig.send(vec![Message::Done, Message::Done]);
+    rig.click("Back");
+    assert!(rig.shows("Group: empty"));
+    rig.click_id("delete-1".into());
+    assert!(!rig.shows("Views"), "it was added once");
 }

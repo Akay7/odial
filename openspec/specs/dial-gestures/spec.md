@@ -78,7 +78,7 @@ With several functions, or a single one that has only a press action, the dial S
 - **THEN** no function is selected
 
 ### Requirement: Centre press
-A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
+A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
 
 #### Scenario: Open and close
 - **WHEN** a function is selected and the centre is pressed
@@ -189,3 +189,26 @@ A hidden dial SHALL behave like a closed one, except that it keeps an open funct
 #### Scenario: Centre of a hidden function
 - **WHEN** the dial hides while a function is open, and the centre is pressed
 - **THEN** the dial shows that function, and nothing else happens
+
+### Requirement: Groups
+A press on a selected group SHALL show a menu of the group's functions with nothing selected. That menu SHALL work like the main one, even if it has only one function. An open function of a group SHALL go back to the group. Closing the dial, switching it off and another profile SHALL forget the group, and so SHALL hiding, unless a function of the group is open.
+
+#### Scenario: In and out
+- **WHEN** a group is selected and the centre is pressed, a function of the group is selected, opened and turned, and the centre is then pressed three times
+- **THEN** that function's actions run, and the presses show the group, show the main menu and close the dial
+
+#### Scenario: Program in a group
+- **WHEN** a function with a press action is selected in a group and the centre is pressed
+- **THEN** the action runs, and the group stays with nothing selected
+
+#### Scenario: One function
+- **WHEN** a group has a single function, which can be turned, and the group is opened
+- **THEN** turning only selects it, until the centre opens it
+
+#### Scenario: Hidden
+- **WHEN** the dial hides while a group is shown and no function is open
+- **THEN** it shows the main menu when it opens again
+
+#### Scenario: Hidden with a function open
+- **WHEN** the dial hides while a function of a group is open
+- **THEN** the next touch of the ring goes on turning that function

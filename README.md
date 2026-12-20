@@ -94,13 +94,15 @@ Your other programs can still start odial or change your odial configuration, as
 
 With a single function that can be turned there is no menu: turning uses it right away, and the centre runs its `press` action, if it has one, and closes the dial. A single function that has only a `press` action is a menu like any other: highlight it on the ring, then press the centre.
 
+A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
+
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, set `hide_after` in the [configuration file](#configure).
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
 ## Configure
 
-Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a fitting menu. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. Saving makes odial use the changes at once.
+Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a fitting menu. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. Saving makes odial use the changes at once.
 
 There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 

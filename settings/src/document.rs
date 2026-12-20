@@ -8,6 +8,29 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Tab
 pub enum Menu {
     Normal,
     App(usize),
+    /// A group, by its place, in the menu of an application or in the normal one.
+    Group {
+        app: Option<usize>,
+        index: usize,
+    },
+}
+
+impl Menu {
+    /// The menu that a group is in. Any other is already one.
+    pub fn outer(self) -> Self {
+        match self {
+            Self::Group { app, .. } => app.map_or(Self::Normal, Self::App),
+            menu => menu,
+        }
+    }
+
+    /// The group at that place in this menu.
+    pub fn group(self, index: usize) -> Self {
+        match self {
+            Self::App(app) => Self::Group { app: Some(app), index },
+            _ => Self::Group { app: None, index },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +52,8 @@ pub struct Function {
     pub press: Option<Action>,
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// Its own functions, if it is a group.
+    pub functions: Option<Vec<Function>>,
 }
 
 /// What an application is recognised by.
@@ -103,10 +128,22 @@ impl Document {
         }
     }
 
+    /// Whether there is such a menu, and not for example a function at the place of a group.
+    pub fn is_menu(&self, menu: Menu) -> bool {
+        match menu {
+            Menu::Normal => true,
+            Menu::App(index) => index < self.apps().len(),
+            Menu::Group { .. } => self.function_list(menu).is_some(),
+        }
+    }
+
     fn function_list(&self, menu: Menu) -> Option<&Item> {
         match menu {
             Menu::Normal => self.toml.get("default")?.get("function"),
             Menu::App(index) => tables(self.toml.get("app")?).get(index)?.get("function"),
+            Menu::Group { index, .. } => {
+                tables(self.function_list(menu.outer())?).get(index)?.get("function")
+            }
         }
     }
 
@@ -132,12 +169,7 @@ impl Document {
     }
 
     pub fn add_function(&mut self, menu: Menu, function: &Function) {
-        let mut table = Table::new();
-        table.decor_mut().set_prefix("\n");
-        table.insert("title", Item::Value(function.title.as_str().into()));
-        let titled = Function { title: function.title.clone(), ..Default::default() };
-        write_changes(&mut table, &titled, function);
-        self.functions_mut(menu).push(table);
+        self.functions_mut(menu).push(new_table(function));
         self.number();
     }
 
@@ -185,7 +217,16 @@ impl Document {
 
     /// The functions as `[[...]]` tables, written out if the menu does not have any yet.
     fn functions_mut(&mut self, menu: Menu) -> &mut ArrayOfTables {
-        let owner: &mut Table = match menu {
+        let (_, is_converted) = self.function_tables(menu);
+        if is_converted {
+            self.number();
+        }
+        self.function_tables(menu).0
+    }
+
+    /// Also tells whether something had to be written differently for that.
+    fn function_tables(&mut self, menu: Menu) -> (&mut ArrayOfTables, bool) {
+        let (owner, was_converted): (&mut Table, bool) = match menu {
             Menu::Normal => {
                 let owner = self.toml.entry("default").or_insert_with(|| {
                     let mut owner = Table::new();
@@ -194,24 +235,20 @@ impl Document {
                 });
                 let owner = as_table(owner);
                 owner.entry("function").or_insert_with(built_in_functions);
-                owner
+                (owner, false)
             }
             Menu::App(index) => {
                 let apps = as_tables(self.toml.entry("app").or_insert(Item::None));
-                apps.get_mut(index).expect("the application is in the list")
+                (apps.get_mut(index).expect("the application is in the list"), false)
+            }
+            Menu::Group { index, .. } => {
+                let (functions, was_converted) = self.function_tables(menu.outer());
+                (functions.get_mut(index).expect("the group is in the menu"), was_converted)
             }
         };
         let functions = owner.entry("function").or_insert(Item::None);
-        let is_converted = functions.as_array_of_tables().is_none();
-        as_tables(functions);
-        if is_converted {
-            self.number();
-        }
-        let owner = match menu {
-            Menu::Normal => &mut self.toml["default"],
-            Menu::App(index) => &mut self.toml["app"][index],
-        };
-        as_tables(&mut owner["function"])
+        let is_converted = was_converted || !functions.is_array_of_tables();
+        (as_tables(functions), is_converted)
     }
 
     /// The text is written in the order of these numbers. They are only right for what was read.
@@ -281,7 +318,23 @@ fn read_function(table: &dyn TableLike) -> Function {
         press: action("press"),
         value: text("value"),
         unit: text("unit"),
+        functions: table
+            .get("function")
+            .map(|functions| tables(functions).into_iter().map(read_function).collect()),
     }
+}
+
+fn new_table(function: &Function) -> Table {
+    let mut table = Table::new();
+    table.decor_mut().set_prefix("\n");
+    table.insert("title", Item::Value(function.title.as_str().into()));
+    let titled = Function { title: function.title.clone(), ..Default::default() };
+    write_changes(&mut table, &titled, function);
+    if let Some(functions) = &function.functions {
+        let functions = ArrayOfTables::from_iter(functions.iter().map(new_table));
+        table.insert("function", Item::ArrayOfTables(functions));
+    }
+    table
 }
 
 fn read_action(table: &dyn TableLike) -> Option<Action> {
@@ -304,6 +357,7 @@ fn action_value(action: &Action) -> Value {
     Value::InlineTable(InlineTable::from_iter([(key, value)]))
 }
 
+/// Except for the functions of a group, which are changed one by one.
 fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     fn text(text: &Option<String>) -> Option<Value> {
         text.as_deref().map(Value::from)

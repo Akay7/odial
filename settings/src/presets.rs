@@ -18,6 +18,16 @@ pub(crate) fn shortcuts(title: &str, icon: &str, right: &[&str], left: &[&str]) 
     }
 }
 
+/// An empty group.
+pub fn group(title: &str) -> Function {
+    Function {
+        title: title.into(),
+        icon: Some("/usr/share/icons/breeze/actions/22/view-list-icons.svg".into()),
+        functions: Some(Vec::new()),
+        ..Default::default()
+    }
+}
+
 /// In the order in which they are offered.
 pub fn all() -> Vec<Function> {
     let mut presets =

@@ -135,6 +135,9 @@ pub struct Function {
     /// Shell command that prints the current value for the on-screen dial.
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// Its own functions, if it is a group.
+    #[serde(rename = "function")]
+    pub functions: Option<Vec<Function>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -365,34 +368,81 @@ impl Profile {
         self.functions.len() > 1 || !self.functions.iter().any(Function::turns)
     }
 
+    /// The functions of a group, or those of the main menu.
+    pub fn menu(&self, group: Option<usize>) -> &[Function] {
+        let group = group.and_then(|index| self.functions.get(index)?.functions.as_deref());
+        group.unwrap_or(&self.functions)
+    }
+
     fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
-        if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
-            return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
-        }
-        let is_menu = functions.len() > 1;
-        let mut titles = HashSet::new();
-        for function in &functions {
-            let title = function.title.as_str();
-            if title.trim().is_empty() {
-                return invalid(format!("{owner} has a function without a title"));
+        check_list(&functions, owner)?;
+        let profile = Self { functions };
+        let is_menu = profile.is_menu();
+        for function in &profile.functions {
+            let title = &function.title;
+            match &function.functions {
+                Some(functions) => {
+                    let group = format!("the group `{title}` of {owner}");
+                    function.check_group(&group)?;
+                    check_list(functions, &group)?;
+                    functions.iter().try_for_each(|function| function.check(true, &group))?;
+                }
+                None => function.check(is_menu, owner)?,
             }
-            if !titles.insert(title) {
-                return invalid(format!("{owner} has two functions called `{title}`"));
-            }
-            function
-                .validate(is_menu)
-                .or_else(|problem| invalid(format!("function `{title}` of {owner}: {problem}")))?;
         }
-        Ok(Self { functions })
+        Ok(profile)
     }
 }
 
+/// What is true for the functions of a profile and for those of a group.
+fn check_list(functions: &[Function], owner: &str) -> Result<(), ConfigError> {
+    if functions.is_empty() || functions.len() > MAX_MENU_SLICES {
+        return invalid(format!("{owner} needs between 1 and {MAX_MENU_SLICES} functions"));
+    }
+    let mut titles = HashSet::new();
+    for function in functions {
+        let title = function.title.as_str();
+        if title.trim().is_empty() {
+            return invalid(format!("{owner} has a function without a title"));
+        }
+        if !titles.insert(title) {
+            return invalid(format!("{owner} has two functions called `{title}`"));
+        }
+    }
+    Ok(())
+}
+
 impl Function {
+    pub fn is_group(&self) -> bool {
+        self.functions.is_some()
+    }
+
     fn turns(&self) -> bool {
         self.clockwise.is_some() || self.counterclockwise.is_some()
     }
 
+    fn check_group(&self, name: &str) -> Result<(), ConfigError> {
+        let has_more = self.turns()
+            || self.press.is_some()
+            || self.threshold.is_some()
+            || self.value.is_some()
+            || self.unit.is_some();
+        if has_more {
+            return invalid(format!("{name} can only have a title, an icon and functions"));
+        }
+        Ok(())
+    }
+
+    /// For one that is not a group.
+    fn check(&self, in_menu: bool, owner: &str) -> Result<(), ConfigError> {
+        self.validate(in_menu)
+            .or_else(|problem| invalid(format!("function `{}` of {owner}: {problem}", self.title)))
+    }
+
     fn validate(&self, in_menu: bool) -> Result<(), ConfigError> {
+        if self.is_group() {
+            return invalid("a group cannot contain another group");
+        }
         if let Some(value) = self.threshold {
             threshold(value)?;
         }

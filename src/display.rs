@@ -52,6 +52,7 @@ pub async fn feed(
         on: false,
         open: false,
         pressed: false,
+        group: None,
         selected: None,
         active: None,
         touches: 0,
@@ -103,6 +104,7 @@ struct Screen {
     /// Switched on alone does not show anything yet.
     open: bool,
     pressed: bool,
+    group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
     /// How often the user has done something on the dial.
@@ -126,6 +128,7 @@ impl Screen {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
                 self.has_new_profile = self.open;
+                self.group = None;
                 self.selected = None;
                 self.active = None;
             }
@@ -133,7 +136,8 @@ impl Screen {
                 self.on = on;
                 self.open = false;
             }
-            Update::Feedback(Feedback::View { selected, active }) => {
+            Update::Feedback(Feedback::View { group, selected, active }) => {
+                self.group = group;
                 self.open = true;
                 self.selected = selected;
                 self.active = active;
@@ -157,7 +161,7 @@ impl Screen {
         let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
             return json!({"enabled": false});
         };
-        let functions = &profile.functions;
+        let functions = profile.menu(self.group);
         let function = |index: Option<usize>| index.and_then(|index| functions.get(index));
         let title = |function: Option<&Function>| function.map(|function| function.title.clone());
         if self.pressed {

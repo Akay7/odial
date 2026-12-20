@@ -24,6 +24,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 16 | Dragging the dial | The dial on the screen can be dragged with the mouse and stays there | done |
 | 17 | Packages and releases | A version tag publishes the programs on GitHub and a package for openSUSE Tumbleweed | done |
 | 18 | Layouts for common programs | Adding a known program, such as Firefox, GIMP or Blender, in the settings window fills its menu with fitting functions | done |
+| 19 | Groups | A function of the menu can be a group with functions of its own, such as "Programs", as on Windows | done |
 
 ## Later
 

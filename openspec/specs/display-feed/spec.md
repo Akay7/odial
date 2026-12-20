@@ -25,6 +25,10 @@ The system SHALL describe the complete picture in each JSON datagram to `odial-d
 - **WHEN** two accounts are logged in and each has a display
 - **THEN** each odial reaches the display of its own account
 
+#### Scenario: Group
+- **WHEN** the dial shows a group of 2 functions on 4 slices
+- **THEN** the message has the titles and icons of these functions, the last two empty, like a menu
+
 ### Requirement: Pace
 The system SHALL send at most one message every 50 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
 

@@ -58,6 +58,16 @@ counterclockwise = { keys = ["KEY_BRIGHTNESSDOWN"] }
 value = "sleep 0.1; for b in /sys/class/backlight/*; do max=$(cat $b/max_brightness); echo $(( ($(cat $b/brightness) * 200 / ${max:?} + 1) / 2 )); break; done"
 unit = "%"
 
+# A function can also be a group with functions of its own: press the centre to see them, and
+# with nothing highlighted there, press it again to go back.
+#
+# [[default.function]]
+# title = "Programs"
+#
+# [[default.function.function]]
+# title = "Terminal"
+# press = { command = "konsole" }
+
 # Example for one application. `match` looks in the window class and the executable path,
 # `title` looks in the window title. Case does not matter; the first matching entry wins.
 #

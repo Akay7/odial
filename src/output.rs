@@ -86,6 +86,7 @@ pub fn keys_used(config: &Config) -> Vec<KeyCode> {
     let profiles = config.apps.iter().map(|app| &app.profile).chain([&config.default]);
     profiles
         .flat_map(|profile| &profile.functions)
+        .flat_map(|function| std::iter::once(function).chain(function.functions.iter().flatten()))
         .flat_map(|function| [&function.clockwise, &function.counterclockwise, &function.press])
         .filter_map(|action| match action {
             Some(Action::Keys(keys)) => Some(keys),

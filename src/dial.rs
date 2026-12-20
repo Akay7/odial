@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{Action, Layout, Profile, Settings};
+use crate::config::{Action, Function, Layout, Profile, Settings};
 use crate::touch::{Point, Touch};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +27,9 @@ pub enum Effect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Feedback {
     View {
+        /// If it is the menu or a function of a group, its number in the profile. The other
+        /// numbers then count in the group.
+        group: Option<usize>,
         selected: Option<usize>,
         active: Option<usize>,
     },
@@ -95,6 +98,8 @@ pub struct Dial {
     shown: bool,
     /// Whether it was open before the current touch.
     shown_before: bool,
+    /// The group whose functions are the menu now, or the main menu.
+    group: Option<usize>,
     /// The menu entry under, or last under, the finger.
     selected: Option<usize>,
     /// The selection before the current touch, in case that turns out to be no dial touch.
@@ -122,6 +127,7 @@ impl Dial {
             last_use: None,
             shown: false,
             shown_before: false,
+            group: None,
             selected: None,
             selected_before: None,
             opened: None,
@@ -184,7 +190,7 @@ impl Dial {
             return effects;
         }
         self.profile = profile;
-        self.close_menu();
+        self.leave_menu();
         self.abandon_press(&mut effects);
         if let Contact::Ring { .. } = self.contact {
             self.contact = Contact::Ignored;
@@ -218,12 +224,19 @@ impl Dial {
     fn switch_off(&mut self, effects: &mut Vec<Effect>) {
         self.on = false;
         self.shown = false;
-        self.close_menu();
+        self.leave_menu();
         self.release_pointer(effects);
         effects.push(Effect::Switch(false));
     }
 
-    fn close_menu(&mut self) {
+    /// Back to the main menu, as it is when the dial opens.
+    fn leave_menu(&mut self) {
+        self.group = None;
+        self.reset_menu();
+    }
+
+    /// Nothing is selected or open in the menu any more.
+    fn reset_menu(&mut self) {
         self.selected = None;
         self.selected_before = None;
         self.opened = None;
@@ -243,14 +256,14 @@ impl Dial {
     }
 
     fn close(&mut self, effects: &mut Vec<Effect>) {
-        self.close_menu();
+        self.leave_menu();
         self.hide(effects);
     }
 
     /// Leaves the screen, but keeps an open function for the next touch.
     fn hide(&mut self, effects: &mut Vec<Effect>) {
         if self.opened.is_none() {
-            self.close_menu();
+            self.leave_menu();
         }
         if std::mem::take(&mut self.shown) {
             effects.push(Effect::Feedback(Feedback::Closed));
@@ -346,8 +359,9 @@ impl Dial {
         self.release_pointer(effects);
     }
 
-    /// Goes one step: opens the dial, opens or runs what is selected in the menu, goes back from
-    /// an open function to the menu, or closes the dial if nothing is selected.
+    /// Goes one step: opens the dial, opens or runs what is selected in the menu, or goes back.
+    /// The way back leads from an open function over its group to the main menu, and then
+    /// closes the dial.
     fn press(&mut self, effects: &mut Vec<Effect>) {
         if !std::mem::replace(&mut self.shown, true) {
             effects.push(self.view());
@@ -357,15 +371,21 @@ impl Dial {
             self.run_press_action(0, effects);
             self.close(effects);
         } else if self.opened.is_some() {
-            self.close_menu();
+            self.reset_menu();
             effects.push(self.view());
         } else if let Some(index) = self.selected {
-            if self.run_press_action(index, effects) {
-                // So that the next press closes the dial instead of running it again.
-                self.close_menu();
+            if self.functions()[index].is_group() {
+                self.group = Some(index);
+                self.reset_menu();
+            } else if self.run_press_action(index, effects) {
+                // So that the next press goes back instead of running it again.
+                self.reset_menu();
             } else {
                 self.opened = Some(index);
             }
+            effects.push(self.view());
+        } else if self.group.is_some() {
+            self.leave_menu();
             effects.push(self.view());
         } else {
             self.close(effects);
@@ -374,7 +394,7 @@ impl Dial {
 
     /// Tells whether the function has one.
     fn run_press_action(&self, index: usize, effects: &mut Vec<Effect>) -> bool {
-        let action = self.profile.functions[index].press.clone();
+        let action = self.functions()[index].press.clone();
         let has_one = action.is_some();
         effects.extend(action.map(Effect::Run));
         has_one
@@ -406,7 +426,7 @@ impl Dial {
 
     /// Tells whether the selection has changed.
     fn select(&mut self, angle: f64) -> bool {
-        let functions = self.profile.functions.len();
+        let functions = self.functions().len();
         let slices = functions.max(self.settings.menu_slices);
         let slice = (angle / 360.0 * slices as f64) as usize;
         let selected = (slice < functions).then_some(slice);
@@ -414,7 +434,7 @@ impl Dial {
     }
 
     fn run_steps(&self, index: usize, collected: &mut f64, effects: &mut Vec<Effect>) {
-        let function = &self.profile.functions[index];
+        let function = &self.functions()[index];
         let threshold = function.threshold.unwrap_or(self.settings.threshold);
         while collected.abs() >= threshold {
             let (direction, action) = if *collected > 0.0 {
@@ -431,7 +451,16 @@ impl Dial {
     }
 
     fn view(&self) -> Effect {
-        Effect::Feedback(Feedback::View { selected: self.selected, active: self.active() })
+        Effect::Feedback(Feedback::View {
+            group: self.group,
+            selected: self.selected,
+            active: self.active(),
+        })
+    }
+
+    /// Those of the current menu.
+    fn functions(&self) -> &[Function] {
+        self.profile.menu(self.group)
     }
 
     /// The function that rotation controls.

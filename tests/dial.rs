@@ -167,10 +167,21 @@ fn holds(effects: &[Effect]) -> Vec<bool> {
 
 fn views(effects: &[Effect]) -> Vec<(Option<usize>, Option<usize>)> {
     let view = |effect: &Effect| match effect {
-        Effect::Feedback(Feedback::View { selected, active }) => Some((*selected, *active)),
+        Effect::Feedback(Feedback::View { selected, active, .. }) => Some((*selected, *active)),
         _ => None,
     };
     effects.iter().filter_map(view).collect()
+}
+
+/// The group, the selected and the open function of each picture.
+fn pictures(effects: &[Effect]) -> Vec<(Option<usize>, Option<usize>, Option<usize>)> {
+    let picture = |effect: &Effect| match effect {
+        Effect::Feedback(Feedback::View { group, selected, active }) => {
+            Some((*group, *selected, *active))
+        }
+        _ => None,
+    };
+    effects.iter().filter_map(picture).collect()
 }
 
 fn closes(effects: &[Effect]) -> bool {
@@ -715,7 +726,10 @@ fn touching_a_slice_selects_without_running() {
     assert_eq!(views(&rig.slide(at(100.0))), [(Some(1), None)]);
     assert_eq!(views(&rig.slide(at(300.0))), [(None, None)], "fourth slice is empty");
     let effects = rig.slide(at(200.0));
-    assert_eq!(effects, [Effect::Feedback(Feedback::View { selected: Some(2), active: None })]);
+    assert_eq!(
+        effects,
+        [Effect::Feedback(Feedback::View { group: None, selected: Some(2), active: None })]
+    );
     assert_eq!(views(&rig.up()), [], "the selection stays");
 }
 
@@ -811,6 +825,138 @@ fn more_functions_than_slices_share_the_ring() {
     assert_eq!(views(&rig.down(at(359.0))), [(Some(5), None)]);
 }
 
+// Groups
+
+const GROUPS: &str = r#"
+[[default.function]]
+title = "First"
+threshold = 30
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Group"
+
+[[default.function.function]]
+title = "Turn"
+threshold = 30
+clockwise = { scroll = 10 }
+
+[[default.function.function]]
+title = "Press"
+press = { scroll = 20 }
+
+[[default.function]]
+title = "Small group"
+
+[[default.function.function]]
+title = "Only"
+threshold = 30
+clockwise = { scroll = 30 }
+"#;
+
+/// Touches the ring and presses the centre.
+fn choose(rig: &mut Rig, degrees: f64) -> Vec<Effect> {
+    rig.down(at(degrees));
+    rig.up();
+    rig.press()
+}
+
+#[test]
+fn a_group_is_entered_and_left_one_step_at_a_time() {
+    let mut rig = Rig::on(GROUPS);
+    let effects = choose(&mut rig, 135.0);
+    assert_eq!(pictures(&effects), [(Some(1), None, None)], "nothing is highlighted in it yet");
+    assert_eq!(scrolls(&effects), NO_SCROLL);
+    assert_eq!(pictures(&rig.down(at(45.0))), [(Some(1), Some(0), None)]);
+    assert_eq!(rig.turn(45.0, 80.0), NO_SCROLL);
+    rig.up();
+    assert_eq!(pictures(&rig.press()), [(Some(1), Some(0), Some(0))]);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 60.0), [10, 10], "the function of the group");
+    rig.up();
+
+    assert_eq!(pictures(&rig.press()), [(Some(1), None, None)], "the group");
+    assert_eq!(pictures(&rig.press()), [(None, None, None)], "the main menu");
+    let effects = rig.press();
+    assert_eq!((pictures(&effects), closes(&effects)), (vec![], true));
+    assert_eq!(pictures(&rig.press()), [(None, None, None)]);
+}
+
+#[test]
+fn the_slices_of_a_group_are_its_own() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 135.0);
+    assert_eq!(views(&rig.down(at(135.0))), [(Some(1), None)]);
+    assert_eq!(views(&rig.slide(at(200.0))), [(None, None)], "the group has no third function");
+    rig.up();
+    assert_eq!(pictures(&rig.press()), [(None, None, None)], "so the centre goes back");
+}
+
+#[test]
+fn a_press_function_runs_and_the_group_stays() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 135.0);
+    let effects = choose(&mut rig, 135.0);
+    assert_eq!((scrolls(&effects), closes(&effects)), (vec![20], false));
+    assert_eq!(pictures(&effects), [(Some(1), None, None)]);
+    let effects = rig.press();
+    assert_eq!((scrolls(&effects), pictures(&effects)), (vec![], vec![(None, None, None)]));
+    assert!(closes(&rig.press()));
+}
+
+#[test]
+fn a_group_with_one_function_is_a_menu() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 200.0);
+    assert_eq!(pictures(&rig.down(at(0.0))), [(Some(2), Some(0), None)]);
+    assert_eq!(rig.turn(0.0, 80.0), NO_SCROLL);
+    rig.up();
+    rig.press();
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [30]);
+}
+
+#[test]
+fn a_single_group_is_a_menu() {
+    let group = GROUPS.find("[[default.function]]\ntitle = \"Small").unwrap();
+    let mut rig = Rig::on(&GROUPS[group..]);
+    assert_eq!(pictures(&choose(&mut rig, 45.0)), [(Some(0), None, None)]);
+    rig.press();
+    assert!(closes(&rig.press()));
+}
+
+#[test]
+fn hiding_in_a_group_goes_back_to_the_main_menu() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 135.0);
+    assert_eq!(rig.wait(5.0), HIDDEN);
+    assert_eq!(pictures(&rig.press()), [(None, None, None)]);
+}
+
+#[test]
+fn an_open_function_of_a_group_survives_hiding() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 135.0);
+    choose(&mut rig, 45.0);
+    assert_eq!(rig.wait(5.0), HIDDEN);
+    assert_eq!(pictures(&rig.down(at(0.0))), [(Some(1), Some(0), Some(0))]);
+    assert_eq!(rig.turn(0.0, 30.0), [10]);
+    rig.up();
+    assert_eq!(pictures(&rig.press()), [(Some(1), None, None)], "back to the group");
+}
+
+#[test]
+fn another_window_and_switching_off_leave_the_group() {
+    let mut rig = Rig::on(GROUPS);
+    choose(&mut rig, 135.0);
+    let effects = rig.dial.set_profile(profile(&GROUPS.replace("First", "Other")));
+    assert_eq!(pictures(&effects), [(None, None, None)]);
+    choose(&mut rig, 135.0);
+    rig.hold_icon();
+    rig.hold_icon();
+    assert_eq!(pictures(&rig.press()), [(None, None, None)]);
+}
+
 // Centre press
 
 #[test]
@@ -864,7 +1010,7 @@ fn the_first_touch_of_the_ring_opens_the_dial() {
 fn pressing_the_centre_opens_the_dial() {
     let mut rig = Rig::on(MENU);
     assert_eq!(rig.down(BUTTON), [Effect::HoldPointer(true)], "not before the finger lifts");
-    let opened = Effect::Feedback(Feedback::View { selected: None, active: None });
+    let opened = Effect::Feedback(Feedback::View { group: None, selected: None, active: None });
     assert_eq!(rig.up(), [opened, Effect::HoldPointer(false)]);
     // Nothing is highlighted yet, so the next press closes it again.
     assert!(closes(&rig.press()));
@@ -886,7 +1032,7 @@ fn only_a_press_of_the_centre_opens_the_dial() {
     rig.down(BUTTON);
     assert_eq!(rig.touch(Touch::Cancel), [Effect::HoldPointer(false)], "a second finger");
     rig.down(BUTTON);
-    let opened = Feedback::View { selected: Some(0), active: None };
+    let opened = Feedback::View { group: None, selected: Some(0), active: None };
     assert_eq!(rig.slide(at(45.0)), [Effect::Feedback(opened)], "the ring opens it");
     assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
     let mut rig = Rig::off(MENU);
@@ -992,7 +1138,10 @@ fn a_new_profile_stops_the_current_touch() {
     let mut rig = Rig::on(ONE);
     rig.down(at(0.0));
     let effects = rig.dial.set_profile(profile(MENU));
-    assert_eq!(effects, [Effect::Feedback(Feedback::View { selected: None, active: None })]);
+    assert_eq!(
+        effects,
+        [Effect::Feedback(Feedback::View { group: None, selected: None, active: None })]
+    );
     assert_eq!(rig.turn(0.0, 360.0), NO_SCROLL);
     assert_eq!(holds(&rig.up()), [false]);
     assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)]);
