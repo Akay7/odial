@@ -351,7 +351,7 @@ impl Machine for Hardware {
     }
 
     fn renew(&mut self) -> io::Result<()> {
-        self.output.offer(&self.config)
+        Ok(())
     }
 
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
