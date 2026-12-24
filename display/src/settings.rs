@@ -15,6 +15,8 @@ pub struct Opener {
     lock: PathBuf,
     /// The window that was opened last, in case there is no lock.
     window: Option<Child>,
+    /// The program that brings an open window to the front.
+    raising: Option<Child>,
 }
 
 impl Default for Opener {
@@ -28,27 +30,36 @@ impl Default for Opener {
 
 impl Opener {
     pub fn new(program: PathBuf, lock: PathBuf) -> Self {
-        Self { program, lock, window: None }
+        Self { program, lock, window: None, raising: None }
     }
 
-    /// Does nothing while the window is open.
+    /// Brings the window to the front if it is already open.
     pub fn open(&mut self) -> io::Result<()> {
         if self.is_open() {
+            if self.raising.is_none() {
+                self.raising = Some(self.start(&["--raise"], Stdio::null())?);
+            }
             return Ok(());
         }
         // The window gets the lock with its input, so that it counts as open from now on and
         // until it ends. It takes one of its own, but that needs a moment.
         let input = self.take_lock().map_or_else(|_| Stdio::null(), Stdio::from);
-        let window = Command::new(&self.program).stdin(input).spawn().map_err(|error| {
+        self.window = Some(self.start(&[], input)?);
+        Ok(())
+    }
+
+    fn start(&self, arguments: &[&str], input: Stdio) -> io::Result<Child> {
+        let started = Command::new(&self.program).args(arguments).stdin(input).spawn();
+        started.map_err(|error| {
             let text = format!("cannot open the settings, {}: {error}", self.program.display());
             io::Error::new(error.kind(), text)
-        })?;
-        self.window = Some(window);
-        Ok(())
+        })
     }
 
     pub fn is_open(&mut self) -> bool {
         let is_child = |window: &mut Child| matches!(window.try_wait(), Ok(None));
+        // The system keeps a program that has ended until someone asks for it.
+        self.raising.take_if(|raising| !is_child(raising));
         self.window.as_mut().is_some_and(is_child) || files::is_settings_open(&self.lock)
     }
 

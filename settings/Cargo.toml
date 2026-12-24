@@ -12,7 +12,9 @@ clap = { version = "4.6.10", features = ["derive"] }
 evdev = "0.13.2"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "linux-theme-detection", "thread-pool"] }
 odial = { version = "0.3.0", path = ".." }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 toml_edit = "0.25.22"
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 iced_test = "0.14"

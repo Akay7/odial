@@ -24,7 +24,7 @@ fn my_turn() -> MutexGuard<'static, ()> {
 fn program(folder: &Path) -> std::path::PathBuf {
     let path = folder.join("odial-settings");
     let script = format!(
-        "#!/bin/sh\necho started >> {0}/log\nfor i in $(seq 200); do [ -e {0}/close ] && exit; sleep 0.05; done\n",
+        "#!/bin/sh\n[ \"$1\" = --raise ] && {{ echo raised >> {0}/raised; exit; }}\necho started >> {0}/log\nfor i in $(seq 200); do [ -e {0}/close ] && exit; sleep 0.05; done\n",
         folder.display()
     );
     fs::write(&path, script).unwrap();
@@ -34,6 +34,10 @@ fn program(folder: &Path) -> std::path::PathBuf {
 
 fn starts(folder: &Path) -> usize {
     fs::read_to_string(folder.join("log")).unwrap_or_default().lines().count()
+}
+
+fn raises(folder: &Path) -> usize {
+    fs::read_to_string(folder.join("raised")).unwrap_or_default().lines().count()
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -51,8 +55,13 @@ fn only_one_window_is_opened_at_a_time() {
     let mut opener = Opener::new(program(dir.path()), dir.path().join("lock"));
     opener.open().unwrap();
     wait_until(|| starts(dir.path()) == 1);
-    for _ in 0..3 {
-        opener.open().unwrap();
+    assert_eq!(raises(dir.path()), 0);
+    for count in 1..=3 {
+        // Clicks before the last one is done are left out.
+        wait_until(|| {
+            opener.open().unwrap();
+            raises(dir.path()) >= count
+        });
     }
     fs::write(dir.path().join("close"), "").unwrap();
     wait_until(|| !opener.is_open());
@@ -105,6 +114,7 @@ fn a_window_opened_by_someone_else_counts_too() {
     let mut opener = Opener::new(program(dir.path()), lock);
     opener.open().unwrap();
     assert!(opener.is_open());
+    wait_until(|| raises(dir.path()) == 1);
     assert_eq!(starts(dir.path()), 0);
     drop(window);
     assert!(!opener.is_open());

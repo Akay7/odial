@@ -1,4 +1,5 @@
 use iced::Color;
+use iced::widget::button::Status;
 use odial::scheme::Scheme;
 use odial_settings::colours::Colours;
 
@@ -22,4 +23,9 @@ fn the_colours_of_a_scheme_are_used() {
     assert_eq!(colours.text, Color::from_rgb8(35, 38, 39));
     assert_eq!(colours.negative, Color::from_rgb8(218, 68, 83));
     assert_eq!(colours.window, Colours::BREEZE_DARK.window);
+
+    let colours = Colours::of(Scheme { button_text: [1, 2, 3], ..Scheme::BREEZE_DARK });
+    for style in [colours.button(Status::Active), colours.main_button(Status::Active)] {
+        assert_eq!(style.text_color, Color::from_rgb8(1, 2, 3));
+    }
 }

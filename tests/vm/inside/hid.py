@@ -76,6 +76,22 @@ class Touchpad(Device):
             time.sleep(0.05)
 
 
+class Keyboard(Device):
+    """With the simple reports that every BIOS knows."""
+
+    ENTER, ESCAPE = 0x28, 0x29
+
+    def __init__(self):
+        super().__init__("Test Keyboard", BUS_USB, 0x1234, 0x5679, bytes.fromhex(
+            "05010906a101" "050719e029e71500250175019508" "8102" "95017508" "8103"
+            "9506750815002565050719002965" "8100" "c0"))
+
+    def press(self, key):
+        for report in (bytes([0, 0, key]) + bytes(5), bytes(8)):
+            self.send(report)
+            time.sleep(0.05)
+
+
 class Mouse(Device):
     """Reports where on the screen it is, from 0 to 1, like a tablet."""
 

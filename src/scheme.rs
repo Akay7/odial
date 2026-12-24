@@ -13,6 +13,7 @@ pub struct Scheme {
     /// Behind lists and in text fields.
     pub view: Rgb,
     pub button: Rgb,
+    pub button_text: Rgb,
     pub text: Rgb,
     pub quiet_text: Rgb,
     pub selection: Rgb,
@@ -27,6 +28,7 @@ impl Scheme {
         window: [239, 240, 241],
         view: [255, 255, 255],
         button: [252, 252, 252],
+        button_text: [35, 38, 41],
         text: [35, 38, 41],
         quiet_text: [112, 125, 138],
         selection: [61, 174, 233],
@@ -39,6 +41,7 @@ impl Scheme {
         window: [32, 35, 38],
         view: [20, 22, 24],
         button: [41, 44, 48],
+        button_text: [252, 252, 252],
         text: [252, 252, 252],
         quiet_text: [161, 169, 177],
         selection: [61, 174, 233],
@@ -107,11 +110,14 @@ fn read(text: &str) -> Option<Scheme> {
             _ => None,
         }
     };
+    let text = colour("Window", "ForegroundNormal")?;
     Some(Scheme {
         window: colour("Window", "BackgroundNormal")?,
         view: colour("View", "BackgroundNormal")?,
         button: colour("Button", "BackgroundNormal")?,
-        text: colour("Window", "ForegroundNormal")?,
+        // Older schemes can lack it.
+        button_text: colour("Button", "ForegroundNormal").unwrap_or(text),
+        text,
         quiet_text: colour("Window", "ForegroundInactive")?,
         selection: colour("Selection", "BackgroundNormal")?,
         selected_text: colour("Selection", "ForegroundNormal")?,

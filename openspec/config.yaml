@@ -18,4 +18,6 @@ rules:
     - State which behaviour differs from the Python driver on purpose
   tasks:
     - "Test-driven: every behaviour has a failing test before its implementation"
-    - The last task is an independent review of the stage with its findings resolved
+    - The last task is an independent review of the stage with its findings
+      resolved
+skillsScope: project

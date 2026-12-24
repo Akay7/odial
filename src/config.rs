@@ -217,6 +217,21 @@ pub struct Window {
     pub title: String,
 }
 
+/// Where the user works.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Active {
+    /// Never the settings window. While that is the active one, this is the one before.
+    pub window: Window,
+    pub is_settings: bool,
+}
+
+/// Whose functions: an application of the configuration, by its place, or all others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Others,
+    App(usize),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
@@ -339,17 +354,33 @@ impl Config {
         })
     }
 
-    pub fn profile_for(&self, window: &Window) -> &Profile {
+    pub fn menu_for(&self, window: &Window) -> Menu {
         let class = window.class.to_lowercase();
         let executable = window.executable.to_lowercase();
         let title = window.title.to_lowercase();
-        self.apps
-            .iter()
-            .find(|app| {
-                app.patterns.iter().any(|p| class.contains(p) || executable.contains(p))
-                    || app.titles.iter().any(|t| title.contains(t))
-            })
-            .map_or(&self.default, |app| &app.profile)
+        let place = self.apps.iter().position(|app| {
+            app.patterns.iter().any(|p| class.contains(p) || executable.contains(p))
+                || app.titles.iter().any(|t| title.contains(t))
+        });
+        place.map_or(Menu::Others, Menu::App)
+    }
+
+    /// The functions of a menu. An application that is not there has those of all others.
+    pub fn profile(&self, menu: Menu) -> &Profile {
+        let app = match menu {
+            Menu::Others => None,
+            Menu::App(index) => self.apps.get(index),
+        };
+        app.map_or(&self.default, |app| &app.profile)
+    }
+
+    pub fn profile_for(&self, window: &Window) -> &Profile {
+        self.profile(self.menu_for(window))
+    }
+
+    /// The same settings with the menus of another configuration.
+    pub fn with_menus_of(&self, other: &Self) -> Self {
+        Self { apps: other.apps.clone(), default: other.default.clone(), ..self.clone() }
     }
 
     /// The configured layout or the one known for this touchpad. If there are both, the known

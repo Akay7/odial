@@ -1,5 +1,6 @@
 use odial::config::{Config, DEFAULT_CONFIG, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
+use odial_settings::presets;
 
 const FILE: &str = r#"# My dial
 [settings]
@@ -556,4 +557,69 @@ fn one_change_is_saved_without_the_others() {
         document.remove_function(Menu::Normal, document.functions(Menu::Normal).len() - 1);
         assert_eq!(document.hide_after(), 0.0);
     }
+}
+
+#[test]
+fn new_and_changed_functions_are_not_saved() {
+    let function = |title: &str| Function { title: title.into(), ..presets::all()[0].clone() };
+    let group = |title: &str| presets::group(title);
+    let text = |document: &Document| document.text().unwrap();
+    let mut document = Document::parse("").unwrap();
+    let menu = Menu::Normal;
+    for _ in document.functions(menu) {
+        document.remove_function(menu, 0);
+    }
+    document.add_function(menu, &function("Volume"));
+    document.add_function(menu, &group("Media"));
+    document.add_function(menu.group(1), &function("Pause"));
+    document.mark_saved(&text(&document));
+    let media = menu.group(1);
+    assert_eq!(document.unsaved_functions(menu), [false, false]);
+    assert_eq!(document.unsaved_functions(media), [false]);
+
+    document.add_function(media, &function("Volume"));
+    assert_eq!(document.unsaved_functions(menu), [false, true]);
+    assert_eq!(document.unsaved_functions(media), [false, true], "it is new in this group");
+    document.add_function(media, &function("Volume"));
+    document.mark_saved(&text(&Document::parse("").unwrap()));
+    document.add_function(media, &function("Pause"));
+    assert_eq!(document.unsaved_functions(media), [false, false, false, true], "there was one");
+
+    let renamed = Function { title: "Music".into(), ..document.functions(menu)[1].clone() };
+    document.set_function(menu, 1, &renamed);
+    assert_eq!(document.unsaved_functions(menu), [false, true]);
+    assert_eq!(document.unsaved_functions(media), [false, false, false, true], "another name");
+
+    document.add_function(menu, &group("New"));
+    document.add_function(menu.group(2), &function("Volume"));
+    assert_eq!(document.unsaved_functions(menu.group(2)), [true]);
+
+    // Now at the place of a group that still exists.
+    let mut document = Document::parse("").unwrap();
+    document.add_function(menu, &group("Media"));
+    let place = document.functions(menu).len() - 1;
+    document.add_function(menu.group(place), &function("Pause"));
+    document.mark_saved(&text(&document));
+    document.add_function(menu, &group("New"));
+    document.add_function(menu.group(place + 1), &function("Pause"));
+    document.move_function(menu, place + 1, place);
+    assert_eq!(document.unsaved_functions(menu.group(place)), [true]);
+    assert_eq!(document.unsaved_functions(menu.group(place + 1)), [false]);
+}
+
+#[test]
+fn two_entries_for_the_same_app_are_told_apart() {
+    let entry = |title: &str| {
+        format!(
+            "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"{title}\"\npress = {{ command = \"x\" }}\n"
+        )
+    };
+    let mut document = Document::parse(&(entry("One") + &entry("Two"))).unwrap();
+    for index in 0..2 {
+        assert!(!document.is_menu_unsaved(Menu::App(index)));
+        assert_eq!(document.unsaved_functions(Menu::App(index)), [false]);
+    }
+    document.remove_app(1);
+    assert!(!document.is_menu_unsaved(Menu::App(0)));
+    assert_eq!(document.removed_apps().len(), 1);
 }

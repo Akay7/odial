@@ -4,7 +4,7 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use odial::config::{Config, Profile, Window};
+use odial::config::{Active, Config, Profile};
 use odial::daemon::{self, Machine, Presence, Touches};
 use odial::dial::{Dial, Effect};
 use odial::log;
@@ -87,10 +87,10 @@ async fn log_of_a_touch(filter: &str, hide_touches: bool) -> String {
     );
     let (icon, ring) = (Point { x: 3900.0, y: 100.0 }, Point { x: 586.0, y: 273.0 });
     let touches = vec![Touch::Down(icon), Touch::Up, Touch::Down(ring), Touch::Up];
-    let (_windows, window) = watch::channel(Window::default());
+    let (_windows, window) = watch::channel(Active::default());
     let stop = std::future::pending();
     let mut touches = OneTouch(Some(touches));
-    let (_setups, setup) = watch::channel(Arc::new(Setup { config, layout }));
+    let (_setups, setup) = watch::channel(Arc::new(Setup { config, layout, chosen: None }));
     daemon::operate(setup, dial, &mut touches, window, &mut AlwaysHere, &mut Nothing, stop)
         .await
         .unwrap_err();

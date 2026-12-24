@@ -1,14 +1,23 @@
 //! Clicks through the window without a screen.
 
 use std::fs;
+use std::time::Instant;
 
+use iced::Event;
 use iced::Settings;
 use iced::keyboard::key::{Code, Physical};
+use iced::mouse::Cursor;
+use iced::widget::operation::AbsoluteOffset;
+use iced_test::core::renderer::Headless as Renderer;
+use iced_test::core::widget::operation::scrollable::scroll_to;
+use iced_test::runtime::UserInterface;
+use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{Action, Config, Size, Style, Window as ActiveWindow};
+use odial::config::{self, Action, Config, Size, Style, Window as ActiveWindow};
+use odial::preview::Draft;
 use odial_settings::applications::Application;
 use odial_settings::document::Menu;
-use odial_settings::window::{Effect, Message, Window};
+use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
 
 struct Rig {
     dir: tempfile::TempDir,
@@ -31,13 +40,18 @@ impl Rig {
             program("Kate", "org.kde.kate"),
             program("Visual Studio Code", "Code"),
         ];
-        let window = Window::new(dir.path().join("config.toml"), programs);
+        let mut window = Window::new(dir.path().join("config.toml"), programs);
+        window.draft();
         Self { dir, window, effects: Vec::new() }
     }
 
     fn send(&mut self, messages: Vec<Message>) {
         for message in messages {
-            self.effects.extend(self.window.update(message));
+            let effect = self.window.update(message);
+            // Every question comes with it.
+            self.effects.extend(effect.filter(|effect| *effect != Effect::Unfocus));
+            // It is sent to odial after every change.
+            self.window.draft();
         }
     }
 
@@ -123,6 +137,7 @@ fn a_menu_for_an_application_is_made_and_saved() {
     let mut rig = Rig::new("");
     rig.click("Add app");
     rig.click("Kate");
+    rig.click("Kate");
     assert!(!rig.shows("Scroll"), "it starts without functions");
     rig.click("Add function");
     rig.click("Zoom");
@@ -141,6 +156,7 @@ fn a_known_program_starts_with_its_layout() {
     let mut rig = Rig::new("");
     rig.click("Add app");
     rig.click("Firefox");
+    rig.click("Firefox");
     for title in ["Scroll", "Switch tab", "Zoom", "Volume"] {
         assert!(rig.shows(title), "{title}");
     }
@@ -153,7 +169,8 @@ fn a_known_program_starts_with_its_layout() {
     // It has a menu now, so the layout does not come back.
     rig.click("Add app");
     rig.click_id("program-0".into());
-    assert!(!rig.window.is_changed() && !rig.shows("Scroll"));
+    rig.send(vec![Message::PickApp(0)]);
+    assert!(!rig.window.is_changed());
 }
 
 #[test]
@@ -168,11 +185,138 @@ fn the_list_of_programs_can_be_searched() {
 }
 
 #[test]
+fn several_apps_are_added_from_one_search() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    assert!(!rig.shows("Cancel") && !rig.shows("Added"));
+    rig.type_into("search", "f");
+    rig.click("Firefox");
+    assert!(rig.shows("Added") && rig.shows("Not saved: Firefox"));
+    assert!(!rig.shows("The menu for Firefox") && !rig.shows("Kate"), "the search is still open");
+    rig.send(vec![Message::Search("code".into())]);
+    rig.click("Visual Studio Code");
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("firefox").len(), 4);
+    assert_eq!(rig.saved_titles("code").len(), 4);
+}
+
+#[test]
+fn only_apps_with_a_ready_made_menu_can_be_shown() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    assert!(rig.shows("Firefox") && rig.shows("Kate"));
+    rig.click_id("ready-made".into());
+    assert!(rig.shows("Firefox") && rig.shows("Visual Studio Code") && !rig.shows("Kate"));
+    rig.click("All other apps");
+    rig.click("Add app");
+    assert!(!rig.shows("Kate"), "the choice stays");
+    rig.click_id("ready-made".into());
+    assert!(rig.shows("Kate"));
+}
+
+/// Draws the window again and again like the real one, which keeps the scroll positions.
+struct Screen {
+    renderer: iced::Renderer,
+    cache: Option<Cache>,
+}
+
+impl Screen {
+    /// Clicks on what the window really shows, with lists that are open, and tells what it hits.
+    fn click(&mut self, rig: &Rig, place: iced::Point) -> Vec<Message> {
+        let size = iced::Size::new(900.0, 900.0);
+        let cache = self.cache.take().unwrap();
+        let mut ui = UserInterface::build(rig.window.view(), size, cache, &mut self.renderer);
+        let mut messages = Vec::new();
+        for event in iced_test::simulator::click() {
+            let _ = ui.update(
+                &[event],
+                Cursor::Available(place),
+                &mut self.renderer,
+                &mut iced_test::core::clipboard::Null,
+                &mut messages,
+            );
+        }
+        self.cache = Some(ui.into_cache());
+        messages
+    }
+
+    fn new() -> Self {
+        let renderer =
+            <iced::Renderer as Renderer>::new(iced::Font::DEFAULT, 16.0.into(), Some("tiny-skia"));
+        let renderer = iced_test::futures::futures::executor::block_on(renderer).unwrap();
+        Self { renderer, cache: Some(Cache::default()) }
+    }
+
+    /// Does what the last message asked for and returns where the search is then.
+    fn draw(&mut self, rig: &mut Rig) -> f32 {
+        let size = iced::Size::new(860.0, 300.0);
+        let effects = std::mem::take(&mut rig.effects);
+        let cache = self.cache.take().unwrap();
+        let mut ui = UserInterface::build(rig.window.view(), size, cache, &mut self.renderer);
+        for effect in effects {
+            let Effect::Scroll(to) = effect else { panic!("{effect:?}") };
+            let to = AbsoluteOffset { x: None, y: Some(to) };
+            ui.operate(&self.renderer, &mut scroll_to::<()>(SEARCH_LIST.into(), to));
+        }
+        let mut messages = Vec::new();
+        let redraw = Event::Window(iced::window::Event::RedrawRequested(Instant::now()));
+        let _ = ui.update(
+            &[redraw],
+            Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        let position = messages.iter().rev().find_map(|message| match message {
+            Message::Scrolled(position) => Some(*position),
+            _ => None,
+        });
+        rig.send(messages);
+        position.unwrap_or(f32::NAN)
+    }
+}
+
+#[test]
+fn the_search_is_as_before_when_the_user_comes_back() {
+    let programs = (0..60).map(|number| Application {
+        name: format!("Program {number}"),
+        classes: vec![format!("program-{number}-")],
+    });
+    let mut rig = Rig::new("");
+    rig.window = Window::new(rig.dir.path().join("config.toml"), programs.collect());
+    let mut screen = Screen::new();
+    rig.click("Add app");
+    rig.send(vec![Message::Search("program".into())]);
+    assert_eq!(screen.draw(&mut rig), 0.0);
+    rig.effects.push(Effect::Scroll(700.0));
+    assert_eq!(screen.draw(&mut rig), 700.0);
+
+    rig.send(vec![Message::PickApp(20)]);
+    screen.draw(&mut rig);
+    rig.click("Program 20");
+    assert!(rig.shows("The menu for Program 20"));
+    screen.draw(&mut rig);
+    rig.click("Add app");
+    assert!(rig.shows("program"), "the text");
+    assert_eq!(screen.draw(&mut rig), 700.0);
+
+    rig.send(vec![Message::Search("program 1".into())]);
+    assert_eq!(screen.draw(&mut rig), 0.0, "another list");
+
+    rig.send(vec![Message::Search(String::new())]);
+    rig.effects.push(Effect::Scroll(700.0));
+    assert_eq!(screen.draw(&mut rig), 700.0);
+    rig.send(vec![Message::OnlyReadyMade(true)]);
+    assert_eq!(rig.effects, [Effect::Scroll(0.0)], "another choice");
+}
+
+#[test]
 fn an_application_is_not_added_twice() {
     let mut rig = Rig::new(KATE);
     rig.click("Add app");
     rig.click_id("program-1".into());
-    assert!(rig.shows("Undo") && rig.shows("Terminal"), "the existing one is chosen");
+    assert!(rig.shows("Added"));
     rig.click("Save");
     assert_eq!(rig.file().unwrap(), KATE, "nothing has changed");
     assert_eq!(rig.effects, []);
@@ -305,6 +449,7 @@ fn what_odial_would_refuse_is_not_saved() {
     rig.click("Save");
     assert_eq!(rig.file(), None);
     assert!(rig.window.notice().unwrap().contains("Kate"), "{:?}", rig.window.notice());
+    rig.click("Kate");
     for _ in 0..2 {
         rig.click("Add function");
         rig.click("Zoom");
@@ -348,9 +493,9 @@ fn closing_asks_about_unsaved_changes() {
     rig.click_id("delete-1".into());
     rig.send(vec![Message::CloseRequested]);
     assert_eq!(rig.effects, []);
-    rig.click("Keep editing");
+    rig.click_id("ask-cancel".into());
     rig.send(vec![Message::CloseRequested]);
-    rig.click("Close without saving");
+    rig.click_id("ask-discard".into());
     assert_eq!(rig.effects, [Effect::Close]);
     assert_eq!(rig.file().unwrap(), KATE);
 }
@@ -393,7 +538,7 @@ fn an_app_with_a_menu_in_any_entry_is_not_added_again() {
         let mut rig = Rig::new(file);
         rig.click("Add app");
         rig.click_id(format!("program-{program}"));
-        assert!(rig.shows("Undo") && rig.shows("Terminal"), "{file}");
+        assert!(rig.shows("Added"), "{file}");
         assert!(!rig.window.is_changed());
     }
 }
@@ -416,7 +561,7 @@ fn a_function_in_the_works_is_not_lost() {
     }
     rig.send(vec![Message::CloseRequested]);
     assert_eq!(rig.effects, []);
-    rig.click("Keep editing");
+    rig.click_id("ask-cancel".into());
     rig.click("Cancel");
     rig.send(vec![Message::CloseRequested]);
     assert_eq!(rig.effects, [Effect::Close]);
@@ -622,7 +767,7 @@ fn the_name_of_a_group_is_not_lost() {
     assert_eq!(rig.file().unwrap(), GROUP, "it is not finished");
     rig.send(vec![Message::CloseRequested]);
     assert_eq!(rig.effects, []);
-    rig.click("Keep editing");
+    rig.click_id("ask-cancel".into());
     rig.click("Cancel");
     assert!(rig.shows("Undo") && !rig.window.is_changed());
 }
@@ -860,16 +1005,331 @@ fn a_late_answer_does_not_hide_other_news() {
     assert!(rig.window.notice().unwrap().contains("no"));
 }
 
+const ASKS: &str = "Do you want to save your changes or discard them?";
+
 #[test]
-fn closing_only_asks_while_something_is_not_saved() {
-    let asks = "There are changes that are not saved.";
+fn closing_can_save_first() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("delete-1".into());
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.send(vec![Message::CloseRequested]);
+    assert!(rig.shows(ASKS));
+    rig.click_id("ask-save".into());
+    assert_eq!(rig.saved_titles("kate"), ["Undo!"], "with the open form");
+    assert_eq!(rig.effects, [Effect::Apply], "odial reads it before the window goes");
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert_eq!(rig.effects, [Effect::Apply, Effect::Close]);
+}
+
+#[test]
+fn the_window_stays_if_something_cannot_be_saved() {
+    // A form that lacks something, one where nothing was entered, and a file that has changed.
+    let mut rig = Rig::new(KATE);
+    rig.click("Add function");
+    rig.click("Own function");
+    rig.type_into("title", "Font");
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    assert!(!rig.shows(ASKS) && rig.shows("Done") && rig.window.notice().is_some());
+    assert_eq!((rig.file().unwrap().as_str(), rig.effects.len()), (KATE, 0));
+
+    rig.click("Cancel");
+    rig.click_id("delete-0".into());
+    rig.click("Add group");
+    fs::write(rig.dir.path().join("config.toml"), "# mine\n").unwrap();
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    assert!(rig.window.notice().unwrap().starts_with("Not saved: "));
+    assert!(rig.window.is_changed() && rig.effects.is_empty());
+
+    let mut rig = Rig::new(KATE);
+    rig.click_id("delete-0".into());
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    rig.send(vec![Message::Applied(Err("no bus".into()))]);
+    assert_eq!(rig.effects, [Effect::Apply], "the reason would be gone with the window");
+    assert!(rig.window.notice().unwrap().contains("no bus"));
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert_eq!(rig.effects, [Effect::Apply], "that was about something else");
+}
+
+#[test]
+fn nothing_else_reacts_while_the_window_asks() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.click_id("record-right".into());
+    rig.send(vec![Message::CloseRequested]);
+    assert!(rig.window.is_asking() && !rig.window.is_recording());
+    rig.send(vec![
+        Message::Title("x".into()),
+        Message::Recalled(config::Menu::Others),
+        Message::Cancel,
+        Message::Save,
+    ]);
+    assert!(rig.window.is_asking() && rig.effects.is_empty());
+    rig.click_id("ask-cancel".into());
+    assert!(!rig.shows(ASKS) && rig.shows("Done"));
+    rig.click("Done");
+    assert!(rig.shows("Undo!"));
+}
+
+#[test]
+fn only_the_last_answer_of_odial_closes_the_window() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("down-0".into());
+    rig.click("Save");
+    rig.click_id("down-0".into());
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    rig.send(vec![Message::Applied(Err("busy".into()))]);
+    assert_eq!(rig.effects, [Effect::Apply, Effect::Apply], "that was the first one");
+    assert_eq!(rig.window.notice(), Some("Saved."));
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert_eq!(rig.effects.last(), Some(&Effect::Close));
+}
+
+#[test]
+fn nothing_of_the_page_reaches_over_the_question() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    let mut screen = Screen::new();
+    let place =
+        rig.ui().find(selector::id("kind-right")).unwrap().visible_bounds().unwrap().center();
+    let entry = place + iced::Vector::new(0.0, 45.0);
+    let is_list = |hit: &[Message]| matches!(hit, [Message::ActionKind(..)]);
+    screen.click(&rig, place);
+    assert!(is_list(&screen.click(&rig, entry)), "the list of actions is open");
+    screen.click(&rig, place);
+    assert_eq!(rig.window.update(Message::CloseRequested), Some(Effect::Unfocus));
+    assert!(!is_list(&screen.click(&rig, entry)));
+}
+
+#[test]
+fn closing_with_a_wrong_time_asks_and_goes_back_to_it() {
     let mut rig = Rig::new("");
     rig.click(DIAL_PAGE);
     rig.enter_seconds("");
     rig.send(vec![Message::CloseRequested]);
-    assert!(rig.shows(asks));
-    rig.enter_seconds("12");
-    assert!(!rig.shows(asks));
+    assert!(rig.shows(ASKS));
+    rig.click_id("ask-save".into());
+    assert!(!rig.shows(ASKS) && rig.shows(BAD_TIME) && rig.effects.is_empty());
+}
+
+#[test]
+fn a_click_on_the_dial_does_not_leave_a_wrong_time() {
+    let mut rig = Rig::new(KATE);
+    rig.click(DIAL_PAGE);
     rig.enter_seconds("");
-    assert!(!rig.shows(asks), "not before closing again");
+    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    assert!(rig.shows(BAD_TIME) && !rig.shows("The menu for Kate"));
+}
+
+/// The titles of the menu that the dial shows, as odial finds them.
+fn previewed(rig: &mut Rig) -> Vec<String> {
+    let Draft { text, menu } = rig.window.draft().unwrap();
+    let text = text.unwrap_or_else(|| rig.file().unwrap_or_default());
+    let config = Config::parse(&text).unwrap();
+    config.profile(menu).functions.iter().map(|function| function.title.clone()).collect()
+}
+
+#[test]
+fn the_window_opens_on_the_menu_of_the_current_app() {
+    let open = |menu| {
+        let mut rig = Rig::new(KATE);
+        rig.window = Window::new(rig.dir.path().join("config.toml"), vec![]).opened_on(menu);
+        rig
+    };
+    assert!(open(config::Menu::App(0)).shows("The menu for kate"));
+    assert!(open(config::Menu::Others).shows("The menu for all other apps"));
+    let changed = open(config::Menu::App(3));
+    assert!(changed.shows("The menu for all other apps"), "it is not in the file");
+}
+
+#[test]
+fn the_dial_shows_the_chosen_app_and_changes_before_they_are_saved() {
+    let mut rig = Rig::new(KATE);
+    let all_others = previewed(&mut rig);
+    rig.click("Kate");
+    let file = Draft { text: None, menu: config::Menu::App(0) };
+    assert_eq!(rig.window.draft().unwrap(), file, "nothing has changed");
+    rig.click_id("down-0".into());
+    assert_eq!(previewed(&mut rig), ["Terminal", "Undo"]);
+    assert_eq!(rig.file().unwrap(), KATE);
+    rig.click(DIAL_PAGE);
+    assert_eq!(previewed(&mut rig), ["Terminal", "Undo"], "it is still the chosen one");
+    rig.click("Apps");
+    rig.click("All other apps");
+    assert_eq!(previewed(&mut rig), all_others);
+    rig.click("Kate");
+    rig.click("Save");
+    assert!(rig.window.draft().unwrap().text.is_some(), "odial has not read the file yet");
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert_eq!(rig.window.draft().unwrap(), file);
+}
+
+#[test]
+fn what_has_no_functions_yet_is_not_on_the_dial() {
+    let mut rig = Rig::new(KATE);
+    let all_others = previewed(&mut rig);
+    rig.click("Kate");
+    rig.click("Add group");
+    rig.type_into("title", "More");
+    rig.click("Done");
+    assert_eq!(previewed(&mut rig), ["Undo", "Terminal"]);
+    rig.send(vec![Message::PickPreset(0)]);
+    assert_eq!(previewed(&mut rig), ["Undo", "Terminal", "More"]);
+
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click("Remove app");
+    assert_eq!(rig.window.draft().unwrap().text.as_deref(), Some(""), "nothing is left");
+    assert_eq!(previewed(&mut rig), all_others);
+
+    // An empty app at the place before the chosen one.
+    let mut rig = Rig::new(&format!("{}{KATE}", KATE.replace("kate", "gimp")));
+    rig.send(vec![Message::Choose(Menu::App(0)), Message::Delete(0), Message::Delete(0)]);
+    assert_eq!(previewed(&mut rig), all_others);
+    rig.send(vec![Message::Choose(Menu::App(1)), Message::Delete(0)]);
+    assert_eq!(previewed(&mut rig), ["Terminal"]);
+    assert!(rig.window.is_changed(), "the window still has the empty one");
+}
+
+#[test]
+fn a_menu_that_odial_refuses_has_no_draft() {
+    let function = "[[default.function]]\ntitle = \"One\"\nclockwise = { scroll = 1 }\n";
+    let mut rig = Rig::new(function);
+    rig.click_id("delete-0".into());
+    assert_eq!(rig.window.draft(), None);
+    assert_eq!(Rig::new("mistake").window.draft(), None);
+}
+
+#[test]
+fn a_click_on_the_dial_changes_to_the_menu_of_the_current_app() {
+    let gimp = KATE.replace("kate", "gimp").replace("Undo", "Zoom");
+    let mut rig = Rig::new(&format!("{KATE}{gimp}"));
+    let recall = |rig: &mut Rig, menu| rig.send(vec![Message::Recalled(menu)]);
+    rig.click("Kate");
+    rig.click_id("delete-1".into());
+    rig.click(DIAL_PAGE);
+    recall(&mut rig, config::Menu::App(0));
+    assert!(rig.shows("Style"), "the menu is the same");
+    recall(&mut rig, config::Menu::App(1));
+    assert!(rig.shows("The menu for gimp") && rig.shows("Zoom"));
+    assert!(rig.window.is_changed(), "the other menu keeps its change");
+
+    rig.click_id("change-0".into());
+    rig.type_into("title", "x");
+    recall(&mut rig, config::Menu::Others);
+    assert!(rig.shows("Choose Done or Cancel first."));
+    rig.click("Cancel");
+    recall(&mut rig, config::Menu::Others);
+    assert!(rig.shows("The menu for all other apps"));
+
+    // odial does not know an app without functions.
+    rig.send(vec![Message::Choose(Menu::App(0)), Message::Delete(0)]);
+    recall(&mut rig, config::Menu::App(0));
+    assert!(rig.shows("The menu for gimp"));
+}
+
+#[test]
+fn a_click_on_the_dial_leaves_an_open_form_alone() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Add function");
+    rig.click("Own function");
+    rig.click_id("record-right".into());
+    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    assert!(rig.window.is_recording() && rig.shows("Choose Done or Cancel first."));
+    rig.click("Cancel");
+    rig.click("Add group");
+    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    assert!(rig.shows("New group"));
+}
+
+#[test]
+fn the_dial_means_the_apps_that_odial_has_got() {
+    let [gimp, firefox] = ["gimp", "firefox"].map(|class| KATE.replace("kate", class));
+    let normal = "[[default.function]]\ntitle = \"One\"\npress = { command = \"x\" }\n";
+    let mut rig = Rig::new(&format!("{normal}{KATE}{gimp}{firefox}"));
+    rig.click_id("delete-0".into());
+    assert_eq!(rig.window.draft(), None, "odial would refuse it");
+    rig.click("Kate");
+    rig.click("Remove app");
+    rig.send(vec![Message::Recalled(config::Menu::App(1))]);
+    assert!(rig.shows("The menu for gimp"));
+
+    // odial goes on with the old file and what the window sends.
+    let mut rig = Rig::new(&format!("{KATE}{gimp}{firefox}"));
+    rig.click("Kate");
+    rig.click("Remove app");
+    rig.click("Save");
+    rig.send(vec![Message::Applied(Ok(false))]);
+    assert!(rig.window.draft().unwrap().text.is_some());
+}
+
+#[test]
+fn many_names_leave_room_for_the_button() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    rig.send((0..3).map(Message::PickApp).collect());
+    assert!(rig.shows("Not saved: Firefox, Kate, Visual Studio Code"));
+    rig.click("All other apps");
+    rig.click_id("delete-0".into());
+    assert!(rig.shows("Not saved: Firefox, Kate, Visual Studio Code and 1 more"));
+}
+
+#[test]
+fn what_is_not_saved_is_marked_and_named() {
+    const DOT: &str = "●";
+    const MARK: &str = "Not saved";
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    assert!(!rig.shows(DOT) && !rig.shows(MARK));
+
+    rig.click_id("down-0".into());
+    assert!(rig.shows(DOT) && rig.shows("Not saved: Kate"));
+    assert!(!rig.shows(MARK), "no function has changed");
+    rig.click_id("up-1".into());
+    assert!(!rig.shows(DOT), "it is as before");
+
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.click("Done");
+    assert!(rig.shows(MARK) && rig.shows("Not saved: Kate"));
+    rig.click(DIAL_PAGE);
+    assert!(rig.shows(DOT), "at the tab");
+    rig.click("Dusk");
+    assert!(rig.shows(DOT), "only the style was saved");
+    rig.click("Apps");
+    rig.click("All other apps");
+    assert!(!rig.shows(MARK));
+    rig.click_id("delete-0".into());
+    assert!(rig.shows("Not saved: Kate, all other apps"));
+    rig.click("Save");
+    assert!(!rig.shows(DOT) && rig.shows("Saved."));
+
+    rig.click("Kate");
+    rig.click("Remove app");
+    assert!(rig.shows("Not saved: Kate (removed)") && rig.shows(DOT));
+    rig.click("Save");
+    rig.click("All other apps");
+    rig.click_id("delete-0".into());
+    assert!(rig.shows("Not saved: all other apps"), "older news is gone");
+}
+
+#[test]
+fn a_changed_group_and_its_new_functions_are_marked() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click("Add group");
+    rig.type_into("title", "More");
+    rig.click("Done");
+    rig.send(vec![Message::PickPreset(0), Message::Save]);
+    assert!(!rig.shows("Not saved"));
+    rig.send(vec![Message::PickPreset(1)]);
+    assert!(rig.shows("Not saved"));
+    rig.click("Back");
+    assert!(rig.shows("Not saved"));
 }
