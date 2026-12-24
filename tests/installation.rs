@@ -64,6 +64,7 @@ fn the_service_starts_with_plasma_and_restarts_when_that_can_help() {
         "StartLimitBurst=20",
         "[Service]",
         "ExecStart=/usr/local/bin/odial",
+        "ExecReload=/bin/kill -USR1 $MAINPID",
         "Restart=on-failure",
         "RestartSec=3",
         "RestartPreventExitStatus=2",
@@ -87,10 +88,11 @@ fn the_display_starts_with_wayland_sessions_and_has_no_extra_rights() {
         "StartLimitBurst=20",
         "[Service]",
         "ExecStart=/usr/local/bin/odial-display",
+        "ExecReload=/bin/kill -USR1 $MAINPID",
         "Restart=on-failure",
         "RestartSec=3",
         "RestartPreventExitStatus=2",
-        // Saving in the settings restarts the display, which may have started them.
+        // The display may have started the settings, which must not end with it.
         "KillMode=process",
         "OOMPolicy=continue",
         "NoNewPrivileges=yes",

@@ -165,6 +165,18 @@ impl Dial {
         effects
     }
 
+    /// Whether the dial is about to hide or switch off only because nobody has touched it.
+    pub fn is_unused(&self, now: Instant) -> bool {
+        let idle = if self.contact == Contact::None { self.switch_deadline() } else { None };
+        idle.into_iter().chain(self.hide_deadline()).any(|deadline| now >= deadline)
+    }
+
+    /// Counts the time without touches from now on.
+    pub fn stay(&mut self, now: Instant) {
+        self.last_touch = Some(now);
+        self.last_use = Some(now);
+    }
+
     /// When something happens if there are no touches until then.
     pub fn deadline(&self) -> Option<Instant> {
         self.switch_deadline().into_iter().chain(self.hide_deadline()).min()
@@ -197,6 +209,21 @@ impl Dial {
         }
         if self.shown {
             effects.push(self.view());
+        }
+        effects
+    }
+
+    /// Uses other settings and another layout from now on.
+    pub fn configure(&mut self, settings: Settings, layout: Layout) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.settings = settings;
+        if self.layout != layout {
+            self.layout = layout;
+            // The finger is somewhere else on the new dial.
+            self.abandon_press(&mut effects);
+            if self.contact != Contact::None {
+                self.contact = Contact::Ignored;
+            }
         }
         effects
     }
@@ -293,14 +320,7 @@ impl Dial {
         } else {
             Contact::Ignored
         };
-        let before = effects.len();
         self.turn(point, effects);
-        // Also if nothing has changed: the display may have hidden the dial after a click, and
-        // shows it again at a touch.
-        let is_on_ring = matches!(self.contact, Contact::Ring { .. });
-        if is_on_ring && self.shown && effects.len() == before {
-            effects.push(self.view());
-        }
     }
 
     fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {

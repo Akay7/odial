@@ -91,3 +91,11 @@ fn the_place_is_remembered() {
         assert_eq!(Place::load(&path), None, "{nonsense:?}");
     }
 }
+
+#[test]
+fn a_new_position_is_only_for_a_dial_that_was_not_dragged() {
+    let corner = Display { position: Position::BottomRight, margin: 40 };
+    let dragged = Place { x: 7, y: 9 };
+    assert_eq!(Place::choose(Some(dragged), &corner, AREA), dragged);
+    assert_eq!(Place::choose(None, &corner, AREA), Place::configured(&corner, AREA));
+}

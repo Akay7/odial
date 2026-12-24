@@ -44,7 +44,7 @@ sudo zypper install odial
 sudo systemctl --global enable odial odial-display
 ```
 
-Then reboot. Updates come with the system's, and also need a reboot.
+Then reboot. Updates come with the system's, and also need a reboot, or `systemctl --user restart odial odial-display` if you are the only one logged in.
 
 ### By hand
 
@@ -110,13 +110,15 @@ With a single function that can be turned there is no menu: turning uses it righ
 
 A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
 
-The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, set `hide_after` in the [configuration file](#configure).
+The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, set `hide_after` in the [configuration file](#configure). While the settings window is open, the dial stays.
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
 ## Configure
 
 Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a fitting menu. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. Saving makes odial use the changes at once.
+
+The dial stays on the screen while the settings window is open, with the menu of the app that you used last. So if you open the settings from Firefox, you see the menu for Firefox, and your changes to it as soon as you save them.
 
 There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 
@@ -143,12 +145,14 @@ counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
 Check the file and apply it:
 
 ```sh
-odial --check && systemctl --user restart odial odial-display
+odial --check && systemctl --user reload odial odial-display
 ```
+
+The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. A new `[display]` position counts from the next time the dial appears.
 
 ## On-screen dial
 
-`odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
+`odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
 It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick.
 

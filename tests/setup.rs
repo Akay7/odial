@@ -1,0 +1,121 @@
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use odial::config::Config;
+use odial::setup::{self, Setup, UnknownTouchpad};
+use tokio::sync::watch;
+
+const KNOWN: (u16, u16) = (0x2808, 0x0357);
+const UNKNOWN: (u16, u16) = (0x04f3, 0x31af);
+const HUGE: &str = "[layout]\nicon_width = 1\nicon_height = 1\ncenter_x = 2000\n\
+                    center_y = 2000\ndiameter = 4000\nbutton_diameter = 10\n";
+
+fn load(path: &Path, touchpad: (u16, u16), known_first: bool) -> anyhow::Result<Setup> {
+    Setup::load(Some(path), touchpad, known_first)
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Reloads and returns what was logged.
+fn reload(setups: &watch::Sender<Arc<Setup>>, loaded: anyhow::Result<Setup>) -> String {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber =
+        tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
+    tracing::subscriber::with_default(subscriber, || setup::reload(setups, loaded));
+    String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
+}
+
+#[test]
+fn a_new_configuration_replaces_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[settings]\nmenu_slices = 6").unwrap();
+    let (setups, mut current) = watch::channel(Arc::new(load(&path, KNOWN, true).unwrap()));
+    fs::write(&path, "[settings]\nmenu_slices = 7").unwrap();
+    let log = reload(&setups, load(&path, KNOWN, true));
+    assert!(current.has_changed().unwrap());
+    assert_eq!(current.borrow_and_update().config.settings.menu_slices, 7);
+    assert!(log.contains("INFO"), "{log}");
+}
+
+#[test]
+fn a_mistake_keeps_the_old_configuration_and_is_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    let (setups, current) = watch::channel(Arc::new(load(&path, KNOWN, true).unwrap()));
+    fs::write(&path, "[settings]\nmenu_slizes = 7").unwrap();
+    let log = reload(&setups, load(&path, KNOWN, true));
+    assert!(!current.has_changed().unwrap());
+    assert!(log.contains("config.toml") && log.contains("menu_slizes"), "{log}");
+}
+
+#[test]
+fn a_missing_layout_keeps_the_old_configuration_and_is_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, HUGE).unwrap();
+    let (setups, current) = watch::channel(Arc::new(load(&path, UNKNOWN, true).unwrap()));
+    fs::write(&path, "").unwrap();
+    let loaded = load(&path, UNKNOWN, true);
+    assert!(loaded.as_ref().is_err_and(|error| error.is::<UnknownTouchpad>()));
+    let log = reload(&setups, loaded);
+    assert!(!current.has_changed().unwrap());
+    assert!(log.contains("04f3:31af") && log.contains("[layout]"), "{log}");
+}
+
+#[test]
+fn an_installed_odial_keeps_the_layout_it_knows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, HUGE).unwrap();
+    assert_eq!(load(&path, KNOWN, true).unwrap().layout.diameter, 919.0);
+    assert_eq!(load(&path, KNOWN, false).unwrap().layout.diameter, 4000.0);
+    assert_eq!(load(&path, UNKNOWN, true).unwrap().layout.diameter, 4000.0);
+}
+
+/// Runs `inside_a_home_without_a_file` with a home of its own.
+#[test]
+fn without_a_file_the_defaults_are_used_again() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join("odial")).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "inside_a_home_without_a_file", "--nocapture"])
+        .env("XDG_CONFIG_HOME", home.path())
+        .env(HOME, home.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success() && text.contains("everything checked"), "{text}");
+}
+
+const HOME: &str = "ODIAL_TEST_HOME";
+
+/// Does nothing unless started by `without_a_file_the_defaults_are_used_again`.
+#[test]
+fn inside_a_home_without_a_file() {
+    let Some(home) = std::env::var_os(HOME) else { return };
+    let path = Path::new(&home).join("odial/config.toml");
+    fs::write(&path, "[settings]\nmenu_slices = 6").unwrap();
+    let load = || Setup::load(None, KNOWN, true);
+    let (setups, current) = watch::channel(Arc::new(load().unwrap()));
+    assert_eq!(current.borrow().config.settings.menu_slices, 6);
+    fs::remove_file(&path).unwrap();
+    setup::reload(&setups, load());
+    assert_eq!(current.borrow().config, Config::parse("").unwrap());
+    println!("everything checked");
+}

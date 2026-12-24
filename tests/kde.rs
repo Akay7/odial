@@ -187,6 +187,37 @@ async fn a_refused_script_is_an_error() {
     assert!(kde::load_script(&rig.odial, &rig.dir.path().join("script.js")).await.is_err());
 }
 
+#[tokio::test]
+async fn the_settings_window_does_not_count_as_the_active_one() {
+    let rig = Rig::new().await;
+    rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+    assert_eq!(*rig.windows.borrow(), Window::default(), "nothing was active before");
+
+    rig.report("Start page", "0", "firefox").await;
+    let firefox = rig.windows.borrow().clone();
+    rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+    assert_eq!(*rig.windows.borrow(), firefox);
+
+    rig.report("Picture", "0", "gimp").await;
+    rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+    assert_eq!(rig.windows.borrow().class, "gimp");
+}
+
+#[tokio::test]
+async fn the_script_has_the_parts_that_raise_the_settings() {
+    let rig = Rig::new().await;
+    kde::load_script(&rig.odial, &rig.dir.path().join("script.js")).await.unwrap();
+    let script = rig.kwin.lock().unwrap().script.clone();
+    for part in [
+        r#"String(window.resourceClass) === "odial-settings""#,
+        "keepAbove(current, false)",
+        "keepAbove(window, true)",
+    ] {
+        assert!(script.contains(part), "{part}");
+    }
+    assert_eq!(kde::SETTINGS_WINDOW, "odial-settings");
+}
+
 // Holding the pointer
 
 #[tokio::test]

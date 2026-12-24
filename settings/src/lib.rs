@@ -7,4 +7,5 @@ pub mod file;
 pub mod keys;
 pub mod layouts;
 pub mod presets;
+pub mod service;
 pub mod window;

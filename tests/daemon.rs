@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use odial::config::{Action, Config, Layout, Profile, Window};
 use odial::daemon::{self, Machine, Presence, Touches};
-use odial::dial::{Dial, Effect};
+use odial::dial::{Dial, Effect, Feedback};
+use odial::setup::Setup;
 use odial::touch::{Point, Touch};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -38,6 +39,10 @@ const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
 const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
 /// 45 degrees clockwise from `TOP`.
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
+
+fn setup(text: &str) -> Arc<Setup> {
+    Arc::new(Setup { config: Config::parse(text).unwrap(), layout: LAYOUT })
+}
 
 struct Script(mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>);
 
@@ -70,12 +75,23 @@ impl Presence for Seat {
 struct Recorder {
     log: Arc<Mutex<Vec<String>>>,
     arrivals: Arc<AtomicUsize>,
+    settings_open: Arc<AtomicBool>,
     broken: bool,
 }
 
 impl Machine for Recorder {
     fn use_profile(&mut self, profile: &Arc<Profile>) {
         self.log.lock().unwrap().push(format!("profile {}", profile.functions[0].title));
+    }
+
+    fn use_config(&mut self, config: &Config) {
+        self.log.lock().unwrap().push(format!("slices {}", config.settings.menu_slices));
+    }
+
+    fn renew(&mut self) -> io::Result<()> {
+        assert_ne!(self.arrivals.load(Ordering::Relaxed), 0, "renewed before arriving");
+        self.log.lock().unwrap().push("renew".into());
+        Ok(())
     }
 
     fn arrive(&mut self) -> io::Result<()> {
@@ -91,18 +107,25 @@ impl Machine for Recorder {
             Effect::HoldPointer(hold) => log.push(format!("hold {hold}")),
             Effect::Run(Action::Scroll(_)) if self.broken => return Err(io::Error::other("gone")),
             Effect::Run(Action::Scroll(steps)) => log.push(format!("scroll {steps}")),
+            Effect::Feedback(Feedback::Closed) => log.push("closed".into()),
             _ => {}
         }
         Ok(())
+    }
+
+    fn is_settings_open(&mut self) -> bool {
+        self.settings_open.load(Ordering::Relaxed)
     }
 }
 
 struct Rig {
     touches: mpsc::UnboundedSender<io::Result<Vec<Touch>>>,
     windows: watch::Sender<Window>,
+    setups: watch::Sender<Arc<Setup>>,
     present: Arc<AtomicBool>,
     news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
+    settings_open: Arc<AtomicBool>,
     stop: oneshot::Sender<()>,
     log: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<io::Result<()>>,
@@ -114,7 +137,9 @@ impl Rig {
     }
 
     fn start_at(broken: bool, at_the_screen: bool) -> Self {
-        let config = Config::parse(CONFIG).unwrap();
+        let setup = setup(CONFIG);
+        let config = setup.config.clone();
+        let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
         let (windows, window) = watch::channel(Window::default());
         let present = Arc::new(AtomicBool::new(at_the_screen));
@@ -123,23 +148,16 @@ impl Rig {
         let (stop, stopped) = oneshot::channel::<()>();
         let mut machine = Recorder { broken, ..Default::default() };
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
+        let settings_open = machine.settings_open.clone();
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
             let dial =
                 Dial::new(config.settings.clone(), LAYOUT, Point { x: 4000.0, y: 2400.0 }, profile);
             let stop = async { drop(stopped.await) };
-            daemon::operate(
-                &config,
-                dial,
-                &mut Script(script),
-                window,
-                &mut seat,
-                &mut machine,
-                stop,
-            )
-            .await
+            daemon::operate(setup, dial, &mut Script(script), window, &mut seat, &mut machine, stop)
+                .await
         });
-        Self { touches, windows, present, news, arrivals, stop, log, task }
+        Self { touches, windows, setups, present, news, arrivals, settings_open, stop, log, task }
     }
 
     /// Another user, or ours again. The news follows with `announce`.
@@ -149,6 +167,11 @@ impl Rig {
 
     async fn announce(&self) {
         self.news.send(()).unwrap();
+        self.wait(0.01).await;
+    }
+
+    async fn reload(&self, text: &str) {
+        self.setups.send_replace(setup(text));
         self.wait(0.01).await;
     }
 
@@ -350,6 +373,127 @@ async fn not_knowing_who_is_at_the_screen_ends_the_dial() {
     let ended = tokio::time::timeout(Duration::from_secs(10), rig.task).await.expect("goes on");
     assert_eq!(ended.unwrap().unwrap_err().to_string(), "nobody knows");
     assert_eq!(*rig.log.lock().unwrap(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_changes_the_functions_and_leaves_the_dial_on() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.reload(&CONFIG.replace("Scroll", "New").replace("scroll = 1", "scroll = 5")).await;
+    assert_eq!(rig.take_log(), ["slices 4", "profile New", "renew"]);
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold true", "scroll 5", "hold false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_for_another_application_does_not_interrupt_a_turn() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP]).await;
+    rig.take_log();
+    rig.reload(&CONFIG.replace("scroll = 2", "scroll = 6")).await;
+    assert_eq!(rig.take_log(), ["slices 4", "renew"]);
+    rig.touch(&[TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["scroll 1", "hold false"]);
+    rig.windows.send_replace(Window { class: "org.kde.kate".into(), ..Default::default() });
+    rig.wait(0.01).await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["profile Undo", "hold true", "scroll 6", "hold false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_changes_the_settings() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.reload(&format!("[settings]\nidle_timeout = 10\nmenu_slices = 6\n{CONFIG}")).await;
+    assert_eq!(rig.take_log(), ["slices 6", "renew"]);
+    rig.wait(10.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+/// Before the dial has run for the first time, so its settings and keys are still the old ones.
+#[tokio::test(start_paused = true)]
+async fn a_reload_during_the_start_is_used_completely() {
+    let rig = Rig::start(false);
+    let text = CONFIG.replace("Scroll", "New");
+    rig.reload(&format!("[settings]\nidle_timeout = 10\nmenu_slices = 6\n{text}")).await;
+    assert_eq!(rig.take_log(), ["profile New", "slices 6", "renew"]);
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["switch true"]);
+    rig.wait(10.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+/// Also if the news that the user has left is late.
+#[tokio::test(start_paused = true)]
+async fn a_reload_touches_no_device_while_another_user_is_at_the_screen() {
+    let rig = Rig::start(false);
+    rig.wait(0.01).await;
+    rig.take_log();
+    rig.at_the_screen(false);
+    rig.reload(&CONFIG.replace("scroll = 1", "scroll = 5")).await;
+    assert_eq!(rig.take_log(), ["slices 4", "profile Scroll"]);
+    assert_eq!(rig.arrivals(), 1);
+    rig.at_the_screen(true);
+    rig.announce().await;
+    assert_eq!(rig.arrivals(), 2);
+    assert!(rig.take_log().is_empty(), "arriving is enough");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_works_on_when_nobody_can_reload_any_more() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    let Rig { touches, windows: _windows, setups, stop: _stop, log, news: _news, .. } = rig;
+    drop(setups);
+    touches.send(Ok(vec![TOP, TURN])).unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(*log.lock().unwrap(), ["hold true", "scroll 1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_stays_while_the_settings_are_open() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.wait(600.0).await;
+    assert!(rig.take_log().is_empty());
+
+    rig.settings_open.store(false, Ordering::Relaxed);
+    rig.wait(5.1).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+    rig.wait(120.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_icon_switches_while_the_settings_are_open() {
+    let rig = Rig::start(false);
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.switch_on().await;
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+/// The timer and a touch can be due at the same moment, above all after a delay.
+#[tokio::test(start_paused = true)]
+async fn a_late_touch_does_not_close_the_dial_either() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    for _ in 0..50 {
+        // Without a pause for the loop in between.
+        tokio::time::advance(Duration::from_secs(130)).await;
+        rig.touch(&[TOP, Touch::Up]).await;
+        assert_eq!(rig.take_log(), ["hold true", "hold false"]);
+    }
 }
 
 // Command line

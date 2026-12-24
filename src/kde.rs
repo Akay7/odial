@@ -14,10 +14,15 @@ use zbus::{Connection, interface, proxy};
 use crate::config::Window;
 
 pub const BUS_NAME: &str = "org.odial.Daemon";
+/// The class of the settings window, which is its application id.
+pub const SETTINGS_WINDOW: &str = "odial-settings";
 const SCRIPT_NAME: &str = "odial-active-window";
 const WINDOW_PATH: &str = "/org/odial/ActiveWindow";
 
 /// Runs inside KWin. Everything is sent as text because `callDBus` turns numbers into doubles.
+///
+/// It also keeps the settings window above others while it is active. Otherwise the dial, which
+/// stays on the screen, could cover it.
 const SCRIPT: &str = r#"
 let current = null;
 function report() {
@@ -26,11 +31,18 @@ function report() {
              current ? String(current.pid || 0) : "0",
              current ? String(current.resourceClass || "") : "");
 }
+function keepAbove(window, above) {
+    if (window && String(window.resourceClass) === "odial-settings") {
+        try { window.keepAbove = above; } catch (error) {}
+    }
+}
 function activated(window) {
     if (current) {
+        keepAbove(current, false);
         try { current.captionChanged.disconnect(report); } catch (error) {}
     }
     current = window;
+    keepAbove(window, true);
     if (window) {
         window.captionChanged.connect(report);
     }
@@ -76,6 +88,10 @@ struct ActiveWindow(watch::Sender<Window>);
 #[interface(name = "org.odial.ActiveWindow", spawn = false)]
 impl ActiveWindow {
     fn update(&self, caption: String, pid: &str, class: String) {
+        // The user sets up the dial there, for the window that they came from.
+        if class == SETTINGS_WINDOW {
+            return;
+        }
         let window = Window { class, executable: executable(pid), title: caption };
         self.0.send_if_modified(|current| {
             let changed = *current != window;

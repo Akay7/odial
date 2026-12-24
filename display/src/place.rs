@@ -45,6 +45,11 @@ impl Place {
         .inside(area)
     }
 
+    /// Where it was dragged to comes before the configured position.
+    pub fn choose(dragged: Option<Self>, display: &Display, area: (i32, i32)) -> Self {
+        dragged.unwrap_or_else(|| Self::configured(display, area)).inside(area)
+    }
+
     /// The nearest place where all of the dial is in the area.
     pub fn inside(self, area: (i32, i32)) -> Self {
         let within = |from: i32, length: i32| from.clamp(0, (length - SIZE as i32).max(0));

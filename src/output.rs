@@ -1,10 +1,15 @@
 //! Performs actions: keys, scrolling and commands.
 
-use std::io;
+use std::collections::HashSet;
+use std::ffi::c_char;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::process::Stdio;
+use std::{ptr, slice};
 
-use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
-use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, RelativeAxisCode};
+use evdev::{BusType, EventType, InputEvent, KeyCode, RelativeAxisCode};
+use nix::libc::{UINPUT_MAX_NAME_SIZE, input_event, input_id, uinput_setup};
 use tokio::process::Command;
 use tracing::warn;
 
@@ -13,39 +18,103 @@ use crate::config::{Action, Config};
 /// What the kernel calls one wheel step in its high-resolution axis.
 const FINE_STEPS: i32 = 120;
 
-/// Opens `/dev/uinput`, for `Output`.
-pub fn open() -> io::Result<VirtualDeviceBuilder<'static>> {
-    VirtualDevice::builder()
+pub const UINPUT: &str = "/dev/uinput";
+const DEVICE_NAME: &[u8] = b"odial DialPad";
+
+mod ioctl {
+    // UI_* from linux/uinput.h
+    use nix::libc::uinput_setup;
+
+    nix::ioctl_none!(dev_create, b'U', 1);
+    nix::ioctl_none!(dev_destroy, b'U', 2);
+    nix::ioctl_write_ptr!(dev_setup, b'U', 3, uinput_setup);
+    nix::ioctl_write_int!(set_evbit, b'U', 100);
+    nix::ioctl_write_int!(set_keybit, b'U', 101);
+    nix::ioctl_write_int!(set_relbit, b'U', 102);
 }
 
+/// Opens `/dev/uinput`, for `Output`.
+pub fn open() -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(UINPUT)
+}
+
+/// The virtual device. `evdev` could make one too, but only by opening `/dev/uinput` for each,
+/// which odial may not do any more when the configuration changes.
 pub struct Output {
-    device: VirtualDevice,
+    uinput: File,
+    /// Of the device, if there is one. The kernel does not let them change.
+    keys: Option<HashSet<KeyCode>>,
 }
 
 impl Output {
-    /// Creates the virtual device that can send everything `config` uses.
-    pub fn new(uinput: VirtualDeviceBuilder, config: &Config) -> io::Result<Self> {
+    /// Does not create the device yet.
+    pub fn new(uinput: File) -> Self {
+        Self { uinput, keys: None }
+    }
+
+    /// Makes sure that the device can send everything `config` uses. Another device takes its
+    /// place only if a key is missing, because the desktop needs a moment to notice it.
+    pub fn offer(&mut self, config: &Config) -> io::Result<()> {
+        if self.keys.as_ref().is_some_and(|keys| can_send(keys, config)) {
+            return Ok(());
+        }
+        if self.keys.take().is_some() {
+            // SAFETY: the file is open, and nothing is passed.
+            unsafe { ioctl::dev_destroy(self.uinput.as_raw_fd()) }?;
+        }
+        let keys = keys_used(config).into_iter().collect();
+        self.create(&keys)?;
+        self.keys = Some(keys);
+        Ok(())
+    }
+
+    fn create(&self, keys: &HashSet<KeyCode>) -> io::Result<()> {
         // The button and X/Y are never sent. Without them udev takes the device for a mere
         // keyboard, and the desktop then ignores its scrolling.
-        let keys: AttributeSet<_> =
-            keys_used(config).into_iter().chain([KeyCode::BTN_LEFT]).collect();
-        let axes: AttributeSet<_> = [
+        let keys = keys.iter().chain([&KeyCode::BTN_LEFT]);
+        let axes = [
             RelativeAxisCode::REL_X,
             RelativeAxisCode::REL_Y,
             RelativeAxisCode::REL_WHEEL,
             RelativeAxisCode::REL_WHEEL_HI_RES,
-        ]
-        .into_iter()
-        .collect();
-        let device = uinput
-            .name("odial DialPad")
-            // Not the default, USB: the desktop may switch the touchpad off while an
-            // external mouse is connected.
-            .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 0, 1))
-            .with_keys(&keys)?
-            .with_relative_axes(&axes)?
-            .build()?;
-        Ok(Self { device })
+        ];
+        // Not USB: the desktop may switch the touchpad off while an external mouse is connected.
+        let id = input_id { bustype: BusType::BUS_VIRTUAL.0, vendor: 0, product: 0, version: 1 };
+        let mut setup = uinput_setup { id, name: [0; UINPUT_MAX_NAME_SIZE], ff_effects_max: 0 };
+        for (to, from) in setup.name.iter_mut().zip(DEVICE_NAME) {
+            *to = *from as c_char;
+        }
+        let file = self.uinput.as_raw_fd();
+        // SAFETY: the file is open, and the kernel only reads `setup`, which has the type that
+        // it expects. All others are passed as numbers.
+        unsafe {
+            for kind in [EventType::KEY, EventType::RELATIVE] {
+                ioctl::set_evbit(file, kind.0.into())?;
+            }
+            for key in keys {
+                ioctl::set_keybit(file, key.0.into())?;
+            }
+            for axis in axes {
+                ioctl::set_relbit(file, axis.0.into())?;
+            }
+            ioctl::dev_setup(file, &setup)?;
+            ioctl::dev_create(file)?;
+        }
+        Ok(())
+    }
+
+    /// Sends the events and marks them as belonging together.
+    fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
+        let end = InputEvent::new(EventType::SYNCHRONIZATION.0, 0, 0);
+        for event in events.iter().chain([&end]) {
+            let raw: &input_event = event.as_ref();
+            // SAFETY: the structure is plain numbers without gaps, and lives long enough.
+            let bytes = unsafe {
+                slice::from_raw_parts(ptr::from_ref(raw).cast::<u8>(), size_of::<input_event>())
+            };
+            self.uinput.write_all(bytes)?;
+        }
+        Ok(())
     }
 
     /// An error means that the virtual device is broken. Must be called within a Tokio runtime.
@@ -53,10 +122,10 @@ impl Output {
         match action {
             Action::Keys(keys) => {
                 // Send every frame even after an error, so that no key stays pressed.
-                let results = key_frames(keys).into_iter().map(|frame| self.device.emit(&frame));
+                let results = key_frames(keys).into_iter().map(|frame| self.emit(&frame));
                 results.fold(Ok(()), io::Result::and)
             }
-            Action::Scroll(steps) => self.device.emit(&scroll_frame(*steps)),
+            Action::Scroll(steps) => self.emit(&scroll_frame(*steps)),
             Action::Command(command) => {
                 run_command(command);
                 Ok(())
@@ -79,6 +148,11 @@ pub fn scroll_frame(steps: i32) -> Vec<InputEvent> {
         event(RelativeAxisCode::REL_WHEEL, steps),
         event(RelativeAxisCode::REL_WHEEL_HI_RES, steps * FINE_STEPS),
     ]
+}
+
+/// Whether a device with these keys is enough for the configuration.
+pub fn can_send(keys: &HashSet<KeyCode>, config: &Config) -> bool {
+    keys_used(config).iter().all(|key| keys.contains(key))
 }
 
 /// Every key the configuration can send; may contain duplicates.

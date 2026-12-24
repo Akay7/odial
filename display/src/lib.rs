@@ -7,4 +7,5 @@ pub mod overlay;
 pub mod picture;
 pub mod place;
 pub mod receiver;
+pub mod reload;
 pub mod settings;

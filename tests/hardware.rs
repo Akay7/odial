@@ -197,6 +197,25 @@ fn keys_of_every_profile_and_action_are_offered() {
     assert_eq!(keys, expected);
 }
 
+#[test]
+fn another_device_is_only_needed_for_missing_keys() {
+    let config = |keys: &str| {
+        let text = format!("[[default.function]]\ntitle = \"A\"\npress = {{ keys = [{keys}] }}");
+        Config::parse(&text).unwrap()
+    };
+    let device = [KeyCode::KEY_A, KeyCode::KEY_B].into_iter().collect();
+    assert!(output::can_send(&device, &config(r#""KEY_A", "KEY_B""#)));
+    assert!(output::can_send(&device, &config(r#""KEY_B""#)));
+    assert!(!output::can_send(&device, &config(r#""KEY_B", "KEY_C""#)));
+}
+
+#[test]
+fn a_file_that_makes_no_devices_is_an_error() {
+    let file = tempfile::tempfile().unwrap();
+    let mut output = output::Output::new(file);
+    assert!(output.offer(&Config::parse("").unwrap()).is_err());
+}
+
 #[tokio::test]
 async fn commands_run_without_being_waited_for() {
     let dir = tempfile::tempdir().unwrap();

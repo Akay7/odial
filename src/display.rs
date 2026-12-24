@@ -35,6 +35,8 @@ const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
 pub enum Update {
     Profile(Arc<Profile>),
     Switch(bool),
+    /// The menu ring has at least this many slices.
+    MenuSlices(usize),
     Feedback(Feedback),
 }
 
@@ -55,8 +57,6 @@ pub async fn feed(
         group: None,
         selected: None,
         active: None,
-        touches: 0,
-        has_new_profile: false,
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
@@ -107,27 +107,13 @@ struct Screen {
     group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
-    /// How often the user has done something on the dial.
-    touches: u64,
-    /// The next view comes from that, if the dial is open, and not from a touch.
-    has_new_profile: bool,
 }
 
 impl Screen {
     fn apply(&mut self, update: Update) {
-        match &update {
-            // What a new profile causes: a press that ends early, and then the new menu.
-            Update::Feedback(Feedback::Press(false)) if self.has_new_profile => {}
-            Update::Feedback(Feedback::View { .. }) if self.has_new_profile => {
-                self.has_new_profile = false;
-            }
-            Update::Feedback(_) => self.touches += 1,
-            Update::Profile(_) | Update::Switch(_) => {}
-        }
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
-                self.has_new_profile = self.open;
                 self.group = None;
                 self.selected = None;
                 self.active = None;
@@ -136,6 +122,7 @@ impl Screen {
                 self.on = on;
                 self.open = false;
             }
+            Update::MenuSlices(slices) => self.menu_slices = slices,
             Update::Feedback(Feedback::View { group, selected, active }) => {
                 self.group = group;
                 self.open = true;
@@ -150,14 +137,6 @@ impl Screen {
     }
 
     async fn message(&self) -> Value {
-        let mut message = self.picture().await;
-        if message["enabled"] == true {
-            message["touches"] = self.touches.into();
-        }
-        message
-    }
-
-    async fn picture(&self) -> Value {
         let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
             return json!({"enabled": false});
         };

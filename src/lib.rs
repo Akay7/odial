@@ -11,5 +11,6 @@ pub mod log;
 pub mod output;
 pub mod privilege;
 pub mod session;
+pub mod setup;
 pub mod touch;
 pub mod touchpad;

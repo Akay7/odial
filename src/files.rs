@@ -1,5 +1,6 @@
 //! Where odial and its display keep the files of a user.
 
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -43,6 +44,12 @@ pub fn display_socket() -> PathBuf {
 /// Every settings window holds a shared lock on this file while it is open.
 pub fn settings_lock() -> PathBuf {
     runtime_directory().join("odial-settings.lock")
+}
+
+/// Whether someone holds the lock at that path. See `settings_lock`.
+pub fn is_settings_open(lock: &Path) -> bool {
+    // The lock is given back at the end, when the file is closed.
+    File::open(lock).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// Where the on-screen dial remembers the place it was dragged to.
