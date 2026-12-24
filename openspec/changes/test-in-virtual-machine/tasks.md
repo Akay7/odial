@@ -22,7 +22,8 @@
 
 - [x] 3.1 Add the job to `ci.yml`, with the image from the cache and the logs offered for download
 - [x] 3.2 Add the weekly run with a new image, which is stored only if the tests pass
-- [ ] 3.3 See both pass on GitHub, and see it fail there with a broken test (needs a pushed branch, so the user's agreement)
+- [x] 3.3 See the tests pass on GitHub for a pull request, and see them fail there with broken code
+- [ ] 3.4 See the weekly run pass, which GitHub only starts once it is on `main`
 
 ## 4. Documentation, checks and review
 
