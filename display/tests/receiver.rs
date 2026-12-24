@@ -4,7 +4,7 @@ use odial_display::message::View;
 use odial_display::receiver::Receiver;
 
 fn latest(receiver: &Receiver) -> Option<View> {
-    receiver.latest().unwrap().map(|message| message.view)
+    receiver.latest().unwrap()
 }
 
 const OFF: &[u8] = br#"{"enabled":false}"#;

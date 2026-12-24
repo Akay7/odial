@@ -35,7 +35,19 @@ cargo test --workspace
 
 A test must stay harmless when the code it checks is broken: no input that never ends, such as `/dev/zero`. Run experiments with deliberately broken code under a memory limit: `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 <command>`.
 
-The tests of the pictures need at least one font on the system. What `display/src/overlay.rs` does can only be tried on a desktop.
+The tests of the pictures need at least one font on the system. What `display/src/overlay.rs` does is only covered by the system tests.
+
+### System tests
+
+```sh
+tests/vm/run.sh
+```
+
+This tries the installed programs of the current worktree in a virtual machine with KWin and a simulated touchpad: the devices, the services, the windows and a second user. Run it after changing any of these, and before a release. It needs `podman`, `qemu` and `/dev/kvm`, but no administrator, and does not touch the devices or the desktop of the computer. Several worktrees can run it at the same time. The first run takes some minutes, because it builds the system; it is kept in `~/.cache/odial-tests`. `tests/vm/run.sh --fresh` builds it again with the newest Tumbleweed; do that if the programs ask for a newer `GLIBC` than it has.
+
+If a test fails, `target/vm` has the log of the machine and a picture of its screen. The tests are in `tests/vm/inside/tests.py`; see a new one fail with broken code. Everything in `tests/vm/system` and the `Containerfile` is part of the system, which is built again when they change.
+
+GitHub runs the same command.
 
 ## Releases
 

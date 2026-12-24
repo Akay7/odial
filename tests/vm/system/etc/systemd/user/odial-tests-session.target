@@ -1,0 +1,4 @@
+[Unit]
+Description=Desktop of the tests
+BindsTo=graphical-session.target
+Before=graphical-session.target

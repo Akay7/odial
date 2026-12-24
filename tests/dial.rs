@@ -573,6 +573,54 @@ fn a_late_timer_still_hides_before_the_next_touch() {
     assert_eq!(views(&effects), [(None, None)]);
 }
 
+/// What the caller does while a settings window is open.
+#[test]
+fn a_dial_that_is_to_stay_starts_its_times_again() {
+    for functions in [ONE, MENU] {
+        let mut rig = Rig::open(functions);
+        rig.now += Duration::from_secs(4);
+        assert!(!rig.dial.is_unused(rig.now));
+        rig.now += Duration::from_secs(1);
+        assert!(rig.dial.is_unused(rig.now));
+        rig.dial.stay(rig.now);
+        assert!(!rig.dial.is_unused(rig.now));
+        assert_eq!(rig.wait(4.9), []);
+        assert_eq!(rig.wait(0.1), HIDDEN);
+        assert_eq!(rig.wait(114.9), []);
+        assert!(!rig.dial.is_unused(rig.now));
+        rig.now += Duration::from_millis(100);
+        assert!(rig.dial.is_unused(rig.now), "closed, but still on");
+        rig.dial.stay(rig.now);
+        assert_eq!(rig.wait(119.9), []);
+        assert_eq!(switches(&rig.wait(0.1)), [false]);
+    }
+}
+
+#[test]
+fn staying_changes_nothing_else() {
+    let mut rig = Rig::off(MENU);
+    assert!(!rig.dial.is_unused(rig.now));
+    rig.dial.stay(rig.now);
+    assert_eq!(rig.dial.deadline(), None, "off stays off");
+
+    // A finger on the icon is a use of its own.
+    let mut rig = Rig::open(MENU);
+    rig.down(ICON);
+    rig.now += Duration::from_millis(900);
+    rig.dial.stay(rig.now);
+    assert!(!rig.dial.is_unused(rig.now));
+    assert_eq!(switches(&rig.wait(0.1)), [false]);
+
+    // So is one on the dial.
+    let mut rig = Rig::open(MENU);
+    rig.down(at(45.0));
+    rig.now += Duration::from_secs(300);
+    assert!(!rig.dial.is_unused(rig.now));
+    rig.dial.stay(rig.now);
+    rig.up();
+    assert_eq!(views(&rig.press()), [(Some(0), Some(0))], "the selection is still there");
+}
+
 #[test]
 fn the_hiding_time_can_be_changed() {
     let mut rig = Rig::open(&format!("[settings]\nhide_after = 20\n{MENU}"));
@@ -1042,8 +1090,8 @@ fn only_a_press_of_the_centre_opens_the_dial() {
 #[test]
 fn only_the_centre_closes_an_open_dial() {
     let still_open = |rig: &mut Rig| {
-        // The menu was never closed if it is the same one as before.
-        assert_eq!(views(&rig.down(at(315.0))), [(None, None)]);
+        // A closed dial would open now, and tell that.
+        assert_eq!(views(&rig.down(at(315.0))), []);
         rig.up();
     };
     let mut rig = Rig::open(MENU);
@@ -1072,30 +1120,6 @@ fn a_second_finger_closes_the_dial_even_after_a_profile_change() {
     rig.down(at(45.0));
     rig.dial.set_profile(profile(ONE));
     assert!(closes(&rig.touch(Touch::Cancel)));
-}
-
-/// The display may be hidden after a click with the mouse, and shows the dial at a touch.
-#[test]
-fn every_touch_of_an_open_dial_is_told() {
-    let mut rig = Rig::on(MENU);
-    rig.down(at(45.0));
-    rig.up();
-    assert_eq!(views(&rig.down(at(45.0))), [(Some(0), None)], "the selected slice again");
-    assert_eq!(views(&rig.slide(at(50.0))), [], "but only once");
-    rig.up();
-    assert_eq!(views(&rig.down(at(135.0))), [(Some(1), None)], "another slice, also once");
-    rig.up();
-    rig.press();
-    assert_eq!(views(&rig.down(at(0.0))), [(Some(1), Some(1))], "with a function open");
-    rig.up();
-
-    let mut rig = Rig::open(ONE);
-    assert_eq!(views(&rig.down(at(0.0))), [(None, Some(0))], "a single function");
-    rig.up();
-    let pressed = Effect::Feedback(Feedback::Press(true));
-    assert!(rig.down(BUTTON).contains(&pressed), "the centre");
-    let mut rig = Rig::off(MENU);
-    assert_eq!(rig.down(at(45.0)), [], "not while it is off");
 }
 
 #[test]
@@ -1162,6 +1186,65 @@ fn the_same_profile_changes_nothing() {
     rig.down(at(0.0));
     assert_eq!(rig.dial.set_profile(profile(ONE)), []);
     assert_eq!(rig.turn(0.0, 30.0), [1]);
+}
+
+fn configure(rig: &mut Rig, settings: &str, layout: Layout) -> Vec<Effect> {
+    let settings = Config::parse(&format!("[settings]\n{settings}")).unwrap().settings;
+    rig.dial.configure(settings, layout)
+}
+
+/// Half as large, at the same place.
+const SMALL: Layout = Layout { diameter: 450.0, button_diameter: 150.0, ..LAYOUT };
+
+#[test]
+fn new_settings_apply_at_once_and_leave_the_dial_as_it_is() {
+    let mut rig = Rig::open(ONE);
+    assert_eq!(configure(&mut rig, "hide_after = 2\nidle_timeout = 10", LAYOUT), []);
+    assert_eq!(rig.wait(1.9), []);
+    assert_eq!(rig.wait(0.2), [Effect::Feedback(Feedback::Closed)]);
+    assert_eq!(switches(&rig.wait(8.0)), [false]);
+
+    let mut rig = Rig::off(ONE);
+    assert_eq!(configure(&mut rig, "activation_time = 3", LAYOUT), []);
+    rig.down(ICON);
+    assert_eq!(rig.wait(2.9), []);
+    assert_eq!(switches(&rig.wait(0.2)), [true]);
+}
+
+#[test]
+fn new_settings_do_not_interrupt_a_turn() {
+    let mut rig = Rig::on(ONE);
+    rig.down(at(0.0));
+    assert_eq!(configure(&mut rig, "hide_after = 9", LAYOUT), []);
+    assert_eq!(rig.turn(0.0, 30.0), [1]);
+}
+
+#[test]
+fn a_new_layout_moves_the_dial_and_ends_the_current_touch() {
+    let mut rig = Rig::open(ONE);
+    rig.down(at(0.0));
+    assert_eq!(configure(&mut rig, "", SMALL), []);
+    assert_eq!(rig.turn(0.0, 360.0), NO_SCROLL);
+    assert_eq!(holds(&rig.up()), [false]);
+    assert_eq!(rig.down(at(0.0)), [], "outside of the small dial");
+    rig.up();
+    assert_eq!(holds(&rig.down(at_radius(0.0, 150.0))), [true]);
+}
+
+#[test]
+fn a_new_layout_cancels_a_press_and_a_hold_of_the_icon() {
+    let mut rig = Rig::open(ONE);
+    rig.down(BUTTON);
+    let effects = configure(&mut rig, "", SMALL);
+    assert_eq!(effects, [Effect::Feedback(Feedback::Press(false))]);
+    assert_eq!(scrolls(&rig.up()), NO_SCROLL);
+
+    let mut rig = Rig::off(ONE);
+    rig.down(ICON);
+    assert_eq!(configure(&mut rig, "", SMALL), []);
+    assert_eq!(switches(&rig.wait(2.0)), NOTHING);
+    rig.up();
+    assert_eq!(switches(&rig.hold_icon()), [true]);
 }
 
 #[test]

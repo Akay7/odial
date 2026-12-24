@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use odial::files;
 use odial_display::picture::{SIZE, strips};
 use odial_display::settings::Opener;
 
@@ -108,4 +109,32 @@ fn a_window_opened_by_someone_else_counts_too() {
     opener.open().unwrap();
     wait_until(|| starts(dir.path()) == 1);
     fs::write(dir.path().join("close"), "").unwrap();
+}
+
+/// The window needs a moment until it has a lock of its own, and odial looks at the lock.
+#[test]
+fn the_settings_count_as_open_from_the_click_until_they_close() {
+    let _turn = my_turn();
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("lock");
+    assert!(!files::is_settings_open(&lock), "there is no such file yet");
+    let mut opener = Opener::new(program(dir.path()), lock.clone());
+    opener.open().unwrap();
+    assert!(files::is_settings_open(&lock), "at once");
+    wait_until(|| starts(dir.path()) == 1);
+    // A restart of the display.
+    drop(opener);
+    assert!(files::is_settings_open(&lock));
+    fs::write(dir.path().join("close"), "").unwrap();
+    wait_until(|| !files::is_settings_open(&lock));
+}
+
+#[test]
+fn a_window_that_did_not_start_does_not_count() {
+    let _turn = my_turn();
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("lock");
+    let mut opener = Opener::new(dir.path().join("missing"), lock.clone());
+    assert!(opener.open().is_err());
+    assert!(!files::is_settings_open(&lock));
 }

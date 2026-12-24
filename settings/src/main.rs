@@ -1,16 +1,16 @@
 use std::fs::File;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use clap::Parser;
 use iced::keyboard::Event as KeyEvent;
 use iced::{Event, Size, Subscription, Task, event, system, window};
-use odial::files;
+use odial::{files, kde};
 use odial_settings::window::{Effect, Message, Window};
-use odial_settings::{applications, colours};
+use odial_settings::{applications, colours, service};
 
 /// The same as the name of the `.desktop` file, so that the desktop finds the icon.
-const APPLICATION_ID: &str = "odial-settings";
+const APPLICATION_ID: &str = kde::SETTINGS_WINDOW;
 
 /// Settings window for the dial menus of odial
 #[derive(Parser)]
@@ -27,9 +27,11 @@ fn main() -> ExitCode {
         None => files::user_directory("XDG_CONFIG_HOME", ".config")
             .map(|folder| folder.join("config.toml")),
     };
-    // So that a click on the dial does not open a second window. Without the lock it still works.
+    // So that a click on the dial does not open a second window, and the dial stays on the
+    // screen. Without the lock it still works.
     let lock = File::create(files::settings_lock()).ok();
-    let _ = lock.as_ref().map(File::try_lock_shared);
+    // This may have to wait for a moment while odial or the display look at the lock.
+    let _ = lock.as_ref().map(File::lock_shared);
     let result = path.and_then(|path| Ok(run(path)?));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -73,24 +75,12 @@ fn run(path: PathBuf) -> iced::Result {
 
 fn update(window: &mut Window, message: Message) -> Task<Message> {
     match window.update(message) {
-        Some(Effect::Apply) => Task::perform(async { apply() }, Message::Applied),
+        Some(Effect::Apply) => {
+            Task::perform(async { service::apply(Path::new("systemctl")) }, Message::Applied)
+        }
         Some(Effect::Close) => iced::exit(),
         None => Task::none(),
     }
-}
-
-/// Restarts odial so that it reads the file again, and tells whether it runs as a service at
-/// all.
-fn apply() -> Result<bool, String> {
-    let systemctl = |arguments: &[&str]| {
-        let output = Command::new("systemctl").arg("--user").args(arguments).output();
-        output.map_err(|error| error.to_string())
-    };
-    let output = systemctl(&["try-restart", "odial", "odial-display"])?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    Ok(systemctl(&["is-active", "--quiet", "odial"])?.status.success())
 }
 
 fn subscription(window: &Window) -> Subscription<Message> {

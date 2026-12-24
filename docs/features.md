@@ -25,11 +25,13 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 17 | Packages and releases | A version tag publishes the programs on GitHub and a package for openSUSE Tumbleweed | done |
 | 18 | Layouts for common programs | Adding a known program, such as Firefox, GIMP or Blender, in the settings window fills its menu with fitting functions | done |
 | 19 | Groups | A function of the menu can be a group with functions of its own, such as "Programs", as on Windows | done |
+| 20 | Reloading the configuration | A changed configuration applies while the dial stays on, and a mistake in it does not stop odial | done |
+| 21 | Dial beside the settings | The dial stays on the screen while the settings window is open, with the menu of the app used before | done |
+| 22 | System tests | The installed odial is tried in a virtual machine, on any computer and on GitHub | in progress |
 
 ## Later
 
 - Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)
 - Required co-activator key for the corner icon
-- Reloading the configuration without a restart
 - X11, GNOME, Sway, Hyprland and Niri
 - Checked layouts for other ASUS models, and I2C access where `hidraw` is missing

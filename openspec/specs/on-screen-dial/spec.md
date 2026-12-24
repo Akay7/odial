@@ -30,11 +30,15 @@ While the dial is on, the system SHALL show a ring with a centre. A menu SHALL s
 - **THEN** the title is shown in its place, and no other file is read
 
 ### Requirement: Overlay
-The picture SHALL be above other windows, SHALL NOT take the keyboard focus, and SHALL let mouse clicks beside the dial through. It SHALL only exist while the dial is on.
+The picture SHALL be above other windows, except that the active settings window MAY cover it. It SHALL NOT take the keyboard focus, and SHALL let mouse clicks beside the dial through. It SHALL only exist while the dial is on.
 
 #### Scenario: Dial used while typing
 - **WHEN** the dial switches on while the user types in a window
 - **THEN** the window keeps the focus, and clicks beside the dial reach what is below
+
+#### Scenario: Full screen
+- **WHEN** the dial opens while a window fills the whole screen and no settings window is open
+- **THEN** the dial is above that window
 
 #### Scenario: Screen removed
 - **WHEN** the screen with the picture is switched off or unplugged while the dial is on
@@ -56,11 +60,15 @@ The system SHALL listen on a socket in the user's runtime directory and SHALL ig
 - **THEN** the second one ends with status 2, and the first keeps working
 
 ### Requirement: Opening the settings
-A left click on the dial SHALL open the settings window. While a settings window is open, however it was opened, a click SHALL NOT open another one.
+A left click on the dial SHALL open the settings window and SHALL leave the dial on the screen. While a settings window is open, however it was opened, a click SHALL NOT open another one.
 
 #### Scenario: Click
 - **WHEN** the dial is on the screen and the user clicks on it with the left button
-- **THEN** the settings window opens
+- **THEN** the settings window opens, and the dial stays where it is
+
+#### Scenario: Click just before the dial would hide
+- **WHEN** the user clicks on the dial shortly before it would hide, and the settings window needs a second to open
+- **THEN** the dial stays on the screen
 
 #### Scenario: Not installed
 - **WHEN** the settings program is missing
@@ -97,9 +105,24 @@ The user SHALL be able to drag the dial with the left mouse button. It SHALL sta
 - **THEN** it is where it was last, and does not follow the mouse
 
 #### Scenario: Settings on top
-- **WHEN** a click opens the settings and the dial changes to the menu of another app because of that
-- **THEN** the dial does not appear until it is touched
+- **WHEN** a click opens the settings and their window covers the dial
+- **THEN** the dial stays at its place, and can be dragged by any part that is not covered
 
 #### Scenario: Smaller screen
 - **WHEN** the remembered place is outside the screen
 - **THEN** the dial appears at the nearest place inside
+
+### Requirement: Reloading the position
+On the user signal 1 (`SIGUSR1`) the display SHALL read its configuration again and use the new position from the next time the dial appears. A place that the dial was dragged to SHALL still come first. If the configuration cannot be used, the display SHALL keep the old position and log the problem.
+
+#### Scenario: New position
+- **WHEN** the position is changed to `bottom-right`, the display is reloaded and the dial opens
+- **THEN** the dial appears at the bottom right
+
+#### Scenario: Dragged before
+- **WHEN** the dial has been dragged and the display is reloaded with another position
+- **THEN** the dial stays where it was dragged to
+
+#### Scenario: Mistake in the file
+- **WHEN** the configuration is invalid and the display is reloaded
+- **THEN** the display keeps running with the old position

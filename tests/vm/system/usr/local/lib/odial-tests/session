@@ -1,0 +1,10 @@
+#!/bin/sh
+# What a login screen does for Plasma, without Plasma's panels: KWin, then the user's services.
+set -e
+systemctl --user import-environment \
+    XDG_SESSION_ID XDG_SESSION_TYPE XDG_SEAT XDG_VTNR XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
+# So that the tests can read what their scripts print.
+systemctl --user set-environment QT_LOGGING_RULES="js.debug=true;kwin_scripting.debug=true" QT_FORCE_STDERR_LOGGING=1
+systemctl --user start plasma-kwin_wayland.service
+systemctl --user start odial-tests-session.target
+exec sleep infinity

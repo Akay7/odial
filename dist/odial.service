@@ -8,6 +8,7 @@ StartLimitBurst=20
 
 [Service]
 ExecStart=/usr/local/bin/odial
+ExecReload=/bin/kill -USR1 $MAINPID
 Restart=on-failure
 RestartSec=3
 # Problems that only the user can fix, such as an invalid configuration

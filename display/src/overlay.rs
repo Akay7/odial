@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use odial::config::Display;
+use odial::config::{Config, Display};
 use odial::files;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -49,13 +49,16 @@ use smithay_client_toolkit::subcompositor::SubcompositorState;
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 
 use crate::drag::Drag;
-use crate::message::{Hiding, Message, View};
+use crate::message::View;
 use crate::picture::{Painter, SIZE, strips};
 use crate::place::Place;
 use crate::receiver::Receiver;
+use crate::reload::{self, Requests};
 use crate::settings::Opener;
 
 const BYTES_PER_PIXEL: u32 = 4;
+/// How often to look whether the settings are open while the dial is on the screen.
+const SETTINGS_INTERVAL: Duration = Duration::from_millis(500);
 
 /// GNOME, for example. Trying again does not help.
 #[derive(Debug, thiserror::Error)]
@@ -78,15 +81,13 @@ struct Overlay {
     pool: SlotPool,
     queue: QueueHandle<Self>,
     painter: Painter,
+    /// For the next time the dial appears.
     configured: Display,
     /// Where it was dragged to.
     place: Option<Place>,
     /// While the left button is down.
     drag: Option<Drag>,
     view: View,
-    /// The number in the last message.
-    touches: u64,
-    hiding: Hiding,
     /// Exists while the dial is on the screen.
     surface: Option<Surface>,
     /// Once per message, so that it cannot go on forever.
@@ -101,7 +102,10 @@ struct Surface {
     viewport: WpViewport,
     dial: WlSurface,
     on_sheet: WlSubsurface,
+    level: Layer,
     scale: u32,
+    /// Stays the same while the dial is on the screen.
+    configured: Display,
     /// The size of the sheet in points. Unknown until the desktop has answered.
     area: Option<(i32, i32)>,
 }
@@ -114,8 +118,14 @@ impl Drop for Surface {
     }
 }
 
-/// Shows what arrives at `receiver`. Only returns with an error.
-pub fn run(receiver: Receiver, configured: Display) -> anyhow::Result<()> {
+/// Shows what arrives at `receiver`. Uses `load` when `requests` ask for the configuration to be
+/// read again. Only returns with an error.
+pub fn run(
+    receiver: Receiver,
+    configured: Display,
+    requests: Requests,
+    load: impl Fn() -> anyhow::Result<Config> + 'static,
+) -> anyhow::Result<()> {
     let connection = Connection::connect_to_env().context("cannot connect to the desktop")?;
     let (globals, events) = registry_queue_init(&connection)?;
     let queue = events.handle();
@@ -143,8 +153,6 @@ pub fn run(receiver: Receiver, configured: Display) -> anyhow::Result<()> {
         place: files::display_place().ok().and_then(|path| Place::load(&path)),
         drag: None,
         view: View::Off,
-        touches: 0,
-        hiding: Hiding::default(),
         surface: None,
         may_reopen: false,
         error: None,
@@ -161,14 +169,26 @@ pub fn run(receiver: Receiver, configured: Display) -> anyhow::Result<()> {
     let messages = Generic::new(receiver, Interest::READ, Mode::Level);
     handle
         .insert_source(messages, |_, receiver, overlay| {
-            if let Some(message) = receiver.latest()? {
-                overlay.show(message);
+            if let Some(view) = receiver.latest()? {
+                overlay.show(view);
             }
             Ok(PostAction::Continue)
         })
         .map_err(|error| anyhow!("cannot listen to odial: {error}"))?;
+    let requests = Generic::new(requests, Interest::READ, Mode::Level);
+    handle
+        .insert_source(requests, move |_, requests, overlay| {
+            // SAFETY: the file is only read, and stays open.
+            if unsafe { requests.get_mut() }.take()? {
+                overlay.configured = reload::position(overlay.configured, load());
+            }
+            Ok(PostAction::Continue)
+        })
+        .map_err(|error| anyhow!("cannot listen to signals: {error}"))?;
     loop {
-        events_loop.dispatch(None::<Duration>, &mut overlay)?;
+        let interval = overlay.surface.is_some().then_some(SETTINGS_INTERVAL);
+        events_loop.dispatch(interval, &mut overlay)?;
+        overlay.change_level();
         if let Some(error) = overlay.error.take() {
             return Err(error);
         }
@@ -176,16 +196,12 @@ pub fn run(receiver: Receiver, configured: Display) -> anyhow::Result<()> {
 }
 
 impl Overlay {
-    fn show(&mut self, message: Message) {
-        if !self.hiding.allows(&message) {
-            return;
-        }
+    fn show(&mut self, view: View) {
         self.may_reopen = true;
-        self.touches = message.touches;
-        if message.view == self.view && (self.view == View::Off || self.surface.is_some()) {
+        if view == self.view && (self.view == View::Off || self.surface.is_some()) {
             return;
         }
-        self.view = message.view;
+        self.view = view;
         if self.view == View::Off {
             self.close();
             return;
@@ -210,8 +226,28 @@ impl Overlay {
         }
     }
 
+    /// Above everything else, or where the desktop can put the settings window above the dial.
+    fn level(&mut self) -> Layer {
+        if self.settings.is_open() { Layer::Top } else { Layer::Overlay }
+    }
+
+    /// The settings may have been opened or closed while the dial is on the screen.
+    fn change_level(&mut self) {
+        if self.surface.is_none() {
+            return;
+        }
+        let level = self.level();
+        if let Some(surface) = &mut self.surface
+            && surface.level != level
+        {
+            surface.level = level;
+            surface.layer.set_layer(level);
+            surface.layer.commit();
+        }
+    }
+
     /// Asks for a sheet. The dial follows when the desktop has told how large it is.
-    fn open(&self) -> anyhow::Result<Surface> {
+    fn open(&mut self) -> anyhow::Result<Surface> {
         let sheet = self.compositor.create_surface(&self.queue);
         let (on_sheet, dial) = self.subsurfaces.create_subsurface(sheet.clone(), &self.queue);
         // The sheet takes the mouse for the dial.
@@ -220,8 +256,8 @@ impl Overlay {
         on_sheet.set_desync();
         let viewport = self.viewporter.get_viewport(&sheet, &self.queue, Silent);
         let name = Some("odial-display");
-        let layer =
-            self.layers.create_layer_surface(&self.queue, sheet, Layer::Overlay, name, None);
+        let level = self.level();
+        let layer = self.layers.create_layer_surface(&self.queue, sheet, level, name, None);
         // As large as possible beside the panels.
         layer.set_anchor(Anchor::all());
         layer.set_size(0, 0);
@@ -230,12 +266,22 @@ impl Overlay {
         let scales = self.outputs.outputs().filter_map(|output| self.outputs.info(&output));
         // A good guess until the desktop tells the scale of the screen it chose.
         let scale = scales.map(|output| output.scale_factor).max().unwrap_or(1).max(1) as u32;
-        Ok(Surface { layer, viewport, dial, on_sheet, scale, area: None })
+        Ok(Surface {
+            layer,
+            viewport,
+            dial,
+            on_sheet,
+            level,
+            scale,
+            configured: self.configured,
+            area: None,
+        })
     }
 
-    /// Where the dial is on a sheet of this size.
-    fn place(&self, area: (i32, i32)) -> Place {
-        self.place.unwrap_or_else(|| Place::configured(&self.configured, area)).inside(area)
+    /// Where the dial is on its sheet. Unknown until the size of the sheet is.
+    fn place(&self) -> Option<Place> {
+        let surface = self.surface.as_ref()?;
+        Some(Place::choose(self.place, &surface.configured, surface.area?))
     }
 
     /// Puts the dial where it belongs and lets it take the mouse there.
@@ -247,8 +293,7 @@ impl Overlay {
 
     fn try_arrange(&mut self) -> anyhow::Result<()> {
         let Some(surface) = &self.surface else { return Ok(()) };
-        let Some(area) = surface.area else { return Ok(()) };
-        let place = self.place(area);
+        let Some(place) = self.place() else { return Ok(()) };
         // Everything beside the circle belongs to what is below.
         let circle = Region::new(&self.compositor)?;
         for [left, top, width, height] in strips() {
@@ -261,8 +306,7 @@ impl Overlay {
     }
 
     fn grab(&mut self, mouse: (f64, f64)) {
-        let area = self.surface.as_ref().and_then(|surface| surface.area);
-        self.drag = area.map(|area| Drag::new(mouse, self.place(area)));
+        self.drag = self.place().map(|place| Drag::new(mouse, place));
     }
 
     /// Moves the dial with the mouse while the button is down.
@@ -293,13 +337,8 @@ impl Overlay {
     }
 
     fn open_settings(&mut self) {
-        match self.settings.open() {
-            Ok(()) => {
-                self.hiding.hide(self.touches);
-                self.view = View::Off;
-                self.close();
-            }
-            Err(error) => eprintln!("odial-display: {error}"),
+        if let Err(error) = self.settings.open() {
+            eprintln!("odial-display: {error}");
         }
     }
 

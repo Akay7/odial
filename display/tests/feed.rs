@@ -24,7 +24,7 @@ async fn shown(profile: &str, updates: Vec<Update>) -> View {
     drop(sender);
     let user = nix::unistd::getuid().as_raw();
     tokio::time::timeout(Duration::from_secs(10), feed(path, user, 4, queue)).await.unwrap();
-    receiver.latest().unwrap().expect("nothing arrived").view
+    receiver.latest().unwrap().expect("nothing arrived")
 }
 
 fn functions(count: usize, title: impl Fn(usize) -> String) -> String {

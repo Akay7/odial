@@ -1,0 +1,18 @@
+#!/bin/sh
+# Unpacks what `run.sh` has packed, runs it, and tells the result over the second serial port.
+mkdir -p /run/odial-tests
+tar -xf /dev/vdb -C /run/odial-tests
+cd /run/odial-tests || exit 1
+timeout "$(cat limit)" ./inside/run.sh > /dev/ttyS1 2>&1
+status=$?
+if [ "$status" -eq 124 ]; then
+    echo "FAILED: the tests took longer than $(cat limit) s"
+    echo "PICTURE timeout"
+    sleep 2
+fi > /dev/ttyS1
+{
+    echo "=== journal"
+    journalctl --boot --no-pager --output=short-monotonic
+} > /dev/ttyS2 2>&1
+echo "exit $status" > /dev/ttyS1
+sync

@@ -1,8 +1,4 @@
-use odial_display::message::{Hiding, Message, Slice, View};
-
-fn parse(text: &[u8]) -> Option<View> {
-    odial_display::message::parse(text).map(|message| message.view)
-}
+use odial_display::message::{Slice, View, parse};
 
 fn slice(title: &str, icon: Option<&str>) -> Slice {
     Slice { title: Some(title.into()), icon: icon.map(Into::into) }
@@ -63,26 +59,10 @@ fn nonsense_is_not_understood() {
     }
 }
 
+/// An older odial still sends the number of touches.
 #[test]
-fn messages_carry_the_number_of_touches() {
-    let touches = |text: &str| odial_display::message::parse(text.as_bytes()).unwrap().touches;
-    assert_eq!(touches(r#"{"enabled":true,"title":"a","value":null,"unit":null,"touches":7}"#), 7);
-    assert_eq!(touches(r#"{"enabled":false}"#), 0);
-}
-
-#[test]
-fn after_a_click_only_a_touch_brings_the_dial_back() {
-    let message = |touches| Message { view: View::Pressed { title: None }, touches };
-    let off = Message { view: View::Off, touches: 0 };
-    let mut hiding = Hiding::default();
-    assert!(hiding.allows(&message(3)));
-    hiding.hide(3);
-    assert!(!hiding.allows(&message(3)), "the menu of another window");
-    assert!(!hiding.allows(&message(3)));
-    assert!(hiding.allows(&message(4)));
-    assert!(hiding.allows(&message(4)), "from now on as usual");
-    // odial counts from the start again after a restart, which it tells with `Off`.
-    hiding.hide(4);
-    assert!(hiding.allows(&off));
-    assert!(hiding.allows(&message(4)));
+fn additional_parts_do_not_matter() {
+    let text = br#"{"enabled":true,"title":"a","value":null,"unit":null,"touches":7}"#;
+    let expected = View::Function { title: "a".into(), value: None, unit: None };
+    assert_eq!(parse(text), Some(expected));
 }

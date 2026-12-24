@@ -1,0 +1,20 @@
+# The system in the virtual machine of the tests. `run.sh` turns it into a disk image.
+FROM registry.opensuse.org/opensuse/tumbleweed:latest
+LABEL odial-tests=system
+
+RUN zypper --non-interactive install --no-recommends \
+        kernel-default dracut e2fsprogs systemd udev util-linux-systemd dbus-1 polkit kbd \
+        kwin6 kdialog Mesa-dri libinput-udev xkeyboard-config \
+        dejavu-fonts fontconfig python313-base \
+    && zypper clean --all
+
+# The start of the machine needs the drivers of its disk.
+RUN version=$(ls /usr/lib/modules | sort -V | tail -n 1) \
+    && dracut --no-hostonly --no-hostonly-cmdline --force \
+        --omit "plymouth fips" --add-drivers "virtio_pci virtio_blk ext4" \
+        /boot/initrd-test "$version" \
+    && cp "/usr/lib/modules/$version/vmlinuz" /boot/vmlinuz-test
+
+RUN useradd --create-home first && useradd --create-home second && passwd --delete root
+COPY system/ /
+RUN systemctl enable odial-tests.service && systemctl set-default multi-user.target

@@ -8,6 +8,7 @@ use odial::config::{Config, Profile, Window};
 use odial::daemon::{self, Machine, Presence, Touches};
 use odial::dial::{Dial, Effect};
 use odial::log;
+use odial::setup::Setup;
 use odial::touch::{Point, Touch};
 use tokio::sync::watch;
 
@@ -37,12 +38,22 @@ struct Nothing;
 impl Machine for Nothing {
     fn use_profile(&mut self, _: &Arc<Profile>) {}
 
+    fn use_config(&mut self, _: &Config) {}
+
+    fn renew(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn arrive(&mut self) -> io::Result<()> {
         Ok(())
     }
 
     fn perform(&mut self, _: Effect) -> io::Result<()> {
         Ok(())
+    }
+
+    fn is_settings_open(&mut self) -> bool {
+        false
     }
 }
 
@@ -79,7 +90,8 @@ async fn log_of_a_touch(filter: &str, hide_touches: bool) -> String {
     let (_windows, window) = watch::channel(Window::default());
     let stop = std::future::pending();
     let mut touches = OneTouch(Some(touches));
-    daemon::operate(&config, dial, &mut touches, window, &mut AlwaysHere, &mut Nothing, stop)
+    let (_setups, setup) = watch::channel(Arc::new(Setup { config, layout }));
+    daemon::operate(setup, dial, &mut touches, window, &mut AlwaysHere, &mut Nothing, stop)
         .await
         .unwrap_err();
 

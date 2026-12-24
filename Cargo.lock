@@ -2201,6 +2201,7 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+ "signal-hook-registry",
  "skrifa 0.50.0",
  "smithay-client-toolkit 0.21.1",
  "tempfile",

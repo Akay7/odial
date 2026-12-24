@@ -10,6 +10,7 @@ use tracing::{debug, info, trace};
 
 use crate::config::{Config, Profile, Window};
 use crate::dial::{Dial, Effect};
+use crate::setup::Setup;
 use crate::touch::Touch;
 use crate::touchpad::TouchReader;
 
@@ -39,15 +40,22 @@ pub trait Machine {
     fn use_profile(&mut self, profile: &Arc<Profile>);
     /// The user has come to the screen. Nothing is performed before the first time.
     fn arrive(&mut self) -> io::Result<()>;
+    /// There is another configuration. The user may not be at the screen.
+    fn use_config(&mut self, config: &Config);
+    /// Called after `use_config` when the user is at the screen, unless they arrive just then.
+    fn renew(&mut self) -> io::Result<()>;
     fn perform(&mut self, effect: Effect) -> io::Result<()>;
+    /// Whether the user has a settings window open. The dial then stays, used or not.
+    fn is_settings_open(&mut self) -> bool;
 }
 
 /// Runs the dial while its user is at the screen. Touches belong to someone else when not.
 ///
+/// The dial starts with the current one of `setups` and uses later ones from when they come.
 /// Runs until `stop` is ready or something fails. Either way, the dial is switched off and the
 /// pointer released before this returns.
 pub async fn operate(
-    config: &Config,
+    mut setups: watch::Receiver<Arc<Setup>>,
     mut dial: Dial,
     touches: &mut impl Touches,
     mut windows: watch::Receiver<Window>,
@@ -56,11 +64,15 @@ pub async fn operate(
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
     tokio::pin!(stop);
-    let mut profile = Arc::new(config.profile_for(&windows.borrow_and_update()).clone());
+    // Not marked as seen: the caller may have prepared the dial and the machine with an older one.
+    let mut setup = setups.borrow().clone();
+    let mut profile = Arc::new(setup.config.profile_for(&windows.borrow_and_update()).clone());
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
     let mut here = false;
     let mut check = true;
+    let mut is_new = false;
+    let mut find_profile = false;
     let result = loop {
         // Ask before doing anything. The news that the user left can be late, above all when
         // odial was stopped for a while, which any user can do to their own programs.
@@ -72,8 +84,14 @@ pub async fn operate(
             match answer {
                 Ok(true) if !here => {
                     here = true;
+                    is_new = false;
                     info!("at the screen");
                     if let Err(error) = machine.arrive() {
+                        break Err(error);
+                    }
+                }
+                Ok(true) if std::mem::take(&mut is_new) => {
+                    if let Err(error) = machine.renew() {
                         break Err(error);
                     }
                 }
@@ -104,12 +122,17 @@ pub async fn operate(
         };
         tokio::select! {
             () = &mut stop => break Ok(()),
-            () = timer => effects = dial.tick(now()),
+            () = timer => {
+                let now = now();
+                stay_with_settings(&mut dial, machine, now);
+                effects = dial.tick(now);
+            }
             touches = touches.next() => match touches {
                 // They are still read, so that none are left for later.
                 Ok(_) if !here => {}
                 Ok(touches) => {
                     let now = now();
+                    stay_with_settings(&mut dial, machine, now);
                     touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
@@ -119,13 +142,22 @@ pub async fn operate(
                 Ok(()) => check = true,
                 Err(error) => break Err(error),
             },
-            Ok(()) = windows.changed() => {
-                let functions = config.profile_for(&windows.borrow_and_update()).clone();
-                if functions != *profile {
-                    profile = Arc::new(functions);
-                    machine.use_profile(&profile);
-                    effects = dial.set_profile(profile.clone());
-                }
+            Ok(()) = windows.changed() => find_profile = true,
+            Ok(()) = setups.changed() => {
+                setup = setups.borrow_and_update().clone();
+                machine.use_config(&setup.config);
+                effects = dial.configure(setup.config.settings.clone(), setup.layout);
+                is_new = true;
+                find_profile = true;
+                check = true;
+            }
+        }
+        if std::mem::take(&mut find_profile) {
+            let functions = setup.config.profile_for(&windows.borrow_and_update());
+            if *functions != *profile {
+                profile = Arc::new(functions.clone());
+                machine.use_profile(&profile);
+                effects.extend(dial.set_profile(profile.clone()));
             }
         }
     };
@@ -135,6 +167,13 @@ pub async fn operate(
         let _ = machine.perform(effect);
     }
     result
+}
+
+/// Lets the dial stay if it is only about to go because nobody uses it.
+fn stay_with_settings(dial: &mut Dial, machine: &mut impl Machine, now: std::time::Instant) {
+    if dial.is_unused(now) && machine.is_settings_open() {
+        dial.stay(now);
+    }
 }
 
 /// Whether an effect only gives something back, and so must happen even if the user has left.

@@ -1,6 +1,6 @@
 //! Opens the settings window.
 
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::{env, io};
@@ -13,7 +13,7 @@ pub struct Opener {
     program: PathBuf,
     /// Locked by every settings window while it is open, whoever opened it.
     lock: PathBuf,
-    /// The window that was opened last. It needs a moment until it has the lock.
+    /// The window that was opened last, in case there is no lock.
     window: Option<Child>,
 }
 
@@ -36,7 +36,10 @@ impl Opener {
         if self.is_open() {
             return Ok(());
         }
-        let window = Command::new(&self.program).stdin(Stdio::null()).spawn().map_err(|error| {
+        // The window gets the lock with its input, so that it counts as open from now on and
+        // until it ends. It takes one of its own, but that needs a moment.
+        let input = self.take_lock().map_or_else(|_| Stdio::null(), Stdio::from);
+        let window = Command::new(&self.program).stdin(input).spawn().map_err(|error| {
             let text = format!("cannot open the settings, {}: {error}", self.program.display());
             io::Error::new(error.kind(), text)
         })?;
@@ -46,12 +49,12 @@ impl Opener {
 
     pub fn is_open(&mut self) -> bool {
         let is_child = |window: &mut Child| matches!(window.try_wait(), Ok(None));
-        self.window.as_mut().is_some_and(is_child) || self.is_locked()
+        self.window.as_mut().is_some_and(is_child) || files::is_settings_open(&self.lock)
     }
 
-    fn is_locked(&self) -> bool {
-        // The lock is given back at the end, when the file is closed.
-        File::open(&self.lock)
-            .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    fn take_lock(&self) -> io::Result<File> {
+        let lock = File::create(&self.lock)?;
+        lock.lock_shared()?;
+        Ok(lock)
     }
 }

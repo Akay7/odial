@@ -75,3 +75,10 @@ One openSUSE package SHALL install all programs, the settings window with its en
 #### Scenario: Library without a licence text
 - **WHEN** a library in one of the programs comes without a licence text
 - **THEN** the package is not built
+
+### Requirement: Reloading the services
+The services of odial and its display SHALL support reloading, so that a user can apply an edited configuration file without restarting them.
+
+#### Scenario: Edited by hand
+- **WHEN** both services run and the user edits the file and runs `systemctl --user reload odial odial-display`
+- **THEN** both use the new configuration, and neither has been restarted

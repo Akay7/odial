@@ -8,11 +8,12 @@ StartLimitBurst=20
 
 [Service]
 ExecStart=/usr/local/bin/odial-display
+ExecReload=/bin/kill -USR1 $MAINPID
 Restart=on-failure
 RestartSec=3
 # Problems that only the user can fix, such as an invalid configuration
 RestartPreventExitStatus=2
-# Saving in the settings restarts the display, which may have opened them with a click.
+# A click on the dial opens the settings, which must not end with the display.
 KillMode=process
 OOMPolicy=continue
 NoNewPrivileges=yes

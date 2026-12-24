@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  schedule:
+    # For the system tests with the newest Tumbleweed. GitHub sends an email if they fail.
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
@@ -22,6 +25,47 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # The installed odial in a virtual machine, see tests/vm
+  system-tests:
+    runs-on: ubuntu-24.04
+    env:
+      ODIAL_VM_CACHE: /home/runner/odial-tests
+      ODIAL_VM_TIMEOUT: 600
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Allow the use of virtual machines
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 podman
+      # The last system that passed. The weekly run makes a new one, but also reads the old one:
+      # GitHub deletes what nobody reads for a week, and it is needed if the new one fails.
+      - id: stored
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.ODIAL_VM_CACHE }}
+          key: system-${{ hashFiles('tests/vm/Containerfile', 'tests/vm/system/**') }}-${{ github.run_id }}
+          restore-keys: system-${{ hashFiles('tests/vm/Containerfile', 'tests/vm/system/**') }}-
+      - run: tests/vm/run.sh ${{ github.event_name == 'schedule' && '--fresh' || '' }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: system-tests
+          path: target/vm
+      # Only a new one, and only here, after it has passed.
+      - if: github.event_name == 'schedule' || steps.stored.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.ODIAL_VM_CACHE }}
+          key: system-${{ hashFiles('tests/vm/Containerfile', 'tests/vm/system/**') }}-${{ github.run_id }}
 
   opensuse-package:
     runs-on: ubuntu-24.04

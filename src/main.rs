@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
-use evdev::uinput::VirtualDeviceBuilder;
 use nix::unistd::getuid;
 use odial::config::{Config, Profile, Window};
 use odial::daemon::{self, Machine};
@@ -20,6 +19,7 @@ use odial::log;
 use odial::output::{self, Output};
 use odial::privilege::with_granted_group;
 use odial::session::{self, ActiveUser};
+use odial::setup::{self, Setup, UnknownTouchpad};
 use odial::touchpad::{self, TouchReader, Touchpad};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
@@ -35,16 +35,12 @@ use zbus::connection::Builder;
 const EXIT_USER: u8 = 2;
 const EXIT_FAILURE: u8 = 1;
 
-const UINPUT: &str = "/dev/uinput";
-
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Enough to read a value and send the last message to the display.
 const DISPLAY_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 enum UserError {
-    #[error("the touchpad {0:04x}:{1:04x} is not known; describe it in the [layout] section")]
-    UnknownTouchpad(u16, u16),
     #[error(
         "may not open {}. An administrator has to set odial up once for this computer, see \
          \"Install\" in its README. Then start the installed program, not a copy of it", .0.display()
@@ -92,7 +88,7 @@ fn main() -> ExitCode {
         println!("The configuration is valid.");
         return ExitCode::SUCCESS;
     };
-    match devices.and_then(|devices| run(&config, devices, granted)) {
+    match devices.and_then(|devices| run(config, arguments.config.as_deref(), devices, granted)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("odial: {error:#}");
@@ -102,7 +98,7 @@ fn main() -> ExitCode {
 }
 
 fn exit_code(error: &anyhow::Error) -> u8 {
-    if error.is::<UserError>() { EXIT_USER } else { EXIT_FAILURE }
+    if error.is::<UserError>() || error.is::<UnknownTouchpad>() { EXIT_USER } else { EXIT_FAILURE }
 }
 
 fn cannot_open(path: &Path, error: io::Error, installed: bool) -> anyhow::Error {
@@ -119,7 +115,7 @@ fn cannot_open(path: &Path, error: io::Error, installed: bool) -> anyhow::Error 
 struct Devices {
     touchpad: Touchpad,
     events: io::Result<File>,
-    uinput: io::Result<VirtualDeviceBuilder<'static>>,
+    uinput: io::Result<File>,
     light: Option<io::Result<Light>>,
 }
 
@@ -136,13 +132,20 @@ impl Devices {
     }
 }
 
+/// `config` was read from the file `named`, or from the user's, and is read again on request.
 /// `installed` means that this program can open devices that the user's others cannot.
 #[tokio::main(flavor = "current_thread")]
-async fn run(config: &Config, devices: Devices, installed: bool) -> anyhow::Result<()> {
+async fn run(
+    config: Config,
+    named: Option<&Path>,
+    devices: Devices,
+    installed: bool,
+) -> anyhow::Result<()> {
     // First, so that a signal during the start also ends in a clean stop.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut hangup = signal(SignalKind::hangup())?;
+    let mut reload = signal(SignalKind::user_defined1())?;
     let stop = async {
         tokio::select! {
             _ = terminate.recv() => {}
@@ -154,14 +157,12 @@ async fn run(config: &Config, devices: Devices, installed: bool) -> anyhow::Resu
     let Devices { touchpad, events, uinput, light } = devices;
     // Otherwise any program could show odial a dial as large as the touchpad, and learn from
     // the dial's actions where the user touches it.
-    let Some(layout) = config.layout_for(touchpad.vendor, touchpad.product, installed) else {
-        bail!(UserError::UnknownTouchpad(touchpad.vendor, touchpad.product));
-    };
-    if config.layout.is_some_and(|configured| configured != layout) {
-        warn!("ignoring the [layout] section, because an installed odial knows this touchpad");
-    }
+    let known_first = installed;
+    let id = (touchpad.vendor, touchpad.product);
+    let setup = Setup::new(config, id, known_first)?;
     let events = events.map_err(|error| cannot_open(&touchpad.event, error, installed))?;
-    let uinput = uinput.map_err(|error| cannot_open(Path::new(UINPUT), error, installed))?;
+    let uinput =
+        uinput.map_err(|error| cannot_open(Path::new(output::UINPUT), error, installed))?;
     info!("using {} at {}", touchpad.name, touchpad.event.display());
 
     let user = getuid().as_raw();
@@ -194,24 +195,40 @@ async fn run(config: &Config, devices: Devices, installed: bool) -> anyhow::Resu
         let mut reader = TouchReader::new(events)
             .with_context(|| format!("cannot read {}", touchpad.event.display()))?;
         let (display, updates) = mpsc::unbounded_channel();
-        let feed =
-            display::feed(files::display_socket(), user, config.settings.menu_slices, updates);
+        let feed = display::feed(
+            files::display_socket(),
+            user,
+            setup.config.settings.menu_slices,
+            updates,
+        );
         let feed = tokio::spawn(feed);
         let light = usable_light(light);
-        let mut hardware =
-            Hardware { config, uinput: Some(uinput), output: None, light, pointer, display };
-
+        let config = setup.config.clone();
+        let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
-        let dial = Dial::new(config.settings.clone(), layout, reader.far_corner(), profile);
-        let gesture = if config.settings.swipe {
+        let output = Output::new(uinput);
+        let mut hardware = Hardware { config, output, light, pointer, display };
+
+        let gesture = if settings.swipe {
             "swipe from the corner icon or hold it"
         } else {
             "hold the corner icon"
         };
+        let dial = Dial::new(settings, setup.layout, reader.far_corner(), profile);
+        let (setups, current) = watch::channel(Arc::new(setup));
+        let reloading = async {
+            while reload.recv().await.is_some() {
+                setup::reload(&setups, Setup::load(named, id, known_first));
+            }
+            std::future::pending().await
+        };
         info!("ready; {gesture} to switch the dial on");
-        let result =
-            daemon::operate(config, dial, &mut reader, windows, &mut presence, &mut hardware, stop)
-                .await;
+        let result = tokio::select! {
+            result = daemon::operate(
+                current, dial, &mut reader, windows, &mut presence, &mut hardware, stop,
+            ) => result,
+            never = reloading => never,
+        };
         drop(hardware);
         let _ = timeout(DISPLAY_TIMEOUT, feed).await;
         result.context("the dial had to stop")
@@ -290,17 +307,15 @@ impl Desktop {
     }
 }
 
-struct Hardware<'a> {
-    config: &'a Config,
-    /// Until there is an `output`.
-    uinput: Option<VirtualDeviceBuilder<'static>>,
-    output: Option<Output>,
+struct Hardware {
+    config: Config,
+    output: Output,
     light: Option<Light>,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
 }
 
-impl Hardware<'_> {
+impl Hardware {
     fn switch_light(&mut self, on: bool) {
         if let Some(light) = &self.light
             && let Err(error) = light.set(on)
@@ -316,20 +331,27 @@ impl Hardware<'_> {
     }
 }
 
-impl Machine for Hardware<'_> {
+impl Machine for Hardware {
     fn use_profile(&mut self, profile: &Arc<Profile>) {
         self.show(Update::Profile(profile.clone()));
     }
 
     fn arrive(&mut self) -> io::Result<()> {
         // Not earlier, because the new device also shows up for whoever is at the screen.
-        if let Some(uinput) = self.uinput.take() {
-            self.output = Some(Output::new(uinput, self.config)?);
-        }
+        self.output.offer(&self.config)?;
         // They may still be on from a run that was killed.
         self.switch_light(false);
         self.show(Update::Switch(false));
         Ok(())
+    }
+
+    fn use_config(&mut self, config: &Config) {
+        self.config = config.clone();
+        self.show(Update::MenuSlices(config.settings.menu_slices));
+    }
+
+    fn renew(&mut self) -> io::Result<()> {
+        self.output.offer(&self.config)
     }
 
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
@@ -344,14 +366,14 @@ impl Machine for Hardware<'_> {
                     pointer.send_replace(hold);
                 }
             }
-            Effect::Run(action) => {
-                if let Some(output) = &mut self.output {
-                    output.perform(&action)?;
-                }
-            }
+            Effect::Run(action) => self.output.perform(&action)?,
             Effect::Feedback(feedback) => self.show(Update::Feedback(feedback)),
         }
         Ok(())
+    }
+
+    fn is_settings_open(&mut self) -> bool {
+        files::is_settings_open(&files::settings_lock())
     }
 }
 
@@ -366,8 +388,8 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("event13") && message.contains("administrator"), "{message}");
         assert_eq!(exit_code(&error), 2);
-        assert_eq!(exit_code(&cannot_open(Path::new(UINPUT), denied(), true)), 1);
+        assert_eq!(exit_code(&cannot_open(Path::new(output::UINPUT), denied(), true)), 1);
         let gone = io::Error::from(io::ErrorKind::NotFound);
-        assert_eq!(exit_code(&cannot_open(Path::new(UINPUT), gone, false)), 1);
+        assert_eq!(exit_code(&cannot_open(Path::new(output::UINPUT), gone, false)), 1);
     }
 }

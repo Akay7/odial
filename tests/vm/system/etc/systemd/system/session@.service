@@ -1,0 +1,17 @@
+[Unit]
+Description=Login session on terminal %i
+Conflicts=getty@tty%i.service
+After=getty@tty%i.service
+
+[Service]
+# Which user, comes from a file that the tests write.
+ExecStart=/usr/local/lib/odial-tests/session
+PAMName=login
+TTYPath=/dev/tty%i
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty-fail
+StandardOutput=journal
+UtmpIdentifier=tty%i
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE XDG_SESSION_CLASS=user

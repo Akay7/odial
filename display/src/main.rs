@@ -7,6 +7,7 @@ use clap::Parser;
 use odial::files;
 use odial_display::overlay::{self, NoOverlays};
 use odial_display::receiver::Receiver;
+use odial_display::reload::Requests;
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
@@ -25,7 +26,10 @@ struct Arguments {
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
-    let config = match files::load_config(arguments.config.as_deref()) {
+    // First, so that a request during the start is not missed.
+    let requests = Requests::listen();
+    let load = move || files::load_config(arguments.config.as_deref());
+    let config = match load() {
         Ok(config) => config,
         Err(error) => {
             eprintln!("odial-display: {error:#}");
@@ -35,7 +39,10 @@ fn main() -> ExitCode {
     let path = arguments.socket.unwrap_or_else(files::display_socket);
     let shown = Receiver::bind(&path)
         .with_context(|| format!("cannot listen on {}; is it already running?", path.display()))
-        .and_then(|receiver| overlay::run(receiver, config.display));
+        .and_then(|receiver| {
+            let requests = requests.context("cannot listen to signals")?;
+            overlay::run(receiver, config.display, requests, load)
+        });
     match shown {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

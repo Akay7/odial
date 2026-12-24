@@ -70,7 +70,7 @@ pub enum Message {
     Done,
     Cancel,
     Save,
-    /// Whether odial has been restarted, or why that failed.
+    /// Whether odial uses what was saved, or why that failed.
     Applied(Result<bool, String>),
     /// Keys released from now on are not reported.
     FocusLost,
@@ -177,7 +177,7 @@ impl Window {
                     Ok(false) => "Saved. odial does not run as a service, so start it again to \
                                   use the changes."
                         .into(),
-                    Err(error) => format!("Saved, but odial could not be restarted: {error}"),
+                    Err(error) => format!("Saved, but odial does not use it yet: {error}"),
                 });
                 return None;
             }
