@@ -2,7 +2,7 @@
 
 use iced::theme::Palette;
 use iced::widget::{button, container, pick_list, radio, rule, text_input, toggler};
-use iced::{Border, Color, Theme, border, overlay};
+use iced::{Border, Color, Shadow, Theme, Vector, border, overlay};
 use odial::scheme::{Rgb, Scheme};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -12,6 +12,7 @@ pub struct Colours {
     /// Behind lists and in text fields.
     pub view: Color,
     pub button: Color,
+    pub button_text: Color,
     pub text: Color,
     pub quiet_text: Color,
     pub selection: Color,
@@ -37,6 +38,7 @@ impl Colours {
             window: colour(scheme.window),
             view: colour(scheme.view),
             button: colour(scheme.button),
+            button_text: colour(scheme.button_text),
             text: colour(scheme.text),
             quiet_text: colour(scheme.quiet_text),
             selection: colour(scheme.selection),
@@ -77,7 +79,7 @@ impl Colours {
         let opacity = if status == button::Status::Disabled { 0.4 } else { 1.0 };
         button::Style {
             background: Some(background.into()),
-            text_color: self.text.scale_alpha(opacity),
+            text_color: self.button_text.scale_alpha(opacity),
             border: self.border(edge.scale_alpha(opacity)),
             ..Default::default()
         }
@@ -94,11 +96,6 @@ impl Colours {
             },
             button::Status::Pressed | button::Status::Disabled => normal,
         }
-    }
-
-    /// For what takes something away.
-    pub fn negative_button(&self, status: button::Status) -> button::Style {
-        button::Style { text_color: self.negative, ..self.button(status) }
     }
 
     /// For an entry in a list.
@@ -135,6 +132,21 @@ impl Colours {
         container::background(self.view).border(self.border(self.line()))
     }
 
+    /// A dialog above the page, like those of Breeze.
+    pub fn dialog(&self) -> container::Style {
+        let shadow = Shadow {
+            color: Color::BLACK.scale_alpha(0.3),
+            offset: Vector::new(0.0, 1.0),
+            blur_radius: 2.0 * RADIUS,
+        };
+        self.view().shadow(shadow)
+    }
+
+    /// Over the page behind a dialog.
+    pub fn shade(&self) -> container::Style {
+        container::background(Color::BLACK.scale_alpha(0.3))
+    }
+
     pub fn rule(&self) -> rule::Style {
         rule::Style {
             color: self.line(),
@@ -165,9 +177,9 @@ impl Colours {
             pick_list::Status::Hovered | pick_list::Status::Opened { .. } => self.focus,
         };
         pick_list::Style {
-            text_color: self.text,
+            text_color: self.button_text,
             placeholder_color: self.quiet_text,
-            handle_color: self.text,
+            handle_color: self.button_text,
             background: self.button.into(),
             border: self.border(edge),
         }

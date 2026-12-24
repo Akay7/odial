@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use odial::config::Window;
+use odial::config::{Active, Config, Menu, Window};
 use odial::kde::{self, PointerHold};
+use odial::preview::{self, Draft, Preview};
+use odial::setup::Setup;
 use tempfile::TempDir;
 use tokio::sync::watch;
 use zbus::connection::Builder;
@@ -79,11 +81,19 @@ impl Scripting {
     }
 }
 
+/// With a menu for Kate.
+fn setups() -> watch::Receiver<Arc<Setup>> {
+    let config = "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"Undo\"\nclockwise = { scroll = 1 }\n";
+    let setup = Setup::new(Config::parse(config).unwrap(), (0x2808, 0x0357), true);
+    watch::channel(Arc::new(setup.unwrap())).1
+}
+
 struct Rig {
     kwin: Shared,
     odial: Connection,
     server: Connection,
-    windows: watch::Receiver<Window>,
+    windows: watch::Receiver<Active>,
+    previews: watch::Receiver<Option<Preview>>,
     dir: TempDir,
 }
 
@@ -99,9 +109,10 @@ impl Rig {
             .serve_at("/org/kde/KWin/InputDevice/event13", Device(kwin.clone()))
             .serve_at("/Scripting", Scripting(kwin.clone()))
             .build();
-        let client = kde::connect(Builder::unix_stream(b).p2p());
-        let (server, (odial, windows)) = tokio::try_join!(server, client).unwrap();
-        Self { kwin, odial, server, windows, dir: tempfile::tempdir().unwrap() }
+        let client = kde::connect(Builder::unix_stream(b).p2p(), setups());
+        let (server, (odial, reports)) = tokio::try_join!(server, client).unwrap();
+        let kde::Reports { windows, previews } = reports;
+        Self { kwin, odial, server, windows, previews, dir: tempfile::tempdir().unwrap() }
     }
 
     fn marker(&self) -> PathBuf {
@@ -149,7 +160,7 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 async fn the_reported_window_is_available() {
     let rig = Rig::new().await;
     rig.report("notes.txt", &std::process::id().to_string(), "org.kde.kate").await;
-    let window = rig.windows.borrow().clone();
+    let window = rig.windows.borrow().window.clone();
     let executable = std::env::current_exe().unwrap().display().to_string();
     let expected = Window { class: "org.kde.kate".into(), executable, title: "notes.txt".into() };
     assert_eq!(window, expected);
@@ -161,10 +172,10 @@ async fn missing_window_details_are_empty() {
     for pid in ["0", "-1", "4294967295", "", "../self"] {
         rig.report("t", pid, "c").await;
         let expected = Window { class: "c".into(), title: "t".into(), ..Default::default() };
-        assert_eq!(*rig.windows.borrow(), expected, "pid {pid:?}");
+        assert_eq!(rig.windows.borrow().window, expected, "pid {pid:?}");
     }
     rig.report("", "0", "").await;
-    assert_eq!(*rig.windows.borrow(), Window::default());
+    assert_eq!(rig.windows.borrow().window, Window::default());
 }
 
 #[tokio::test]
@@ -191,16 +202,18 @@ async fn a_refused_script_is_an_error() {
 async fn the_settings_window_does_not_count_as_the_active_one() {
     let rig = Rig::new().await;
     rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
-    assert_eq!(*rig.windows.borrow(), Window::default(), "nothing was active before");
+    assert_eq!(rig.windows.borrow().window, Window::default(), "nothing was active before");
+    assert!(rig.windows.borrow().is_settings);
 
     rig.report("Start page", "0", "firefox").await;
-    let firefox = rig.windows.borrow().clone();
+    let firefox = rig.windows.borrow().window.clone();
+    assert!(!rig.windows.borrow().is_settings);
     rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
-    assert_eq!(*rig.windows.borrow(), firefox);
+    assert_eq!(*rig.windows.borrow(), Active { window: firefox, is_settings: true });
 
     rig.report("Picture", "0", "gimp").await;
     rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
-    assert_eq!(rig.windows.borrow().class, "gimp");
+    assert_eq!(rig.windows.borrow().window.class, "gimp");
 }
 
 #[tokio::test]
@@ -216,6 +229,235 @@ async fn the_script_has_the_parts_that_raise_the_settings() {
         assert!(script.contains(part), "{part}");
     }
     assert_eq!(kde::SETTINGS_WINDOW, "odial-settings");
+}
+
+#[tokio::test]
+async fn a_script_raises_the_settings_and_is_removed() {
+    let rig = Rig::new().await;
+    let (a, b) = UnixStream::pair().unwrap();
+    let kwin = Builder::unix_stream(a).server(Guid::generate()).p2p();
+    let kwin = kwin.serve_at("/Scripting", Scripting(rig.kwin.clone())).build();
+    let path = rig.dir.path().join("raise.js");
+    let raise = kde::raise_settings(Builder::unix_stream(b).p2p(), &path);
+    let (_kwin, ()) = tokio::try_join!(kwin, raise).unwrap();
+    let name = "odial-raise-settings";
+    let unload = format!("unload {name}");
+    assert_eq!(rig.log(), [unload.clone(), format!("load {name}"), "start".into(), unload]);
+    let script = rig.kwin.lock().unwrap().script.clone();
+    for part in ["=== \"odial-settings\"", "minimized = false", "workspace.activeWindow ="] {
+        assert!(script.contains(part), "{part}");
+    }
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn the_menu_is_only_changed_with_a_window_that_was_raised() {
+    struct Odial(Shared, bool);
+    #[interface(name = "org.odial.Settings")]
+    impl Odial {
+        fn is_active(&self) -> bool {
+            self.1
+        }
+        fn recall(&self) {
+            self.0.lock().unwrap().log.push("recall".into());
+        }
+    }
+
+    // Whether the settings are in front already, and whether KWin takes the script.
+    for (is_active, refuse_script, is_recalled) in
+        [(false, false, true), (true, false, false), (false, true, false)]
+    {
+        let rig = Rig::new().await;
+        rig.kwin.lock().unwrap().refuse_script = refuse_script;
+        let (a, b) = UnixStream::pair().unwrap();
+        let bus = Builder::unix_stream(a).server(Guid::generate()).p2p();
+        let bus = bus.serve_at("/Scripting", Scripting(rig.kwin.clone()));
+        let bus = bus.serve_at("/org/odial/Settings", Odial(rig.kwin.clone(), is_active));
+        let bus = tokio::spawn(bus.build());
+        let path = rig.dir.path().join("raise.js");
+        let raised = kde::raise_settings(Builder::unix_stream(b).p2p(), &path).await;
+        assert_eq!(raised.is_err(), refuse_script);
+        let _bus = bus.await.unwrap().unwrap();
+        let log = rig.log();
+        assert_eq!(log.contains(&"recall".into()), is_recalled, "{log:?}");
+    }
+}
+
+#[tokio::test]
+async fn odial_tells_whether_the_settings_are_in_front() {
+    let rig = Rig::new().await;
+    for (class, expected) in [("gimp", false), (kde::SETTINGS_WINDOW, true)] {
+        rig.report("", "0", class).await;
+        let (path, name) = ("/org/odial/Settings", Some("org.odial.Settings"));
+        let answer = rig.server.call_method(None::<&str>, path, name, "IsActive", &()).await;
+        assert_eq!(answer.unwrap().body().deserialize::<bool>().unwrap(), expected);
+    }
+}
+
+// Settings window
+
+const NEW: &str = "[[default.function]]\ntitle = \"New\"\nclockwise = { scroll = 1 }\n";
+
+impl Rig {
+    async fn show(&self, text: &str, menu: i32) -> zbus::Result<Message> {
+        let path = "/org/odial/Settings";
+        let name = Some("org.odial.Settings");
+        let body = (text, menu);
+        let call = self.server.call_method(None::<&str>, path, name, "Show", &body);
+        tokio::time::timeout(Duration::from_secs(5), call).await.expect("no answer")
+    }
+
+    /// As from a program with this name on the bus.
+    async fn show_as(&self, sender: &str, text: &str) {
+        let message = Message::method_call("/org/odial/Settings", "Show");
+        let message = message.interface("org.odial.Settings").sender(sender);
+        self.server.send(&message.build(&(text, 0)).unwrap()).await.unwrap();
+    }
+
+    async fn leaves(&self, name: &str) {
+        let signal =
+            Message::signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
+                .sender("org.freedesktop.DBus")
+                .build(&(name, name, ""))
+                .unwrap();
+        self.server.send(&signal).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_preview_that_cannot_be_used_changes_nothing() {
+    let rig = Rig::new().await;
+    rig.show(NEW, 3).await.unwrap();
+    let config = Some(Config::parse(NEW).unwrap());
+    let expected = Some(Preview { config, menu: Menu::App(3) });
+    assert_eq!(*rig.previews.borrow(), expected);
+    let error = rig.show("[[app]]\nmatch = [\"x\"]\n", 0).await.unwrap_err().to_string();
+    assert!(error.contains("functions"), "{error}");
+    assert_eq!(*rig.previews.borrow(), expected);
+    rig.show("", -1).await.unwrap();
+    assert_eq!(*rig.previews.borrow(), Some(Preview { config: None, menu: Menu::Others }));
+}
+
+#[tokio::test]
+async fn a_preview_ends_with_its_window() {
+    let rig = Rig::new().await;
+    let menus = || rig.previews.borrow().as_ref().map(|preview| preview.config.is_some());
+    rig.show_as(":1.7", NEW).await;
+    eventually("the preview", || menus() == Some(true)).await;
+    rig.show_as(":1.8", "").await;
+    eventually("that of another window", || menus() == Some(false)).await;
+    // Until odial listens for it.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.leaves(":1.7").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(menus(), Some(false), "the other one is still open");
+    rig.leaves(":1.8").await;
+    eventually("no preview", || menus().is_none()).await;
+}
+
+#[tokio::test]
+async fn the_window_learns_the_menu_and_sends_its_drafts() {
+    let desktop = Rig::new().await;
+    desktop.report("notes.txt", "0", "org.kde.kate").await;
+    desktop.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+    let (a, b) = UnixStream::pair().unwrap();
+    let odial = Builder::unix_stream(a).server(Guid::generate()).p2p();
+    let (odial, previews) = preview::serve(odial, setups(), desktop.windows.clone());
+    let (drafts, receiver) = watch::channel(None);
+    let opened = Arc::new(Mutex::new(None));
+    let tell = opened.clone();
+    let (recall, mut recalled) = tokio::sync::mpsc::unbounded_channel();
+    let window = preview::send(
+        Builder::unix_stream(b).p2p(),
+        move |menu| *tell.lock().unwrap() = Some(menu),
+        move |menu| recall.send(menu).unwrap(),
+        receiver,
+    );
+    let window = tokio::spawn(window);
+    let odial = odial.build().await.unwrap();
+    eventually("the menu", || *opened.lock().unwrap() == Some(Menu::App(0))).await;
+    assert!(previews.borrow().is_none());
+    drafts.send_replace(Some(Draft { text: Some("[mistake".into()), menu: Menu::Others }));
+    drafts.send_replace(Some(Draft { text: Some(NEW.into()), menu: Menu::App(0) }));
+    let config = Some(Config::parse(NEW).unwrap());
+    let expected = Some(Preview { config, menu: Menu::App(0) });
+    eventually("the preview", || *previews.borrow() == expected).await;
+    drafts.send_replace(Some(Draft { text: Some(String::new()), menu: Menu::Others }));
+    let empty = Some(Preview { config: Some(Config::parse("").unwrap()), menu: Menu::Others });
+    eventually("no menus at all", || *previews.borrow() == empty).await;
+    drafts.send_replace(Some(Draft { text: None, menu: Menu::Others }));
+    let file = Some(Preview { config: None, menu: Menu::Others });
+    eventually("the file", || *previews.borrow() == file).await;
+    let (path, name) = ("/org/odial/Settings", "org.odial.Settings");
+    for (number, menu) in [(-1, Menu::Others), (0, Menu::App(0))] {
+        odial.emit_signal(None::<&str>, path, name, "Recalled", &(number,)).await.unwrap();
+        assert_eq!(recalled.recv().await, Some(menu));
+    }
+    drop(drafts);
+    window.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn odial_tells_the_window_the_current_menu_when_asked() {
+    use futures_util::StreamExt;
+
+    let rig = Rig::new().await;
+    let mut messages = zbus::MessageStream::from(&rig.server);
+    let (path, name) = ("/org/odial/Settings", Some("org.odial.Settings"));
+    for (class, menu) in [("org.kde.kate", 0), ("gimp", -1)] {
+        rig.report("", "0", class).await;
+        rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+        rig.server.call_method(None::<&str>, path, name, "Recall", &()).await.unwrap();
+        let told = async {
+            loop {
+                let message = messages.next().await.unwrap().unwrap();
+                if message.header().member().is_some_and(|member| member == "Recalled") {
+                    return message.body().deserialize::<i32>().unwrap();
+                }
+            }
+        };
+        let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+        assert_eq!(told.expect("nothing was told"), menu, "{class}");
+    }
+}
+
+#[tokio::test]
+async fn an_odial_that_starts_later_gets_the_draft() {
+    struct Odial(Arc<Mutex<Vec<String>>>);
+    #[interface(name = "org.odial.Settings")]
+    impl Odial {
+        fn show(&self, text: &str, menu: i32) {
+            self.0.lock().unwrap().push(format!("{} {menu}", text.trim()));
+        }
+    }
+
+    let (a, b) = UnixStream::pair().unwrap();
+    // With another object, so that it answers calls to missing ones, like a bus.
+    let server = Builder::unix_stream(a).server(Guid::generate()).p2p();
+    let server = server.serve_at("/Scripting", Scripting(Shared::default())).build();
+    let draft = Draft { text: Some("draft".into()), menu: Menu::App(2) };
+    let (_drafts, receiver) = watch::channel(Some(draft));
+    let (opened, menu) = tokio::sync::oneshot::channel();
+    let tell = move |menu| opened.send(menu).unwrap();
+    tokio::spawn(preview::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
+    let server = server.await.unwrap();
+    let waited = tokio::time::timeout(Duration::from_secs(1), menu).await;
+    assert!(waited.expect("the window waits in vain").is_err());
+
+    // Until the first draft has been sent in vain.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    server.object_server().at("/org/odial/Settings", Odial(log.clone())).await.unwrap();
+    for count in 1..=2 {
+        let signal =
+            Message::signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
+                .sender("org.freedesktop.DBus")
+                .build(&(kde::BUS_NAME, "", ":1.9"))
+                .unwrap();
+        server.send(&signal).await.unwrap();
+        eventually("the draft", || log.lock().unwrap().len() == count).await;
+    }
+    assert_eq!(*log.lock().unwrap(), ["draft 2", "draft 2"]);
 }
 
 // Holding the pointer
@@ -319,7 +561,7 @@ async fn a_silent_kwin_is_an_error_and_not_a_hang() {
     let (a, b) = UnixStream::pair().unwrap();
     let silent = Builder::unix_stream(a).server(Guid::generate()).p2p().build();
     let (_silent, (odial, _)) =
-        tokio::try_join!(silent, kde::connect(Builder::unix_stream(b).p2p())).unwrap();
+        tokio::try_join!(silent, kde::connect(Builder::unix_stream(b).p2p(), setups())).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut hold = PointerHold::new(&odial, Path::new(EVENT), dir.path().join("m")).await.unwrap();
     let result = tokio::time::timeout(Duration::from_secs(10), hold.set(true)).await;

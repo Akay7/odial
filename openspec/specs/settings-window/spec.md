@@ -7,15 +7,15 @@ Lets users set up the dial menu of each application without editing a file.
 ## Requirements
 
 ### Requirement: Applications
-The window SHALL list the applications that have their own menu, after an entry for all other applications. It SHALL let the user add one from the installed programs, with a search, and remove one. An application SHALL be shown with its name, or with its pattern if no installed program fits.
+The window SHALL list the applications that have their own menu, after an entry for all other applications. It SHALL let the user add several from the installed programs, with a search, and remove one. An application SHALL be shown with its name, or with its pattern if no installed program fits.
 
 #### Scenario: Add
 - **WHEN** the user adds a program that has no layout
-- **THEN** it appears in the list without functions, and the functions added next belong to it
+- **THEN** it appears in the list without functions, and the search stays open
 
 #### Scenario: Already there
-- **WHEN** the user adds an application that already has a menu
-- **THEN** the existing entry is chosen, which is the one that odial would use, and its functions stay as they are
+- **WHEN** an application in the search already has a menu
+- **THEN** it is marked as added and cannot be added again
 
 #### Scenario: Remove
 - **WHEN** the user removes an application
@@ -194,3 +194,130 @@ The page for the dial on the screen SHALL let the user choose one of the styles 
 #### Scenario: Small dial in any style
 - **WHEN** the user chooses Dusk and then Compact
 - **THEN** the dial is small and still looks like Dusk
+
+### Requirement: Opening on the current app
+The window SHALL open on the menu that the dial has for the window that was used last. It SHALL open on the menu for all other applications if that window has no menu of its own or is not known.
+
+#### Scenario: From Firefox
+- **WHEN** Firefox has a menu of its own and the user opens the settings while working in it
+- **THEN** the window shows the menu for Firefox
+
+#### Scenario: No menu of its own
+- **WHEN** the user opens the settings from an app without a menu of its own
+- **THEN** the window shows the menu for all other apps
+
+#### Scenario: odial does not run
+- **WHEN** odial does not run or does not answer within half a second
+- **THEN** the window opens on the menu for all other apps
+
+### Requirement: Preview on the dial
+The window SHALL give odial the chosen menu and all changes to menus at once, before they are saved. Groups and applications without functions SHALL be left out of that, and a state that odial would still refuse SHALL NOT replace the one before. Nothing of this SHALL be written to the file before the user saves.
+
+#### Scenario: Function moved
+- **WHEN** the dial is on the screen and the user moves a function up without saving
+- **THEN** the dial shows the new order, and the file has the old one
+
+#### Scenario: New group
+- **WHEN** the user adds a group that has no functions yet
+- **THEN** the dial keeps the menu without it, and shows the group after its first function is added
+
+#### Scenario: odial restarted
+- **WHEN** odial restarts while the window has changes that are not saved
+- **THEN** the dial has them again without another change
+
+#### Scenario: Closing without saving
+- **WHEN** the user closes the window without saving
+- **THEN** the dial has the menus of the file again
+
+### Requirement: Menu after a click on the dial
+When a click on the dial brings the open window to the front, the window SHALL change to the menu that it would open on now. If it already has that menu, it SHALL stay as it is, for example with an open group. Changes that are not saved SHALL stay in it.
+
+#### Scenario: Another app
+- **WHEN** the window shows the menu for Firefox, and the user changes to GIMP, which has a menu of its own, and clicks on the dial
+- **THEN** the window is in front and shows the menu for GIMP
+
+#### Scenario: Without a click on the dial
+- **WHEN** the user changes to GIMP and back to the window, for example with the task bar
+- **THEN** the window still shows the menu for Firefox
+
+### Requirement: Clicks on the dial that leave the menu alone
+A click while the window is the active one already SHALL NOT change its menu, and neither SHALL one on a desktop where it cannot be brought to the front. While the form for a function or a group's name is open, or a wrong time is entered, the window SHALL stay where it is and say what to finish first.
+
+#### Scenario: Window already in front
+- **WHEN** the user has chosen another menu in the window, which is the active one, and clicks on the dial
+- **THEN** the window keeps that menu
+
+#### Scenario: Function being entered
+- **WHEN** the user is entering a function for Firefox, changes to GIMP and clicks on the dial
+- **THEN** the window still shows what was entered
+
+### Requirement: Showing what is not saved
+The window SHALL mark every menu in the list that differs from the file, and the tab for the apps while there is one. In an open menu it SHALL mark the functions that are new or changed. The functions of a group SHALL be compared with those of the group with the same title in the file, or at the same place if the group has got another title. Marks SHALL go when the changes are saved or undone.
+
+#### Scenario: Changed function
+- **WHEN** the user changes a function in the menu for Firefox
+- **THEN** Firefox and this function are marked, and "Not saved: Firefox" is beside the button
+
+#### Scenario: Function moved or deleted
+- **WHEN** the user only moves or deletes a function
+- **THEN** the menu is marked, but none of its functions
+
+#### Scenario: Same function in a group
+- **WHEN** the user adds "Volume" to a group, and the menu itself has "Volume" already
+- **THEN** the one in the group is marked
+
+#### Scenario: Page for the dial
+- **WHEN** a menu is not saved and the user is on the page for the dial on the screen
+- **THEN** the mark at the tab for the apps can be seen there
+
+#### Scenario: Saved
+- **WHEN** the user saves
+- **THEN** no marks are left
+
+### Requirement: Naming what is not saved
+Beside the button for saving, the window SHALL name the changed menus and the apps that were removed, unless there is something else to say. If there are more than three, it SHALL name three and say how many more there are.
+
+#### Scenario: App removed
+- **WHEN** the user removes Firefox
+- **THEN** the window names Firefox as removed and not saved
+
+#### Scenario: Many apps
+- **WHEN** the menus of five apps are not saved
+- **THEN** three of them are named, followed by "and 2 more"
+
+### Requirement: Searching for applications
+The search SHALL keep its text, its scroll position and its choice of programs as long as the window is open, also while the user is on another page. The field for the text SHALL stay visible while the list is scrolled. The user SHALL be able to limit the list to the programs that have a layout. A list that changes because of another text or choice SHALL start at its top.
+
+#### Scenario: Back in the search
+- **WHEN** the user searches, scrolls, adds an app, opens it and chooses to add another app
+- **THEN** the search has the same text and the same position as before
+
+#### Scenario: Only ready-made menus
+- **WHEN** the user limits the list to apps with a ready-made menu
+- **THEN** Firefox is in it, and a program without a layout is not
+
+### Requirement: Asking before closing
+When the user closes the window with changes that are not saved, or while something has been entered in a form, the window SHALL ask in a dialog above its page whether to save the changes, discard them or cancel. Nothing else in the window SHALL react until the user has chosen. Enter SHALL save, and Escape SHALL cancel.
+
+#### Scenario: Save
+- **WHEN** the user chooses to save
+- **THEN** the changes are saved, with those in an open form, odial uses them if it runs as a service, and the window closes
+
+#### Scenario: Cannot be saved
+- **WHEN** the user chooses to save, and something is missing in the form, or odial would refuse the configuration
+- **THEN** the window stays open, with everything that was entered, and says why
+
+#### Scenario: Discard
+- **WHEN** the user chooses to discard the changes
+- **THEN** the window closes, and the file stays as it was
+
+#### Scenario: Cancel
+- **WHEN** the user cancels
+- **THEN** everything that was entered is still there, and a shortcut that was being recorded can be recorded again
+
+### Requirement: Colour of buttons
+The text of a button SHALL have the colour of the desktop for buttons, also if the button takes something away, as in the programs of KDE.
+
+#### Scenario: Remove an app
+- **WHEN** a menu of an app is open
+- **THEN** "Remove app" looks like the other buttons

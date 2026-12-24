@@ -6,11 +6,12 @@ use std::path::PathBuf;
 
 use iced::keyboard::key::Physical;
 use iced::widget::{
-    Column, Row, button, column, container, pick_list, radio, row, rule, scrollable, space, text,
-    text_input, toggler,
+    Column, Row, button, column, container, mouse_area, opaque, pick_list, radio, row, rule,
+    scrollable, space, stack, text, text_input, toggler,
 };
-use iced::{Center, Element, Fill, Theme, theme};
-use odial::config::{HIDE_AFTER, Size, Style};
+use iced::{Center, Element, Fill, Theme, padding, theme};
+use odial::config::{self, HIDE_AFTER, Size, Style};
+use odial::preview;
 
 use crate::applications::{Application, recognise};
 use crate::colours::Colours;
@@ -39,6 +40,10 @@ pub enum Effect {
     /// Make odial use the saved file.
     Apply,
     Close,
+    /// Keys must not reach any field.
+    Unfocus,
+    /// Move `SEARCH_LIST` to this position.
+    Scroll(f32),
 }
 
 #[derive(Debug, Clone)]
@@ -53,8 +58,14 @@ pub enum Message {
     LeaveScreen(bool),
     /// After how long, as it was entered.
     Seconds(String),
+    /// The user has clicked on the dial while this was the menu for their app.
+    Recalled(config::Menu),
     AddApp,
     Search(String),
+    /// Whether to list only the programs that have a layout.
+    OnlyReadyMade(bool),
+    /// The position of the list.
+    Scrolled(f32),
     /// By its place in the list of installed programs.
     PickApp(usize),
     RemoveApp(usize),
@@ -85,8 +96,9 @@ pub enum Message {
     /// Keys released from now on are not reported.
     FocusLost,
     CloseRequested,
-    KeepEditing,
+    SaveAndClose,
     CloseWithoutSaving,
+    KeepEditing,
     /// Light or dark, on a desktop without KDE's colours.
     Mode(theme::Mode),
 }
@@ -98,18 +110,43 @@ pub struct Window {
     /// Missing if odial cannot read the file.
     document: Option<Document>,
     programs: Vec<Application>,
+    /// Which of the programs have a layout.
+    ready_made: Vec<bool>,
+    search: Search,
     menu: Menu,
     page: Page,
     notice: Option<String>,
+    /// Whether the window asks what to do with the changes.
+    is_asking: bool,
+    /// Whether to close as soon as odial has read what was saved.
     is_closing: bool,
+    /// How often `Effect::Apply` has not been answered yet.
+    applying: usize,
+    /// Saved menus that odial may not have read yet.
+    unread: Option<String>,
+    /// The apps in the last draft, which odial means by their places.
+    drafted: Vec<App>,
     colours: Colours,
+}
+
+/// Stays when the user leaves the page.
+#[derive(Default)]
+struct Search {
+    text: String,
+    only_ready_made: bool,
+    position: f32,
+}
+
+impl Search {
+    /// The list is another one now, so it starts at its top.
+    fn restart(&mut self) -> Option<Effect> {
+        (std::mem::take(&mut self.position) > 0.0).then_some(Effect::Scroll(0.0))
+    }
 }
 
 enum Page {
     Functions,
-    AddApp {
-        search: String,
-    },
+    AddApp,
     AddFunction,
     Edit(Box<Editor>),
     /// The name of a new group, or of the open one.
@@ -135,21 +172,49 @@ impl Window {
             Ok((original, document)) => (original, Some(document), None),
             Err(error) => (String::new(), None, Some(error)),
         };
+        let has_layout = |program: &Application| !layouts::for_program(&program.classes).is_empty();
         Self {
             path,
             original,
             document,
+            ready_made: programs.iter().map(has_layout).collect(),
+            search: Search::default(),
             programs,
             menu: Menu::Normal,
             page: Page::Functions,
             notice,
+            is_asking: false,
             is_closing: false,
+            applying: 0,
+            unread: None,
+            drafted: Vec::new(),
             colours: Colours::BREEZE_LIGHT,
         }
     }
 
     pub fn with_colours(self, colours: Colours) -> Self {
         Self { colours, ..self }
+    }
+
+    /// Starts with this menu of the file instead of the normal one.
+    pub fn opened_on(mut self, menu: config::Menu) -> Self {
+        if let config::Menu::App(index) = menu
+            && self.document.as_ref().is_some_and(|document| document.is_menu(Menu::App(index)))
+        {
+            self.menu = Menu::App(index);
+        }
+        self
+    }
+
+    /// What the dial should have now, or `None` if that is not possible.
+    pub fn draft(&mut self) -> Option<preview::Draft> {
+        let document = self.document.as_ref()?;
+        let mut draft = document.draft(self.menu)?;
+        if !document.is_changed() {
+            draft.text = self.unread.clone();
+        }
+        self.drafted = document.drafted_apps();
+        Some(draft)
     }
 
     pub fn theme(&self) -> Theme {
@@ -163,6 +228,11 @@ impl Window {
     /// Whether keys belong to a shortcut now.
     pub fn is_recording(&self) -> bool {
         matches!(&self.page, Page::Edit(editor) if editor.recording.is_some())
+    }
+
+    /// Whether the window waits for an answer about the changes.
+    pub fn is_asking(&self) -> bool {
+        self.is_asking
     }
 
     /// Whether something would be lost by closing the window.
@@ -197,7 +267,37 @@ impl Window {
 
     pub fn update(&mut self, message: Message) -> Option<Effect> {
         match message {
+            Message::Recalled(menu) => {
+                let apps = self.document.as_ref()?.apps();
+                let place = match menu {
+                    config::Menu::App(place) => self.drafted.get(place),
+                    config::Menu::Others => None,
+                };
+                let place = place.and_then(|app| apps.iter().position(|other| other == app));
+                let menu = place.map_or(Menu::Normal, Menu::App);
+                if menu == self.menu.outer() {
+                    return None;
+                }
+                if matches!(self.page, Page::Edit(_) | Page::NameGroup { .. }) {
+                    self.notice = Some(UNFINISHED.into());
+                    return None;
+                }
+                return self.update(Message::Choose(menu));
+            }
             Message::Applied(result) => {
+                self.applying = self.applying.saturating_sub(1);
+                if self.applying > 0 {
+                    // The last answer is the one that counts.
+                    return None;
+                }
+                let is_closing = std::mem::take(&mut self.is_closing);
+                if is_closing && result.is_ok() && !self.is_changed() {
+                    return Some(Effect::Close);
+                }
+                // Otherwise odial still has the older file.
+                if let Ok(true) = result {
+                    self.unread = None;
+                }
                 // It comes later, when there may be other news.
                 if result.is_ok() && self.notice.as_deref() != Some(SAVED) {
                     return None;
@@ -212,12 +312,16 @@ impl Window {
                 return None;
             }
             Message::CloseRequested if self.is_changed() => {
-                self.is_closing = true;
-                return None;
+                if let Page::Edit(editor) = &mut self.page {
+                    editor.recording = None;
+                }
+                self.is_asking = true;
+                return Some(Effect::Unfocus);
             }
+            Message::SaveAndClose => return self.save_and_close(),
             Message::CloseRequested | Message::CloseWithoutSaving => return Some(Effect::Close),
             Message::KeepEditing => {
-                self.is_closing = false;
+                self.is_asking = false;
                 return None;
             }
             Message::Mode(mode) => {
@@ -225,13 +329,15 @@ impl Window {
                 self.colours = if is_dark { Colours::BREEZE_DARK } else { Colours::BREEZE_LIGHT };
                 return None;
             }
+            // Such as keys, which a field behind the dialog still gets.
+            _ if self.is_asking => return None,
             _ => {}
         }
         if matches!(message, Message::Choose(_) | Message::OpenScreen | Message::AddApp)
             && self.is_editing()
         {
             let is_time = matches!(self.page, Page::Screen { .. });
-            let first = if is_time { WRONG_TIME } else { "Choose Done or Cancel first." };
+            let first = if is_time { WRONG_TIME } else { UNFINISHED };
             self.notice = Some(first.into());
             return None;
         }
@@ -248,19 +354,31 @@ impl Window {
                 self.page = Page::Screen { seconds: seconds(document) };
                 self.notice = None;
             }
-            Message::AddApp => self.page = Page::AddApp { search: String::new() },
-            Message::Search(text) => self.page = Page::AddApp { search: text },
+            Message::AddApp => {
+                self.page = Page::AddApp;
+                self.notice = None;
+                let position = self.search.position;
+                return (position > 0.0).then_some(Effect::Scroll(position));
+            }
+            Message::Search(text) => {
+                self.search.text = text;
+                return self.search.restart();
+            }
+            Message::OnlyReadyMade(only) => {
+                self.search.only_ready_made = only;
+                return self.search.restart();
+            }
+            Message::Scrolled(position) => self.search.position = position,
             Message::PickApp(index) => {
                 let program = self.programs.get(index)?;
-                let existing = document.app_for(&program.classes);
-                let app = existing.unwrap_or_else(|| {
-                    let app = document.add_app(&program.patterns());
-                    for function in layouts::for_program(&program.classes) {
-                        document.add_function(Menu::App(app), &function);
-                    }
-                    app
-                });
-                self.open(Menu::App(app));
+                if document.app_for(&program.classes).is_some() {
+                    return None;
+                }
+                let app = document.add_app(&program.patterns());
+                for function in layouts::for_program(&program.classes) {
+                    document.add_function(Menu::App(app), &function);
+                }
+                self.notice = None;
             }
             Message::RemoveApp(index) => {
                 if self.menu == Menu::App(index) {
@@ -296,11 +414,13 @@ impl Window {
             Message::Delete(index) => {
                 if index < functions {
                     document.remove_function(self.menu, index);
+                    self.notice = None;
                 }
             }
             Message::Move(from, to) => {
                 if from.max(to) < functions {
                     document.move_function(self.menu, from, to);
+                    self.notice = None;
                 }
             }
             Message::Done => match &self.page {
@@ -356,6 +476,18 @@ impl Window {
         self.notice = None;
     }
 
+    /// Stays open, with a reason, if something is missing or wrong.
+    fn save_and_close(&mut self) -> Option<Effect> {
+        self.is_asking = false;
+        if matches!(self.page, Page::Edit(_) | Page::NameGroup { .. }) {
+            let what = if self.is_editing() { Message::Done } else { Message::Cancel };
+            self.update(what);
+        }
+        let effect = self.save();
+        self.is_closing = effect.is_some();
+        effect
+    }
+
     fn save(&mut self) -> Option<Effect> {
         if self.is_unfinished() {
             return None;
@@ -373,8 +505,10 @@ impl Window {
                 if let Some(document) = &mut self.document {
                     document.mark_saved(&text);
                 }
+                self.unread = Some(text.clone());
                 self.original = text;
                 self.notice = Some(SAVED.into());
+                self.applying += 1;
                 Some(Effect::Apply)
             }
             Err(error) => {
@@ -392,7 +526,6 @@ impl Window {
         if !document.is_dial_shown() && !matches!(message, Message::ShowDial(_)) {
             return None;
         }
-        self.is_closing = false;
         self.notice = None;
         if let Message::Seconds(text) = &message {
             *entered = Some(text.clone());
@@ -423,6 +556,7 @@ impl Window {
                     self.original = text;
                     self.notice = Some(SAVED.into());
                     effect = Some(Effect::Apply);
+                    self.applying += 1;
                 }
                 Err(error) => self.notice = Some(format!("Not saved: {error}")),
             }
@@ -485,46 +619,63 @@ impl Window {
         };
         let page = match &self.page {
             Page::Functions => self.view_functions(document),
-            Page::AddApp { search } => self.view_programs(search),
+            Page::AddApp => self.view_programs(document),
             Page::AddFunction => view_presets(self.colours),
-            Page::Edit(editor) => editor.view(self.colours),
+            Page::Edit(editor) => editor.view(self.colours, self.is_asking),
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
                 view_group_name(original.is_none(), title, self.colours)
             }
         };
-        let content = container(scrollable(container(page).padding(24).width(Fill)).height(Fill));
+        let page = container(page).padding(24).width(Fill);
+        // The search has its own list to scroll.
+        let is_search = matches!(self.page, Page::AddApp);
+        let content = if is_search { page } else { container(scrollable(page).height(Fill)) };
         let is_screen = matches!(self.page, Page::Screen { .. });
         let apps = (!is_screen).then(|| self.view_apps(document));
         let line = || rule::horizontal(1).style(move |_| colours.rule());
-        column![
-            self.view_tabs(is_screen),
+        let window = column![
+            self.view_tabs(document, is_screen),
             line(),
             Row::new().push(apps).push(content.width(Fill)).height(Fill),
             line(),
             self.view_bar(),
-        ]
-        .into()
+        ];
+        // Also a stack without the dialog, so that the window keeps its scroll positions.
+        stack![window].push(self.is_asking.then(|| self.view_question())).into()
     }
 
-    fn view_tabs(&self, is_screen: bool) -> Element<'_, Message> {
+    /// What is not saved, by name.
+    fn unsaved(&self, document: &Document) -> Vec<String> {
+        let apps = document.apps();
+        let changed = |index: &usize| document.is_menu_unsaved(Menu::App(*index));
+        let changed = (0..apps.len()).filter(changed).map(|index| self.app_name(&apps[index]));
+        let removed = document.removed_apps().into_iter();
+        let removed = removed.map(|app| format!("{} (removed)", self.app_name(app)));
+        let others = document.is_menu_unsaved(Menu::Normal).then(|| "all other apps".into());
+        changed.chain(removed).chain(others).collect()
+    }
+
+    fn view_tabs(&self, document: &Document, is_screen: bool) -> Element<'_, Message> {
         let colours = self.colours;
-        let tab = |name, is_chosen, message| {
-            button(text(name))
+        let tab = |name, mark, is_chosen, message| {
+            button(row![text(name)].push(mark).spacing(6).align_y(Center))
                 .style(move |_, status| colours.entry(is_chosen, status))
                 .on_press(message)
         };
-        let apps = tab("Apps", !is_screen, Message::Choose(self.menu));
-        let screen = tab("Dial on the screen", is_screen, Message::OpenScreen);
+        let mark = (!self.unsaved(document).is_empty()).then(|| text(MARK).size(9));
+        let apps = tab("Apps", mark, !is_screen, Message::Choose(self.menu));
+        let screen = tab("Dial on the screen", None, is_screen, Message::OpenScreen);
         container(row![apps, screen].spacing(4)).padding([8, 12]).into()
     }
 
     fn view_apps<'a>(&'a self, document: &Document) -> Element<'a, Message> {
         let colours = self.colours;
-        let has_menu = !matches!(self.page, Page::AddApp { .. });
+        let has_menu = !matches!(self.page, Page::AddApp);
         let entry = |name: String, menu| {
             let is_chosen = has_menu && menu == self.menu.outer();
-            button(text(name))
+            let mark = document.is_menu_unsaved(menu).then(|| text(MARK).size(9));
+            button(row![text(name).width(Fill)].push(mark).spacing(6).align_y(Center))
                 .width(Fill)
                 .style(move |_, status| colours.entry(is_chosen, status))
                 .on_press(Message::Choose(menu))
@@ -555,8 +706,8 @@ impl Window {
         let (name, change) = match self.menu {
             Menu::Normal => (format!("The menu for {outer}"), None),
             Menu::App(index) => {
-                let remove = button(text("Remove app"))
-                    .style(move |_, status| colours.negative_button(status));
+                let remove =
+                    button(text("Remove app")).style(move |_, status| colours.button(status));
                 (format!("The menu for {outer}"), Some(remove.on_press(Message::RemoveApp(index))))
             }
             Menu::Group { index, .. } => {
@@ -572,6 +723,7 @@ impl Window {
         let functions = document.functions(self.menu);
         let last = functions.len().saturating_sub(1);
         let mut list = Column::new().spacing(8);
+        let unsaved = document.unsaved_functions(self.menu);
         if functions.is_empty() {
             list = list.push(text("No functions yet."));
         }
@@ -589,18 +741,22 @@ impl Window {
             ]
             .spacing(2)
             .width(Fill);
-            let entry = row![
-                description,
-                small("Up", "up", up),
-                small("Down", "down", down),
-                match function.functions {
-                    Some(_) => {
-                        small("Open", "change", Some(Message::Choose(self.menu.group(index))))
-                    }
-                    None => small("Change", "change", Some(Message::Change(index))),
-                },
-                small("Delete", "delete", Some(Message::Delete(index))),
-            ];
+            let mark = unsaved[index].then(|| text("Not saved").size(13).color(colours.quiet_text));
+            let entry = row![description].push(mark);
+            let entry = entry.extend(
+                [
+                    small("Up", "up", up),
+                    small("Down", "down", down),
+                    match function.functions {
+                        Some(_) => {
+                            small("Open", "change", Some(Message::Choose(self.menu.group(index))))
+                        }
+                        None => small("Change", "change", Some(Message::Change(index))),
+                    },
+                    small("Delete", "delete", Some(Message::Delete(index))),
+                ]
+                .map(Into::into),
+            );
             list = list.push(
                 container(entry.spacing(6).align_y(Center))
                     .padding(12)
@@ -704,53 +860,91 @@ impl Window {
         .into()
     }
 
-    fn view_programs(&self, search: &str) -> Element<'_, Message> {
+    fn view_programs(&self, document: &Document) -> Element<'_, Message> {
         let colours = self.colours;
+        let Search { text: search, only_ready_made, .. } = &self.search;
         let wanted = search.to_lowercase();
+        let apps = document.apps();
         let mut list = Column::new().spacing(2);
         for (index, program) in self.programs.iter().enumerate() {
-            if program.name.to_lowercase().contains(&wanted) {
-                let entry = button(text(&program.name))
+            let is_listed = self.ready_made[index] || !only_ready_made;
+            if is_listed && program.name.to_lowercase().contains(&wanted) {
+                let is_added = apps.iter().any(|app| app.is_for(&program.classes));
+                let mark = is_added.then(|| text("Added").size(13).color(colours.quiet_text));
+                let name = text(&program.name).width(Fill);
+                let entry = button(row![name].push(mark).spacing(6).align_y(Center))
                     .width(Fill)
-                    .style(move |_, status| colours.entry(false, status));
-                let entry = entry.on_press(Message::PickApp(index));
+                    .style(move |_, status| colours.entry(false, status))
+                    .on_press_maybe((!is_added).then_some(Message::PickApp(index)));
                 list = list.push(container(entry).id(format!("program-{index}")));
             }
         }
         let search = text_input("Search", search).id("search").on_input(Message::Search);
         let search = search.style(move |_, status| colours.field(status));
-        // Above the list, which can be long.
-        let cancel = button(text("Cancel"))
-            .style(move |_, status| colours.button(status))
-            .on_press(Message::Cancel);
-        let top = row![search, cancel].spacing(8).align_y(Center);
-        column![text("Which app gets its own menu?").size(20), top, list].spacing(16).into()
+        let switch = toggler(*only_ready_made)
+            .label("Only apps with a ready-made menu")
+            .spacing(10)
+            .on_toggle(Message::OnlyReadyMade)
+            .style(move |_, status| colours.switch(status));
+        // With room for the bar at the side.
+        let list = scrollable(container(list).padding(padding::right(16)))
+            .id(SEARCH_LIST)
+            .height(Fill)
+            .on_scroll(|view| Message::Scrolled(view.absolute_offset().y));
+        let heading = text("Which apps get their own menu?").size(20);
+        column![heading, search, container(switch).id("ready-made"), list].spacing(16).into()
+    }
+
+    /// Like the dialogs of KDE, with the same words and the same order.
+    fn view_question(&self) -> Element<'_, Message> {
+        let colours = self.colours;
+        let choice = |id: &'static str, name, message| {
+            let is_main = id == "ask-save";
+            let button =
+                button(container(text(name)).center_x(Fill)).width(90).style(move |_, status| {
+                    if is_main { colours.main_button(status) } else { colours.button(status) }
+                });
+            container(button.on_press(message)).id(id)
+        };
+        let choices = row![
+            space::horizontal(),
+            choice("ask-save", "Save", Message::SaveAndClose),
+            choice("ask-discard", "Discard", Message::CloseWithoutSaving),
+            choice("ask-cancel", "Cancel", Message::KeepEditing),
+        ];
+        let dialog = column![
+            text("Unsaved changes").size(20),
+            text("Do you want to save your changes or discard them?"),
+            choices.spacing(6),
+        ];
+        let dialog = container(dialog.spacing(18)).padding(18).width(420);
+        let dialog = dialog.style(move |_| colours.dialog());
+        opaque(container(dialog).center(Fill).style(move |_| colours.shade()))
     }
 
     fn view_bar(&self) -> Element<'_, Message> {
         let colours = self.colours;
-        let bar = if self.is_closing {
-            row![
-                text("There are changes that are not saved.").width(Fill),
-                button(text("Close without saving"))
-                    .style(move |_, status| colours.negative_button(status))
-                    .on_press(Message::CloseWithoutSaving),
-                button(text("Keep editing"))
-                    .style(move |_, status| colours.main_button(status))
-                    .on_press(Message::KeepEditing),
-            ]
-        } else {
-            // It would look as if the open function were saved, too.
-            let is_changed = self.document.as_ref().is_some_and(Document::is_changed);
-            let can_save = is_changed && !self.is_unfinished();
-            let has_button = !matches!(self.page, Page::Screen { .. });
-            let save = has_button.then(|| {
-                button(text("Save"))
-                    .style(move |_, status| colours.main_button(status))
-                    .on_press_maybe(can_save.then_some(Message::Save))
-            });
-            row![text(self.notice.as_deref().unwrap_or_default()).width(Fill)].push(save)
+        // It would look as if the open function were saved, too.
+        let is_changed = self.document.as_ref().is_some_and(Document::is_changed);
+        let can_save = is_changed && !self.is_unfinished();
+        let has_button = !matches!(self.page, Page::Screen { .. });
+        let save = has_button.then(|| {
+            button(text("Save"))
+                .style(move |_, status| colours.main_button(status))
+                .on_press_maybe(can_save.then_some(Message::Save))
+        });
+        let unsaved = || {
+            let document = self.document.as_ref().filter(|document| document.is_changed())?;
+            let names = self.unsaved(document);
+            let first = names[..names.len().min(NAMES)].join(", ");
+            Some(match names.len().saturating_sub(NAMES) {
+                _ if names.is_empty() => UNSAVED.into(),
+                0 => format!("Not saved: {first}"),
+                others => format!("Not saved: {first} and {others} more"),
+            })
         };
+        let news = self.notice.clone().or_else(unsaved).unwrap_or_default();
+        let bar = row![text(news).width(Fill)].push(save);
         // As high with a button as without.
         container(bar.spacing(12).height(31).align_y(Center)).padding(12).into()
     }
@@ -771,7 +965,15 @@ fn describe_style(style: Style) -> (&'static str, &'static str) {
     }
 }
 
+/// The programs that can be added.
+pub const SEARCH_LIST: &str = "programs";
 const SAVED: &str = "Saved.";
+const UNSAVED: &str = "There are changes that are not saved.";
+/// Beside a menu that is not saved.
+const MARK: &str = "●";
+const UNFINISHED: &str = "Choose Done or Cancel first.";
+/// So many names have room beside the button.
+const NAMES: usize = 3;
 const WRONG_TIME: &str = "Enter a whole number of seconds above 0.";
 
 /// The time in the document as it is entered, or `None` if the dial stays.
@@ -1029,7 +1231,7 @@ impl Editor {
         Ok(function)
     }
 
-    fn view(&self, colours: Colours) -> Element<'_, Message> {
+    fn view(&self, colours: Colours, is_behind: bool) -> Element<'_, Message> {
         let heading = if self.index.is_some() { "Change function" } else { "Own function" };
         let title = text_input("Name", &self.title).id("title").on_input(Message::Title);
         let title = title.style(move |_, status| colours.field(status));
@@ -1042,7 +1244,7 @@ impl Editor {
         let slots: &[Slot] = if self.is_for_pressing { &[Slot::Press] } else { &Slot::TURNING };
         let mut actions = Column::new().spacing(10);
         for slot in slots {
-            actions = actions.push(self.view_action(*slot, colours));
+            actions = actions.push(self.view_action(*slot, colours, is_behind));
         }
         column![
             text(heading).size(20),
@@ -1056,13 +1258,17 @@ impl Editor {
         .into()
     }
 
-    fn view_action(&self, slot: Slot, colours: Colours) -> Element<'_, Message> {
+    /// `is_behind` a dialog, nothing is open.
+    fn view_action(&self, slot: Slot, colours: Colours, is_behind: bool) -> Element<'_, Message> {
         let draft = &self.actions[slot as usize];
         let kind = pick_list(ActionKind::ALL, Some(draft.kind), move |kind| {
             Message::ActionKind(slot, kind)
         })
+        .width(140)
         .style(move |_, status| colours.choice(status))
         .menu_style(move |_| colours.menu());
+        // An open list would be above the dialog. In another widget, it is a new one.
+        let kind = if is_behind { mouse_area(kind).into() } else { Element::from(kind) };
         let what: Element<_> = match (&draft.kind, &draft.action) {
             (ActionKind::Shortcut, action) => match &self.recording {
                 Some((recorded, recorder)) if *recorded == slot => {
@@ -1095,9 +1301,13 @@ impl Editor {
             }
             _ => space().into(),
         };
-        row![text(slot.title()).width(90), kind.width(140), container(what).width(Fill)]
-            .spacing(12)
-            .align_y(Center)
-            .into()
+        row![
+            text(slot.title()).width(90),
+            container(kind).id(format!("kind-{}", slot.id())),
+            container(what).width(Fill)
+        ]
+        .spacing(12)
+        .align_y(Center)
+        .into()
     }
 }

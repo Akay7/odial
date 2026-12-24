@@ -11,6 +11,7 @@ update_info=x
 
 [Colors:Button]
 BackgroundNormal=239,240,241
+ForegroundNormal=35,38,40
 
 [Colors:Selection]
 BackgroundNormal=61,174,233
@@ -41,6 +42,7 @@ fn the_colours_of_the_chosen_scheme_are_used() {
     assert_eq!(colours.view, [252, 252, 252]);
     assert_eq!(colours.button, [239, 240, 241]);
     assert_eq!(colours.text, [35, 38, 39]);
+    assert_eq!(colours.button_text, [35, 38, 40]);
     assert_eq!(colours.quiet_text, [127, 140, 141]);
     assert_eq!(colours.selection, [61, 174, 233]);
     assert_eq!(colours.selected_text, [252, 252, 252]);

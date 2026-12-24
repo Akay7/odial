@@ -29,6 +29,10 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 zbus = { version = "6", default-features = false, features = ["p2p"] }
 
+# Enough for file and line in errors. With all of it, a build is more than twice as large.
+[profile.dev]
+debug = "line-tables-only"
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

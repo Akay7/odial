@@ -2221,7 +2221,9 @@ dependencies = [
  "nix 0.32.0",
  "odial",
  "tempfile",
+ "tokio",
  "toml_edit",
+ "zbus 6.7.0",
 ]
 
 [[package]]

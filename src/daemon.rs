@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, info, trace};
 
-use crate::config::{Config, Profile, Window};
+use crate::config::{Active, Config, Profile};
 use crate::dial::{Dial, Effect};
 use crate::setup::Setup;
 use crate::touch::Touch;
@@ -58,7 +58,7 @@ pub async fn operate(
     mut setups: watch::Receiver<Arc<Setup>>,
     mut dial: Dial,
     touches: &mut impl Touches,
-    mut windows: watch::Receiver<Window>,
+    mut windows: watch::Receiver<Active>,
     presence: &mut impl Presence,
     machine: &mut impl Machine,
     stop: impl Future<Output = ()>,
@@ -66,7 +66,7 @@ pub async fn operate(
     tokio::pin!(stop);
     // Not marked as seen: the caller may have prepared the dial and the machine with an older one.
     let mut setup = setups.borrow().clone();
-    let mut profile = Arc::new(setup.config.profile_for(&windows.borrow_and_update()).clone());
+    let mut profile = Arc::new(setup.profile_for(&windows.borrow_and_update()).clone());
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
     let mut here = false;
@@ -153,7 +153,7 @@ pub async fn operate(
             }
         }
         if std::mem::take(&mut find_profile) {
-            let functions = setup.config.profile_for(&windows.borrow_and_update());
+            let functions = setup.profile_for(&windows.borrow_and_update());
             if *functions != *profile {
                 profile = Arc::new(functions.clone());
                 machine.use_profile(&profile);

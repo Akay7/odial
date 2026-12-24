@@ -1,6 +1,7 @@
 //! Changes the text of the configuration, and only where the user changed something.
 
-use odial::config::{Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style};
+use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style};
+use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 /// Whose functions: an application of the file, by its place, or all others.
@@ -63,6 +64,19 @@ pub struct App {
     pub titles: Vec<String>,
 }
 
+fn count<T: PartialEq>(list: &[T], wanted: &T) -> usize {
+    list.iter().filter(|item| *item == wanted).count()
+}
+
+impl App {
+    /// Whether odial would use this menu for windows with one of the classes.
+    pub fn is_for(&self, classes: &[String]) -> bool {
+        let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
+        let mut patterns = self.patterns.iter().map(|pattern| pattern.trim().to_lowercase());
+        patterns.any(|pattern| classes.iter().any(|class| class.contains(&pattern)))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Document {
     toml: DocumentMut,
@@ -70,6 +84,14 @@ pub struct Document {
     /// library does not keep, such as the line ends of Windows.
     file: String,
     unchanged: String,
+    /// The menus in the file.
+    saved: Menus,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Menus {
+    normal: Vec<Function>,
+    apps: Vec<(App, Vec<Function>)>,
 }
 
 /// Some programs put it at the start of a text.
@@ -88,7 +110,10 @@ impl Document {
             }
         }
         let unchanged = toml.to_string();
-        Ok(Self { toml, file: text.to_owned(), unchanged })
+        let saved = Menus::default();
+        let mut document = Self { toml, file: text.to_owned(), unchanged, saved };
+        document.saved = document.menus();
+        Ok(document)
     }
 
     pub fn is_changed(&self) -> bool {
@@ -99,6 +124,70 @@ impl Document {
     pub fn mark_saved(&mut self, text: &str) {
         self.file = text.to_owned();
         self.unchanged = self.toml.to_string();
+        self.saved = self.menus();
+    }
+
+    fn menus(&self) -> Menus {
+        let functions = |index| self.functions(Menu::App(index));
+        let apps = self.apps().into_iter().enumerate();
+        Menus {
+            normal: self.functions(Menu::Normal),
+            apps: apps.map(|(index, app)| (app, functions(index))).collect(),
+        }
+    }
+
+    /// The functions that the file has for an application or for all others. `None` if the
+    /// application is new.
+    fn saved_functions(&self, menu: Menu) -> Option<&Vec<Function>> {
+        match menu.outer() {
+            Menu::App(index) => {
+                let apps = self.apps();
+                let app = apps.get(index)?;
+                // A file can have several entries for the same windows.
+                let earlier = count(&apps[..index], app);
+                let mut saved = self.saved.apps.iter().filter(|(saved, _)| saved == app);
+                saved.nth(earlier).map(|(_, menu)| menu)
+            }
+            _ => Some(&self.saved.normal),
+        }
+    }
+
+    /// Whether the menu of an application, or of all others, differs from the file.
+    pub fn is_menu_unsaved(&self, menu: Menu) -> bool {
+        self.saved_functions(menu) != Some(&self.functions(menu.outer()))
+    }
+
+    /// Which functions of the menu are new or changed. Those of a group are compared with the
+    /// group of the same title in the file, or else with the one at the same place if that title
+    /// is gone, because then it has another name now.
+    pub fn unsaved_functions(&self, menu: Menu) -> Vec<bool> {
+        let functions = self.functions(menu);
+        let outer = self.saved_functions(menu).map_or(&[][..], Vec::as_slice);
+        let saved = match menu {
+            Menu::Group { index, .. } => {
+                let now = self.functions(menu.outer());
+                let title = now.get(index).map(|group| group.title.as_str()).unwrap_or_default();
+                let mut groups = outer.iter().filter(|function| function.functions.is_some());
+                let renamed = outer
+                    .get(index)
+                    .filter(|group| !now.iter().any(|other| other.title == group.title));
+                let group = groups.find(|group| group.title == title).or(renamed);
+                group.and_then(|group| group.functions.as_deref()).unwrap_or_default()
+            }
+            _ => outer,
+        };
+        let is_unsaved =
+            |(index, function)| count(&functions[..index], function) >= count(saved, function);
+        functions.iter().enumerate().map(is_unsaved).collect()
+    }
+
+    /// The applications that are only in the file.
+    pub fn removed_apps(&self) -> Vec<&App> {
+        let apps = self.apps();
+        let saved: Vec<_> = self.saved.apps.iter().map(|(app, _)| app).collect();
+        let is_removed =
+            |index: &usize| count(&saved[..*index], &saved[*index]) >= count(&apps, saved[*index]);
+        (0..saved.len()).filter(is_removed).map(|index| saved[index]).collect()
     }
 
     /// What is in the file, without the changes made here.
@@ -184,11 +273,7 @@ impl Document {
     /// The entry that odial uses for a window with one of these classes. The title of a window
     /// can lead to another one, but that is not known here.
     pub fn app_for(&self, classes: &[String]) -> Option<usize> {
-        let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
-        self.apps().iter().position(|app| {
-            let mut patterns = app.patterns.iter().map(|pattern| pattern.trim().to_lowercase());
-            patterns.any(|pattern| classes.iter().any(|class| class.contains(&pattern)))
-        })
+        self.apps().iter().position(|app| app.is_for(classes))
     }
 
     pub fn apps(&self) -> Vec<App> {
@@ -299,6 +384,45 @@ impl Document {
         }
         Config::parse(&text).map_err(|error| error.to_string())?;
         Ok(text)
+    }
+
+    /// What the dial can show of this now, with the menu that is chosen: without the groups and
+    /// applications that have no functions yet. `None` if odial would refuse it even so.
+    pub fn draft(&self, chosen: Menu) -> Option<Draft> {
+        let mut document = self.clone();
+        let mut menu = match chosen.outer() {
+            Menu::App(index) => config::Menu::App(index),
+            _ => config::Menu::Others,
+        };
+        let is_empty = |functions: &Vec<Function>| functions.is_empty();
+        let apps = self.apps().len();
+        for owner in (0..apps).map(Menu::App).chain([Menu::Normal]) {
+            for (index, function) in self.functions(owner).iter().enumerate().rev() {
+                if function.functions.as_ref().is_some_and(is_empty) {
+                    document.remove_function(owner, index);
+                }
+            }
+        }
+        for index in (0..apps).rev() {
+            if !document.functions(Menu::App(index)).is_empty() {
+                continue;
+            }
+            document.remove_app(index);
+            menu = match menu {
+                config::Menu::App(chosen) if chosen == index => config::Menu::Others,
+                config::Menu::App(chosen) if chosen > index => config::Menu::App(chosen - 1),
+                menu => menu,
+            };
+        }
+        Some(Draft { text: Some(document.text().ok()?), menu })
+    }
+
+    /// The applications in a `draft`, in their order.
+    pub fn drafted_apps(&self) -> Vec<App> {
+        let is_empty = |function: &Function| function.functions.as_ref().is_some_and(Vec::is_empty);
+        let apps = self.apps().into_iter().enumerate();
+        let has_functions = |index| !self.functions(Menu::App(index)).iter().all(is_empty);
+        apps.filter(|(index, _)| has_functions(*index)).map(|(_, app)| app).collect()
     }
 
     /// The functions as `[[...]]` tables, written out if the menu does not have any yet.

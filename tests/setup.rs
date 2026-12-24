@@ -4,9 +4,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use odial::config::Config;
-use odial::setup::{self, Setup, UnknownTouchpad};
-use tokio::sync::watch;
+use odial::config::{Config, Menu};
+use odial::preview::Preview;
+use odial::setup::{Setup, Sources, UnknownTouchpad};
 
 const KNOWN: (u16, u16) = (0x2808, 0x0357);
 const UNKNOWN: (u16, u16) = (0x04f3, 0x31af);
@@ -30,12 +30,12 @@ impl Write for Log {
 }
 
 /// Reloads and returns what was logged.
-fn reload(setups: &watch::Sender<Arc<Setup>>, loaded: anyhow::Result<Setup>) -> String {
+fn reload(sources: &mut Sources, loaded: anyhow::Result<Setup>) -> String {
     let log = Log::default();
     let writer = log.clone();
     let subscriber =
         tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
-    tracing::subscriber::with_default(subscriber, || setup::reload(setups, loaded));
+    tracing::subscriber::with_default(subscriber, || sources.reload(loaded));
     String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
 }
 
@@ -44,9 +44,9 @@ fn a_new_configuration_replaces_the_old_one() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     fs::write(&path, "[settings]\nmenu_slices = 6").unwrap();
-    let (setups, mut current) = watch::channel(Arc::new(load(&path, KNOWN, true).unwrap()));
+    let (mut sources, mut current) = Sources::new(load(&path, KNOWN, true).unwrap());
     fs::write(&path, "[settings]\nmenu_slices = 7").unwrap();
-    let log = reload(&setups, load(&path, KNOWN, true));
+    let log = reload(&mut sources, load(&path, KNOWN, true));
     assert!(current.has_changed().unwrap());
     assert_eq!(current.borrow_and_update().config.settings.menu_slices, 7);
     assert!(log.contains("INFO"), "{log}");
@@ -57,9 +57,9 @@ fn a_mistake_keeps_the_old_configuration_and_is_logged() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     fs::write(&path, "").unwrap();
-    let (setups, current) = watch::channel(Arc::new(load(&path, KNOWN, true).unwrap()));
+    let (mut sources, current) = Sources::new(load(&path, KNOWN, true).unwrap());
     fs::write(&path, "[settings]\nmenu_slizes = 7").unwrap();
-    let log = reload(&setups, load(&path, KNOWN, true));
+    let log = reload(&mut sources, load(&path, KNOWN, true));
     assert!(!current.has_changed().unwrap());
     assert!(log.contains("config.toml") && log.contains("menu_slizes"), "{log}");
 }
@@ -69,11 +69,11 @@ fn a_missing_layout_keeps_the_old_configuration_and_is_logged() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     fs::write(&path, HUGE).unwrap();
-    let (setups, current) = watch::channel(Arc::new(load(&path, UNKNOWN, true).unwrap()));
+    let (mut sources, current) = Sources::new(load(&path, UNKNOWN, true).unwrap());
     fs::write(&path, "").unwrap();
     let loaded = load(&path, UNKNOWN, true);
     assert!(loaded.as_ref().is_err_and(|error| error.is::<UnknownTouchpad>()));
-    let log = reload(&setups, loaded);
+    let log = reload(&mut sources, loaded);
     assert!(!current.has_changed().unwrap());
     assert!(log.contains("04f3:31af") && log.contains("[layout]"), "{log}");
 }
@@ -86,6 +86,37 @@ fn an_installed_odial_keeps_the_layout_it_knows() {
     assert_eq!(load(&path, KNOWN, true).unwrap().layout.diameter, 919.0);
     assert_eq!(load(&path, KNOWN, false).unwrap().layout.diameter, 4000.0);
     assert_eq!(load(&path, UNKNOWN, true).unwrap().layout.diameter, 4000.0);
+}
+
+#[test]
+fn a_preview_replaces_only_the_menus_and_only_for_a_time() {
+    let config = |text: &str| Config::parse(text).unwrap();
+    let function = |title: &str| {
+        format!("[[default.function]]\ntitle = \"{title}\"\nclockwise = {{ scroll = 1 }}\n")
+    };
+    let file = config(&format!(
+        "[settings]\nmenu_slices = 6\n[display]\nmargin = 8\n{}",
+        function("File")
+    ));
+    let setup = |config: Config| Setup::new(config, KNOWN, true);
+    let (mut sources, current) = Sources::new(setup(file.clone()).unwrap());
+    let title = || current.borrow().config.default.functions[0].title.clone();
+
+    let new = config(&format!("{HUGE}[settings]\nmenu_slices = 9\n{}", function("New")));
+    sources.show(Some(Preview { config: Some(new), menu: Menu::Others }));
+    assert_eq!(title(), "New");
+    let shown = current.borrow().clone();
+    assert_eq!(shown.chosen, Some(Menu::Others));
+    assert_eq!((&shown.config.settings, shown.config.display), (&file.settings, file.display));
+    assert_eq!((shown.layout.diameter, shown.config.layout), (919.0, None));
+
+    sources.reload(Ok(setup(config(&function("Other file"))).unwrap()));
+    assert_eq!(title(), "New", "it stays while the window is open");
+    assert_eq!(current.borrow().config.settings.menu_slices, 4);
+    sources.show(Some(Preview { config: None, menu: Menu::App(2) }));
+    assert_eq!((title().as_str(), current.borrow().chosen), ("Other file", Some(Menu::App(2))));
+    sources.show(None);
+    assert_eq!((title().as_str(), current.borrow().chosen), ("Other file", None));
 }
 
 /// Runs `inside_a_home_without_a_file` with a home of its own.
@@ -112,10 +143,10 @@ fn inside_a_home_without_a_file() {
     let path = Path::new(&home).join("odial/config.toml");
     fs::write(&path, "[settings]\nmenu_slices = 6").unwrap();
     let load = || Setup::load(None, KNOWN, true);
-    let (setups, current) = watch::channel(Arc::new(load().unwrap()));
+    let (mut sources, current) = Sources::new(load().unwrap());
     assert_eq!(current.borrow().config.settings.menu_slices, 6);
     fs::remove_file(&path).unwrap();
-    setup::reload(&setups, load());
+    sources.reload(load());
     assert_eq!(current.borrow().config, Config::parse("").unwrap());
     println!("everything checked");
 }

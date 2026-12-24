@@ -98,6 +98,21 @@ class Session:
         self.config.write_text(text)
         run("chown", "--recursive", self.user, f"/home/{self.user}/.config")
 
+    def choose_colours(self):
+        """As on every desktop of KDE. Without them, the settings window first asks for light or dark."""
+        groups = {
+            "Window": ("BackgroundNormal", "ForegroundNormal", "ForegroundInactive", "ForegroundNegative",
+                       "DecorationFocus"),
+            "View": ("BackgroundNormal",),
+            "Button": ("BackgroundNormal",),
+            "Selection": ("BackgroundNormal", "ForegroundNormal"),
+        }
+        lines = [f"[Colors:{group}]\n" + "".join(
+            f"{name}={'240,240,240' if name.startswith('Background') else '30,30,30'}\n" for name in names)
+            for group, names in groups.items()]
+        (self.config.parent.parent / "kdeglobals").write_text("".join(lines))
+        run("chown", "--recursive", self.user, f"/home/{self.user}/.config")
+
     def reload(self):
         self.systemctl("reload", "odial", "odial-display")
 
@@ -112,6 +127,20 @@ class Session:
 
     def activate(self, name):
         self._ask_kwin(f"(workspace.activeWindow = {self._window(name)}) && []")
+
+    def activate_none(self):
+        self._ask_kwin("(workspace.activeWindow = null) || []")
+
+    def minimise(self, name):
+        self._ask_kwin(f"({self._window(name)}.minimized = true) && []")
+
+    def move(self, name, distance):
+        """To the right, or to the left if it is negative."""
+        window = self._window(name)
+        self._ask_kwin(f"""[{window}].map(window => {{
+            const place = window.frameGeometry;
+            window.frameGeometry = {{ x: place.x + {distance}, y: place.y, width: place.width, height: place.height }};
+        }}) && []""")
 
     def close(self, name):
         self._ask_kwin(f"{self._window(name)}.closeWindow() || []")

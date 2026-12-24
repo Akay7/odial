@@ -1,6 +1,7 @@
 //! KDE Plasma: the active window, and keeping the pointer still.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, io};
 
@@ -11,7 +12,9 @@ use zbus::fdo::RequestNameFlags;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, interface, proxy};
 
-use crate::config::Window;
+use crate::config::{Active, Window};
+use crate::preview::{self, Preview};
+use crate::setup::Setup;
 
 pub const BUS_NAME: &str = "org.odial.Daemon";
 /// The class of the settings window, which is its application id.
@@ -52,6 +55,18 @@ workspace.windowActivated.connect(activated);
 activated(workspace.activeWindow);
 "#;
 
+/// Brings the settings window to the front.
+const RAISE_NAME: &str = "odial-raise-settings";
+const RAISE_SCRIPT: &str = r#"
+const settings = workspace.stackingOrder.filter(window => String(window.resourceClass) === "odial-settings").pop();
+if (settings) {
+    settings.minimized = false;
+    workspace.activeWindow = settings;
+}
+"#;
+/// KWin reads a script a moment after it is told to.
+const RAISE_TIME: Duration = Duration::from_secs(1);
+
 /// A KWin that hangs must not hang odial.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 const SCRIPT_RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -82,20 +97,21 @@ trait InputDevice {
     fn set_enabled(&self, enabled: bool) -> zbus::Result<()>;
 }
 
-struct ActiveWindow(watch::Sender<Window>);
+struct ActiveWindow(watch::Sender<Active>);
 
 // Not spawned, so that reports are handled in the order they arrive.
 #[interface(name = "org.odial.ActiveWindow", spawn = false)]
 impl ActiveWindow {
     fn update(&self, caption: String, pid: &str, class: String) {
         // The user sets up the dial there, for the window that they came from.
-        if class == SETTINGS_WINDOW {
-            return;
-        }
-        let window = Window { class, executable: executable(pid), title: caption };
+        let is_settings = class == SETTINGS_WINDOW;
+        let window =
+            (!is_settings).then(|| Window { class, executable: executable(pid), title: caption });
         self.0.send_if_modified(|current| {
-            let changed = *current != window;
-            *current = window;
+            let window = window.unwrap_or_else(|| current.window.clone());
+            let new = Active { window, is_settings };
+            let changed = *current != new;
+            *current = new;
             changed
         });
     }
@@ -111,18 +127,26 @@ fn executable(pid: &str) -> String {
     }
 }
 
-/// Connects to D-Bus and offers the interface that the KWin script reports to.
+/// What arrives over D-Bus.
+pub struct Reports {
+    pub windows: watch::Receiver<Active>,
+    pub previews: watch::Receiver<Option<Preview>>,
+}
+
+/// Connects to D-Bus and offers the interfaces that the KWin script and the settings window
+/// report to.
 ///
-/// The interface is part of the builder because `zbus` would otherwise start to listen a
-/// moment later, and could miss the first report.
-pub async fn connect(builder: Builder<'_>) -> zbus::Result<(Connection, watch::Receiver<Window>)> {
-    let (sender, receiver) = watch::channel(Window::default());
-    let connection = builder
-        .serve_at(WINDOW_PATH, ActiveWindow(sender))
-        .method_timeout(CALL_TIMEOUT)
-        .build()
-        .await?;
-    Ok((connection, receiver))
+/// They are part of the builder because `zbus` would otherwise start to listen a moment
+/// later, and could miss the first report.
+pub async fn connect(
+    builder: Builder<'_>,
+    setups: watch::Receiver<Arc<Setup>>,
+) -> zbus::Result<(Connection, Reports)> {
+    let (sender, windows) = watch::channel(Active::default());
+    let builder = builder.serve_at(WINDOW_PATH, ActiveWindow(sender));
+    let (builder, previews) = preview::serve(builder, setups, windows.clone());
+    let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
+    Ok((connection, Reports { windows, previews }))
 }
 
 /// Takes odial's name on the bus. Fails with `NameTaken` if another instance has it.
@@ -134,10 +158,39 @@ pub async fn claim_name(connection: &Connection) -> zbus::Result<()> {
 
 /// Writes the KWin script to `path` and starts it, replacing one left by an earlier run.
 pub async fn load_script(connection: &Connection, path: &Path) -> zbus::Result<()> {
-    fs::write(path, SCRIPT)?;
+    run_script(connection, path, SCRIPT_NAME, SCRIPT).await
+}
+
+/// Makes an open settings window visible and active, with the menu for the window used before
+/// unless it was the active one already. The script for it goes to `path`.
+pub async fn raise_settings(builder: Builder<'_>, path: &Path) -> zbus::Result<()> {
+    let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
+    // Before the script changes it.
+    let was_active = preview::is_active(&connection).await;
+    let raised = async {
+        run_script(&connection, path, RAISE_NAME, RAISE_SCRIPT).await?;
+        if let Ok(false) = was_active {
+            // Only the menu in the window would be missing.
+            let _ = preview::recall(&connection).await;
+        }
+        tokio::time::sleep(RAISE_TIME).await;
+        ScriptingProxy::new(&connection).await?.unload_script(RAISE_NAME).await
+    };
+    let raised = raised.await;
+    remove_if_present(path)?;
+    raised.map(drop)
+}
+
+async fn run_script(
+    connection: &Connection,
+    path: &Path,
+    name: &str,
+    script: &str,
+) -> zbus::Result<()> {
+    fs::write(path, script)?;
     let scripting = ScriptingProxy::new(connection).await?;
-    scripting.unload_script(SCRIPT_NAME).await?;
-    let id = scripting.load_script(&path.to_string_lossy(), SCRIPT_NAME).await?;
+    scripting.unload_script(name).await?;
+    let id = scripting.load_script(&path.to_string_lossy(), name).await?;
     if id < 0 {
         return Err(zbus::Error::Failure("KWin refused the window script".into()));
     }

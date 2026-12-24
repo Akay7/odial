@@ -9,7 +9,7 @@ import time
 import traceback
 
 from desktop import HERE, Keys, Session, install, run, until
-from hid import Mouse, Touchpad
+from hid import Keyboard, Mouse, Touchpad
 from screen import pixel
 
 F13, F14, F15 = 183, 184, 185
@@ -36,6 +36,7 @@ CLASSIC = (0x21, 0x25, 0x35)
 install()
 pad = Touchpad()
 mouse = Mouse()
+keyboard = Keyboard()
 keys = Keys()
 first = Session("first", 1)
 second = Session("second", 2)
@@ -103,6 +104,7 @@ def one_open_uinput_makes_several_devices():
 
 def a_swipe_switches_the_dial_and_its_light():
     first.configure(CONFIG)
+    first.choose_colours()
     first.start()
     swipe()
     until("the light is on", lambda: pad.light)
@@ -162,11 +164,60 @@ def order():
     return [short[name] for name in names() if name in short]
 
 
+def the_dial_has_the_menu_that_is_chosen_in_the_settings():
+    # Nothing has been clicked in it yet, but it was opened on the menu of the program.
+    first.activate_none()
+    turning_sends(F13, F13, F13)
+    first.activate("odial-settings")
+    turning_sends(F14, F14, F14)
+    click_in_settings(50, 112)  # All other apps
+    turning_sends(F13, F13, F13)
+    first.activate("org.kde.kdialog")
+    turning_sends(F14, F14, F14)
+    first.activate("odial-settings")
+    turning_sends(F13, F13, F13)
+    click_in_settings(50, 147)  # the program in the list
+    turning_sends(F14, F14, F14)
+
+
+def a_change_is_tried_before_it_is_saved_and_ends_with_the_window():
+    click_in_settings(-85, 124)  # Remove app
+    first.activate("org.kde.kdialog")
+    turning_sends(F13, F13, F13)
+    expect("the file", CONFIG, first.config.read_text())
+    # As if it had crashed.
+    run("pkill", "--exact", "odial-settings")
+    until("the settings have ended", lambda: "odial-settings" not in names())
+    turning_sends(F14, F14, F14)
+
+
+def a_click_on_the_dial_brings_the_settings_back():
+    mouse.click(0.5, 0.5)
+    until("the settings are active", lambda: active() == "odial-settings")
+    process = run("pgrep", "--exact", "odial-settings")
+    click_in_settings(50, 112)  # All other apps
+    turning_sends(F13, F13, F13)
+    # Beside the dial, which would be covered. They are active already, so they stay as they are.
+    first.move("odial-settings", -700)
+    expect("the active window", "odial-settings", active())
+    mouse.click(0.5, 0.5)
+    time.sleep(2)
+    turning_sends(F13, F13, F13)
+    first.move("odial-settings", 700)
+    first.minimise("odial-settings")
+    until("another window is active", lambda: active() != "odial-settings")
+    first.activate("org.kde.kdialog")
+    until("the dial is above the settings", lambda: order() == ["settings", "dial"])
+    mouse.click(0.5, 0.5)
+    until("the settings are active again", lambda: active() == "odial-settings")
+    turning_sends(F14, F14, F14)  # the menu of the program again
+    until("it is the same window", lambda: run("pgrep", "--exact", "odial-settings") == process)
+
+
 def saving_in_the_settings_leaves_the_dial_on():
-    """Without a menu of its own, the program gets the normal one."""
+    """Without a menu of its own, the program gets the normal one. The window was opened on it."""
     before = first.process("odial"), first.process("odial-display")
     lights = pad.switched
-    click_in_settings(50, 147)  # the program in the list
     click_in_settings(-85, 124)  # Remove app
     click_in_settings(-42, -28)  # Save
     until("the file is saved", lambda: "kdialog" not in first.config.read_text())
@@ -202,8 +253,29 @@ def another_style_applies_to_the_dial_on_the_screen():
     until("the dial has the new colour", lambda: is_green(pixel(*CENTRE)))
 
 
-def the_dial_goes_after_the_settings_have_closed():
+def closing_asks_and_takes_the_keys_for_it():
+    before = first.config.read_text()
+    first.activate("odial-settings")
+    click_in_settings(40, 60)  # Apps
+    click_in_settings(50, 112)  # All other apps
+    click_in_settings(320, 250)  # Add function
+    click_in_settings(400, 170)  # the first one in the list
+    for _ in range(2):
+        first.close("odial-settings")
+        time.sleep(1)
+        expect("the settings are open", True, "odial-settings" in names())
+        keyboard.press(Keyboard.ESCAPE)
+        time.sleep(0.5)
+    expect("the file", before, first.config.read_text())
     first.close("odial-settings")
+    time.sleep(1)
+    keyboard.press(Keyboard.ENTER)
+    until("the file is saved", lambda: first.config.read_text() != before)
+    until("the settings have closed", lambda: "odial-settings" not in names())
+    until("odial has read it", lambda: reads() == 7)
+
+
+def the_dial_goes_after_the_settings_have_closed():
     until("the settings have closed", lambda: "odial-settings" not in names())
     until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
     expect("the light", True, pad.light)
@@ -212,7 +284,7 @@ def the_dial_goes_after_the_settings_have_closed():
 def a_dial_can_stay():
     first.configure(STAYING)
     first.reload()
-    until("odial has read it", lambda: reads() == 7)
+    until("odial has read it", lambda: reads() == 8)
     turn()
     until("the dial is on the screen", is_shown)
     time.sleep(HIDE_AFTER + 2)
@@ -232,7 +304,7 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     expect("the settings are open", False, "odial-settings" in names())
     first.configure(CONFIG)
     first.reload()
-    until("odial has read it again", lambda: reads() == 9)
+    until("odial has read it again", lambda: reads() == 10)
 
 
 def another_user_at_the_screen_gets_nothing():
@@ -261,9 +333,13 @@ TESTS = [
     a_mistake_in_the_file_changes_nothing,
     the_dial_stays_with_the_menu_of_the_last_window_while_the_settings_are_open,
     the_active_settings_are_above_the_dial,
+    the_dial_has_the_menu_that_is_chosen_in_the_settings,
+    a_change_is_tried_before_it_is_saved_and_ends_with_the_window,
+    a_click_on_the_dial_brings_the_settings_back,
     saving_in_the_settings_leaves_the_dial_on,
     the_picture_can_be_switched_off_and_on_again,
     another_style_applies_to_the_dial_on_the_screen,
+    closing_asks_and_takes_the_keys_for_it,
     the_dial_goes_after_the_settings_have_closed,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,

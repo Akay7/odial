@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use odial::config::{Action, Config, Layout, Profile, Window};
+use odial::config::{Action, Active, Config, Layout, Menu, Profile, Window};
 use odial::daemon::{self, Machine, Presence, Touches};
 use odial::dial::{Dial, Effect, Feedback};
 use odial::setup::Setup;
@@ -41,7 +41,11 @@ const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
 
 fn setup(text: &str) -> Arc<Setup> {
-    Arc::new(Setup { config: Config::parse(text).unwrap(), layout: LAYOUT })
+    Arc::new(Setup { config: Config::parse(text).unwrap(), layout: LAYOUT, chosen: None })
+}
+
+fn window(class: &str, is_settings: bool) -> Active {
+    Active { window: Window { class: class.into(), ..Default::default() }, is_settings }
 }
 
 struct Script(mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>);
@@ -120,7 +124,7 @@ impl Machine for Recorder {
 
 struct Rig {
     touches: mpsc::UnboundedSender<io::Result<Vec<Touch>>>,
-    windows: watch::Sender<Window>,
+    windows: watch::Sender<Active>,
     setups: watch::Sender<Arc<Setup>>,
     present: Arc<AtomicBool>,
     news: mpsc::UnboundedSender<()>,
@@ -141,7 +145,7 @@ impl Rig {
         let config = setup.config.clone();
         let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
-        let (windows, window) = watch::channel(Window::default());
+        let (windows, active) = watch::channel(Active::default());
         let present = Arc::new(AtomicBool::new(at_the_screen));
         let (news, receiver) = mpsc::unbounded_channel();
         let mut seat = Seat { present: present.clone(), news: receiver };
@@ -154,7 +158,7 @@ impl Rig {
             let dial =
                 Dial::new(config.settings.clone(), LAYOUT, Point { x: 4000.0, y: 2400.0 }, profile);
             let stop = async { drop(stopped.await) };
-            daemon::operate(setup, dial, &mut Script(script), window, &mut seat, &mut machine, stop)
+            daemon::operate(setup, dial, &mut Script(script), active, &mut seat, &mut machine, stop)
                 .await
         });
         Self { touches, windows, setups, present, news, arrivals, settings_open, stop, log, task }
@@ -228,13 +232,46 @@ async fn effects_are_carried_out_in_order() {
 async fn the_functions_follow_the_window() {
     let rig = Rig::start(false);
     rig.switch_on().await;
-    rig.windows.send_replace(Window { class: "org.kde.kate".into(), ..Default::default() });
+    rig.windows.send_replace(window("org.kde.kate", false));
     rig.wait(0.01).await;
     rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert_eq!(rig.take_log(), ["profile Undo", "hold true", "scroll 2", "hold false"]);
-    rig.windows.send_modify(|window| window.title = "other file".into());
+    rig.windows.send_modify(|active| active.window.title = "other file".into());
     rig.wait(0.01).await;
     assert!(rig.take_log().is_empty(), "the same functions are not announced again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_has_the_menu_that_is_chosen_in_the_settings() {
+    let rig = Rig::start(false);
+    let choose = async |menu| {
+        let setup = Setup { chosen: Some(menu), ..(*setup(CONFIG)).clone() };
+        rig.setups.send_replace(Arc::new(setup));
+        rig.wait(0.01).await;
+    };
+    let profiles = || {
+        let log = rig.take_log();
+        log.into_iter().filter(|line| line.starts_with("profile")).collect::<Vec<_>>()
+    };
+    rig.switch_on().await;
+    choose(Menu::App(0)).await;
+    assert_eq!(profiles(), [""; 0], "the settings are not active yet");
+    rig.windows.send_replace(window("firefox", true));
+    rig.wait(0.01).await;
+    assert_eq!(profiles(), ["profile Undo"]);
+    choose(Menu::Others).await;
+    assert_eq!(profiles(), ["profile Scroll"]);
+    rig.windows.send_replace(window("org.kde.kate", false));
+    rig.wait(0.01).await;
+    assert_eq!(profiles(), ["profile Undo"], "back at work");
+    rig.windows.send_replace(window("org.kde.kate", true));
+    rig.wait(0.01).await;
+    assert_eq!(profiles(), ["profile Scroll"], "back in the settings");
+    choose(Menu::App(7)).await;
+    assert_eq!(profiles(), [""; 0], "an app that is not there has the menu for all others");
+    rig.setups.send_replace(setup(CONFIG));
+    rig.wait(0.01).await;
+    assert_eq!(profiles(), ["profile Undo"], "without a preview, that of the window before");
 }
 
 #[tokio::test(start_paused = true)]
@@ -395,7 +432,7 @@ async fn a_reload_for_another_application_does_not_interrupt_a_turn() {
     assert_eq!(rig.take_log(), ["slices 4", "renew"]);
     rig.touch(&[TURN, Touch::Up]).await;
     assert_eq!(rig.take_log(), ["scroll 1", "hold false"]);
-    rig.windows.send_replace(Window { class: "org.kde.kate".into(), ..Default::default() });
+    rig.windows.send_replace(window("org.kde.kate", false));
     rig.wait(0.01).await;
     rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert_eq!(rig.take_log(), ["profile Undo", "hold true", "scroll 6", "hold false"]);

@@ -30,6 +30,11 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 22 | System tests | The installed odial is tried in a virtual machine, on any computer and on GitHub | in progress |
 | 23 | Settings of the dial on the screen | The settings window says when an unused dial leaves the screen, or that it stays, and switches the picture off | done |
 | 24 | Styles | The dial on the screen has five looks to choose from, such as Dusk or the colours of KDE, and two sizes | done |
+| 25 | Preview of menus | The settings window opens on the app used last, and the dial shows the app chosen there and its changes before they are saved | done |
+| 26 | Raising the settings | A click on the dial brings back a settings window that is minimised or behind others, with the menu for the current app | done |
+| 27 | Showing what is not saved | The settings window marks the menus and functions that are not saved, and names them beside Save | done |
+| 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
+| 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
 
 ## Later
 

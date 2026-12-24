@@ -8,18 +8,18 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use nix::unistd::getuid;
-use odial::config::{Config, Profile, Window};
+use odial::config::{Active, Config, Profile};
 use odial::daemon::{self, Machine};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
-use odial::kde::{self, PointerHold};
+use odial::kde::{self, PointerHold, Reports};
 use odial::light::Light;
 use odial::log;
 use odial::output::{self, Output};
 use odial::privilege::with_granted_group;
 use odial::session::{self, ActiveUser};
-use odial::setup::{self, Setup, UnknownTouchpad};
+use odial::setup::{Setup, Sources, UnknownTouchpad};
 use odial::touchpad::{self, TouchReader, Touchpad};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
@@ -175,7 +175,9 @@ async fn run(
         .context("the login manager does not answer")?
         .context("cannot ask the login manager who is at the screen")?;
 
-    let desktop = match Desktop::connect(&touchpad.event).await {
+    let (config, layout) = (setup.config.clone(), setup.layout);
+    let (mut sources, setups) = Sources::new(setup);
+    let desktop = match Desktop::connect(&touchpad.event, setups.clone()).await {
         Ok(desktop) => Some(desktop),
         Err(zbus::Error::NameTaken) => bail!(UserError::AlreadyRunning),
         Err(error) => {
@@ -185,9 +187,9 @@ async fn run(
             None
         }
     };
-    let windows = match &desktop {
-        Some(desktop) => desktop.windows.clone(),
-        None => watch::channel(Window::default()).1,
+    let (windows, mut previews) = match &desktop {
+        Some(Desktop { reports, .. }) => (reports.windows.clone(), reports.previews.clone()),
+        None => (watch::channel(Active::default()).1, watch::channel(None).1),
     };
     let pointer = desktop.as_ref().map(|desktop| desktop.pointer.clone());
 
@@ -195,15 +197,10 @@ async fn run(
         let mut reader = TouchReader::new(events)
             .with_context(|| format!("cannot read {}", touchpad.event.display()))?;
         let (display, updates) = mpsc::unbounded_channel();
-        let feed = display::feed(
-            files::display_socket(),
-            user,
-            setup.config.settings.menu_slices,
-            updates,
-        );
+        let feed =
+            display::feed(files::display_socket(), user, config.settings.menu_slices, updates);
         let feed = tokio::spawn(feed);
         let light = usable_light(light);
-        let config = setup.config.clone();
         let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
         let output = Output::new(uinput);
@@ -214,20 +211,26 @@ async fn run(
         } else {
             "hold the corner icon"
         };
-        let dial = Dial::new(settings, setup.layout, reader.far_corner(), profile);
-        let (setups, current) = watch::channel(Arc::new(setup));
-        let reloading = async {
-            while reload.recv().await.is_some() {
-                setup::reload(&setups, Setup::load(named, id, known_first));
+        let dial = Dial::new(settings, layout, reader.far_corner(), profile);
+        let updating = async {
+            loop {
+                tokio::select! {
+                    Some(()) = reload.recv() => {
+                        sources.reload(Setup::load(named, id, known_first));
+                    }
+                    Ok(()) = previews.changed() => {
+                        sources.show(previews.borrow_and_update().clone());
+                    }
+                    else => std::future::pending().await,
+                }
             }
-            std::future::pending().await
         };
         info!("ready; {gesture} to switch the dial on");
         let result = tokio::select! {
             result = daemon::operate(
-                current, dial, &mut reader, windows, &mut presence, &mut hardware, stop,
+                setups, dial, &mut reader, windows, &mut presence, &mut hardware, stop,
             ) => result,
-            never = reloading => never,
+            never = updating => never,
         };
         drop(hardware);
         let _ = timeout(DISPLAY_TIMEOUT, feed).await;
@@ -255,7 +258,7 @@ fn usable_light(light: Option<io::Result<Light>>) -> Option<Light> {
 /// The connection to KDE and the tasks that use it.
 struct Desktop {
     connection: Connection,
-    windows: watch::Receiver<Window>,
+    reports: Reports,
     pointer: watch::Sender<bool>,
     pointer_task: JoinHandle<()>,
     script: PathBuf,
@@ -263,13 +266,13 @@ struct Desktop {
 }
 
 impl Desktop {
-    async fn connect(event: &Path) -> zbus::Result<Self> {
+    async fn connect(event: &Path, setups: watch::Receiver<Arc<Setup>>) -> zbus::Result<Self> {
         let connecting = async {
-            let (connection, windows) = kde::connect(Builder::session()).await?;
+            let (connection, reports) = kde::connect(Builder::session(), setups).await?;
             kde::claim_name(&connection).await?;
-            zbus::Result::Ok((connection, windows))
+            zbus::Result::Ok((connection, reports))
         };
-        let (connection, windows) = timeout(CONNECT_TIMEOUT, connecting)
+        let (connection, reports) = timeout(CONNECT_TIMEOUT, connecting)
             .await
             .map_err(|_| zbus::Error::Failure("the session bus does not answer".into()))??;
 
@@ -291,7 +294,7 @@ impl Desktop {
                 }
             }
         });
-        Ok(Self { connection, windows, pointer, pointer_task, script, script_task })
+        Ok(Self { connection, reports, pointer, pointer_task, script, script_task })
     }
 
     /// Gives the pointer back and removes the script from KWin.
