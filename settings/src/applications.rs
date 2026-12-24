@@ -1,8 +1,10 @@
 //! The installed programs, from their `.desktop` files.
 
 use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
+
+use odial::scheme::data_folders;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Application {
@@ -33,17 +35,6 @@ impl Application {
 /// The folders with `.desktop` files, the most important first.
 pub fn folders() -> Vec<PathBuf> {
     data_folders().into_iter().map(|folder| folder.join("applications")).collect()
-}
-
-/// Where programs keep what belongs to them, the user's own folder first.
-pub fn data_folders() -> Vec<PathBuf> {
-    let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
-    let own = variable("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-        let home = variable("HOME")?;
-        Some(Path::new(&home).join(".local/share"))
-    });
-    let system = variable("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    own.into_iter().chain(env::split_paths(&system)).collect()
 }
 
 /// Sorted by name. `language` is like the variable `LANG`.

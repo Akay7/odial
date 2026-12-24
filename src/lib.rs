@@ -10,6 +10,7 @@ pub mod light;
 pub mod log;
 pub mod output;
 pub mod privilege;
+pub mod scheme;
 pub mod session;
 pub mod setup;
 pub mod touch;

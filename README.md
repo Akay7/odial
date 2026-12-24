@@ -110,19 +110,31 @@ With a single function that can be turned there is no menu: turning uses it righ
 
 A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
 
-The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, set `hide_after` in the [configuration file](#configure). While the settings window is open, the dial stays.
+The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open, the dial stays.
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
 ## Configure
 
-Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a fitting menu. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. Saving makes odial use the changes at once.
+Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a fitting menu. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
 
 The dial stays on the screen while the settings window is open, with the menu of the app that you used last. So if you open the settings from Firefox, you see the menu for Firefox, and your changes to it as soon as you save them.
 
 There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 
-The window keeps to the dial menus. Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
+On the tab **Dial on the screen** you choose after how many seconds an unused dial leaves the screen, or that it stays, one of two sizes, and one of five styles:
+
+| Style | Looks like |
+|---|---|
+| Classic | Dark and flat |
+| Dusk | A raised centre, shades of slate, and amber for the selected function |
+| KDE colours | The colour scheme of your desktop |
+| Light | Light colours and a soft shadow |
+| Minimal | Only a thin ring, the icons and the name on a small dark label |
+
+The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu.
+
+Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
 
 Every account has its own file, `~/.config/odial/config.toml`. Start from a copy of the defaults; the file explains every setting. The openSUSE package has it in `/usr/share/doc/packages/odial/default.toml`, otherwise it is in `config`:
 
@@ -148,13 +160,13 @@ Check the file and apply it:
 odial --check && systemctl --user reload odial odial-display
 ```
 
-The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. A new `[display]` position counts from the next time the dial appears.
+The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. The dial on the screen gets a new style at once, but a new `position` or `margin` counts from the next time it appears.
 
 ## On-screen dial
 
 `odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
-It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick.
+It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick. The same is true if you switch the picture off in the settings.
 
 It replaces `dialpad_ui.py` of the Python project, which does not work with odial any more.
 
@@ -162,7 +174,7 @@ It replaces `dialpad_ui.py` of the Python project, which does not work with odia
 
 - `journalctl --user -u odial` shows what odial is doing. For more detail, run `ODIAL_LOG=odial=debug odial` in a terminal after stopping the service. The installed odial never logs touches, because any program could read them that way.
 - **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l $(which odial)` must start with `-rwxr-sr-x` and show `root odial`. Install odial again as above and reboot.
-- **Nothing appears on the screen:** `systemctl --user status odial-display` shows whether the display runs and why not.
+- **Nothing appears on the screen:** see whether **Dial settings** → **Dial on the screen** has it switched off. If not, `systemctl --user status odial-display` shows whether the display runs and why not.
 - **The touchpad stays off:** odial switches it off in KDE while you use the dial. Starting odial again switches it back on. You can also do it in System Settings → Mouse & Touchpad.
 
 ## Remove

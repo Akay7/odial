@@ -1,6 +1,6 @@
 //! Changes the text of the configuration, and only where the user changed something.
 
-use odial::config::{Config, DEFAULT_CONFIG};
+use odial::config::{Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 /// Whose functions: an application of the file, by its place, or all others.
@@ -81,6 +81,12 @@ impl Document {
         Config::parse(text).map_err(|error| error.to_string())?;
         let toml: DocumentMut =
             text.parse().map_err(|error: toml_edit::TomlError| error.to_string())?;
+        for section in ["display", "settings"] {
+            // odial would also read a list of the values.
+            if toml.get(section).is_some_and(|section| !section.is_table_like()) {
+                return Err(format!("`{section}` must be a section, not a list"));
+            }
+        }
         let unchanged = toml.to_string();
         Ok(Self { toml, file: text.to_owned(), unchanged })
     }
@@ -93,6 +99,86 @@ impl Document {
     pub fn mark_saved(&mut self, text: &str) {
         self.file = text.to_owned();
         self.unchanged = self.toml.to_string();
+    }
+
+    /// What is in the file, without the changes made here.
+    pub fn without_changes(&self) -> Self {
+        Self::parse(&self.file).expect("it was read or written before")
+    }
+
+    /// Call it when `saved`, which is what was in the file after this `change`, has been written
+    /// as `text`. The other changes made here stay.
+    pub fn mark_change_saved(&mut self, saved: Self, text: &str, change: impl Fn(&mut Self)) {
+        let has_others = self.is_changed();
+        let before = std::mem::replace(self, saved);
+        self.mark_saved(text);
+        if has_others {
+            self.toml = before.toml;
+            change(self);
+        }
+    }
+
+    /// Whether the dial appears on the screen.
+    pub fn is_dial_shown(&self) -> bool {
+        read_show(&self.toml)
+    }
+
+    pub fn show_dial(&mut self, show: bool) {
+        if show != read_show(&self.toml) {
+            self.set("display", "show", show.into());
+        }
+    }
+
+    pub fn style(&self) -> Style {
+        read_style(&self.toml)
+    }
+
+    pub fn set_style(&mut self, style: Style) {
+        if style != read_style(&self.toml) {
+            self.set("display", "style", style.name().into());
+        }
+    }
+
+    pub fn size(&self) -> Size {
+        read_size(&self.toml)
+    }
+
+    pub fn set_size(&mut self, size: Size) {
+        if size != read_size(&self.toml) {
+            self.set("display", "size", size.name().into());
+        }
+    }
+
+    /// After how many seconds an unused dial leaves the screen. 0 means that it stays.
+    pub fn hide_after(&self) -> f64 {
+        read_hide_after(&self.toml)
+    }
+
+    pub fn set_hide_after(&mut self, seconds: u32) {
+        if f64::from(seconds) != read_hide_after(&self.toml) {
+            self.set("settings", "hide_after", i64::from(seconds).into());
+        }
+    }
+
+    /// Changes one setting, in a new section if there is none.
+    fn set(&mut self, section: &str, key: &str, value: Value) {
+        if !self.toml.contains_key(section) {
+            // The comments at the end of the file stay above it.
+            let before = self.toml.trailing().as_str().unwrap_or_default().trim_end().to_owned();
+            self.toml.set_trailing("");
+            let is_first = before.is_empty() && self.toml.to_string().is_empty();
+            let mut table = Table::new();
+            table.decor_mut().set_prefix(match before.as_str() {
+                "" if is_first => String::new(),
+                "" => "\n".into(),
+                before => format!("{before}\n\n"),
+            });
+            // At the end, without moving what the user wrote.
+            table.set_position(Some(isize::MAX));
+            self.toml.insert(section, Item::Table(table));
+        }
+        let table = self.toml[section].as_table_like_mut().expect("checked when it was read");
+        set_value(table, key, value);
     }
 
     /// The entry that odial uses for a window with one of these classes. The title of a window
@@ -271,6 +357,44 @@ impl Document {
     }
 }
 
+fn read_show(toml: &DocumentMut) -> bool {
+    let show = toml.get("display").and_then(|display| display.get("show")?.as_bool());
+    show.unwrap_or(Display::default().show)
+}
+
+fn read_style(toml: &DocumentMut) -> Style {
+    let name = toml.get("display").and_then(|display| display.get("style")?.as_str());
+    let style = Style::ALL.into_iter().find(|style| Some(style.name()) == name);
+    style.unwrap_or(Display::default().style)
+}
+
+fn read_size(toml: &DocumentMut) -> Size {
+    let name = toml.get("display").and_then(|display| display.get("size")?.as_str());
+    let size = Size::ALL.into_iter().find(|size| Some(size.name()) == name);
+    size.unwrap_or(Display::default().size)
+}
+
+fn read_hide_after(toml: &DocumentMut) -> f64 {
+    let seconds = toml.get("settings").and_then(|settings| number(settings.get("hide_after")?));
+    seconds.unwrap_or(HIDE_AFTER)
+}
+
+/// Written with or without a point.
+fn number(item: &Item) -> Option<f64> {
+    item.as_float().or_else(|| Some(item.as_integer()? as f64))
+}
+
+/// Keeps a comment at the end of the line.
+fn set_value(table: &mut dyn TableLike, key: &str, mut value: Value) {
+    if let Some(old) = table.get(key).and_then(Item::as_value) {
+        *value.decor_mut() = old.decor().clone();
+        *table.get_mut(key).expect("it was there just now") = Item::Value(value);
+    } else {
+        table.remove(key);
+        table.insert(key, Item::Value(value));
+    }
+}
+
 fn built_in_functions() -> Item {
     let built_in: DocumentMut =
         DEFAULT_CONFIG.parse().expect("the built-in configuration is valid");
@@ -308,7 +432,6 @@ fn as_table(item: &mut Item) -> &mut Table {
 fn read_function(table: &dyn TableLike) -> Function {
     let text = |key| table.get(key).and_then(Item::as_str).map(ToOwned::to_owned);
     let action = |key| table.get(key).and_then(Item::as_table_like).and_then(read_action);
-    let number = |item: &Item| item.as_float().or_else(|| Some(item.as_integer()? as f64));
     Function {
         title: text("title").unwrap_or_default(),
         icon: text("icon"),
@@ -373,17 +496,11 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
         if !is_changed {
             return;
         }
-        let Some(mut value) = value else {
-            table.remove(key);
-            return;
-        };
-        // Keeps a comment at the end of the line.
-        if let Some(old) = table.get(key).and_then(Item::as_value) {
-            *value.decor_mut() = old.decor().clone();
-            *table.get_mut(key).expect("it was there just now") = Item::Value(value);
-        } else {
-            table.remove(key);
-            table.insert(key, Item::Value(value));
+        match value {
+            Some(value) => set_value(table, key, value),
+            None => {
+                table.remove(key);
+            }
         }
     };
     set("title", old.title != new.title, Some(new.title.as_str().into()));

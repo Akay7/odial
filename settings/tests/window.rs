@@ -2,10 +2,10 @@
 
 use std::fs;
 
+use iced::Settings;
 use iced::keyboard::key::{Code, Physical};
-use iced::{Settings, Size};
 use iced_test::{Simulator, selector};
-use odial::config::{Action, Config, Window as ActiveWindow};
+use odial::config::{Action, Config, Size, Style, Window as ActiveWindow};
 use odial_settings::applications::Application;
 use odial_settings::document::Menu;
 use odial_settings::window::{Effect, Message, Window};
@@ -42,7 +42,7 @@ impl Rig {
     }
 
     fn ui(&self) -> Simulator<'_, Message> {
-        Simulator::with_size(Settings::default(), Size::new(900.0, 900.0), self.window.view())
+        Simulator::with_size(Settings::default(), iced::Size::new(900.0, 900.0), self.window.view())
     }
 
     fn shows(&self, text: &str) -> bool {
@@ -358,11 +358,11 @@ fn closing_asks_about_unsaved_changes() {
 #[test]
 fn the_result_of_applying_is_told() {
     let mut rig = Rig::new("");
-    rig.send(vec![Message::Applied(Ok(false))]);
+    rig.send(vec![Message::Save, Message::Applied(Ok(false))]);
     assert!(
         rig.shows("Saved. odial does not run as a service, so start it again to use the changes.")
     );
-    rig.send(vec![Message::Applied(Ok(true))]);
+    rig.send(vec![Message::Save, Message::Applied(Ok(true))]);
     assert!(rig.shows("Saved. The dial uses it now."));
     rig.send(vec![Message::Applied(Err("no bus".into()))]);
     assert!(rig.window.notice().unwrap().contains("no bus"));
@@ -465,7 +465,7 @@ fn a_program_with_several_versions_has_one_name() {
     assert!(saved.contains("match = [\"blender\"]"), "{saved}");
 
     let updated = Window::new(path, vec![blender(&["", "-5.3"])]);
-    let size = Size::new(900.0, 900.0);
+    let size = iced::Size::new(900.0, 900.0);
     assert!(
         Simulator::with_size(Settings::default(), size, updated.view()).find("Blender").is_ok()
     );
@@ -659,4 +659,217 @@ fn quick_clicks_on_a_group_do_no_harm() {
     assert!(rig.shows("Group: empty"));
     rig.click_id("delete-1".into());
     assert!(!rig.shows("Views"), "it was added once");
+}
+
+const DIAL_PAGE: &str = "Dial on the screen";
+const BAD_TIME: &str = "Enter a whole number of seconds above 0.";
+
+impl Rig {
+    fn enter_seconds(&mut self, text: &str) {
+        self.send(vec![Message::Seconds(text.into())]);
+    }
+
+    fn display(&self) -> odial::config::Display {
+        Config::parse(&self.file().unwrap()).unwrap().display
+    }
+}
+
+#[test]
+fn the_page_for_the_dial_shows_the_file_or_the_defaults() {
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    assert!(!rig.shows("The menu for all other apps"));
+    assert!(rig.shows("seconds without a touch"));
+    assert!(!rig.shows("Save"), "nothing here waits for it");
+    assert!(rig.file().is_none() && rig.effects.is_empty(), "looking is not a change");
+    rig.type_into("seconds", "0");
+    assert_eq!(rig.file().unwrap(), "[settings]\nhide_after = 50\n", "it was 5");
+
+    let mut rig = Rig::new("[settings]\nhide_after = 2.5\n[display]\nshow = false\n");
+    rig.click(DIAL_PAGE);
+    rig.click_id("show".into());
+    assert_eq!(rig.effects, [Effect::Apply], "without another click");
+    let file = "[settings]\nhide_after = 2.5\n[display]\nshow = true\n";
+    assert_eq!(rig.file().unwrap(), file);
+    assert!(!rig.window.is_changed());
+}
+
+#[test]
+fn a_dial_can_stay_and_leave_again() {
+    let mut rig = Rig::new(KATE);
+    rig.click(DIAL_PAGE);
+    rig.enter_seconds("10");
+    rig.click_id("leave".into());
+    assert!(!rig.shows("seconds without a touch"));
+    assert!(rig.file().unwrap().ends_with("\n[settings]\nhide_after = 0\n"));
+    rig.click_id("leave".into());
+    assert!(rig.shows("seconds without a touch"));
+    assert!(rig.file().unwrap().ends_with("\n[settings]\nhide_after = 5\n"), "it is suggested");
+    assert!(rig.file().unwrap().starts_with(KATE));
+}
+
+#[test]
+fn a_time_that_is_no_number_is_not_saved() {
+    let mut rig = Rig::new("[settings]\nhide_after = 3\n");
+    rig.click(DIAL_PAGE);
+    for text in ["", "x", "0", "-1", "1.5", "5 s", "99999999999999999999"] {
+        rig.enter_seconds("12");
+        assert!(!rig.shows(BAD_TIME) && !rig.window.is_changed());
+        rig.effects.clear();
+        rig.enter_seconds(text);
+        assert!(rig.shows(BAD_TIME), "{text:?}");
+        rig.send(vec![Message::Save]);
+        assert!(rig.effects.is_empty());
+        assert_eq!(rig.file().unwrap(), "[settings]\nhide_after = 12\n");
+        assert!(rig.window.is_changed(), "closing asks first");
+        rig.click("Apps");
+        assert!(rig.shows(BAD_TIME), "it is not lost by leaving the page");
+    }
+    rig.enter_seconds(" 12 ");
+    assert!(!rig.shows(BAD_TIME) && !rig.window.is_changed());
+    assert!(rig.effects.is_empty(), "the file says so already");
+    rig.click("Apps");
+    assert!(rig.shows("The menu for all other apps"));
+}
+
+#[test]
+fn what_odial_refuses_or_someone_else_changed_is_not_saved_at_once() {
+    let mut rig = Rig::new("[settings]\nhide_after = 3\n");
+    rig.click(DIAL_PAGE);
+    rig.enter_seconds("4000000000");
+    assert!(rig.window.notice().unwrap().starts_with("Not saved: "));
+    let other = "[settings]\nhide_after = 3\n# mine\n";
+    fs::write(rig.dir.path().join("config.toml"), other).unwrap();
+    rig.click("Dusk");
+    assert!(rig.window.notice().unwrap().contains("changed by another program"));
+    assert!(rig.shows("Dark and flat."), "what applies");
+    assert_eq!(rig.file().unwrap(), other);
+    assert!(rig.effects.is_empty() && !rig.window.is_changed());
+}
+
+#[test]
+fn a_menu_in_the_works_is_not_saved_with_the_dial() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("delete-0".into());
+    rig.click(DIAL_PAGE);
+    rig.click("Dusk");
+    rig.click("Light");
+    rig.enter_seconds("7");
+    let own = "\n[display]\nstyle = \"light\"\n\n[settings]\nhide_after = 7\n";
+    assert_eq!(rig.file().unwrap(), format!("{KATE}{own}"));
+    assert!(rig.window.is_changed(), "the menu");
+    rig.click("Apps");
+    assert!(!rig.shows("Undo") && rig.shows("Terminal"));
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("kate"), ["Terminal"]);
+    assert!(rig.file().unwrap().ends_with(own));
+    assert!(!rig.window.is_changed());
+}
+
+#[test]
+fn a_new_app_without_functions_does_not_hold_up_the_dial() {
+    let mut rig = Rig::new("");
+    rig.click("Add app");
+    rig.click("Kate");
+    rig.click(DIAL_PAGE);
+    rig.click("Compact");
+    assert_eq!(rig.file().unwrap(), "[display]\nsize = \"compact\"\n");
+    assert!(rig.window.is_changed());
+}
+
+#[test]
+fn without_the_picture_the_time_keeps_its_value() {
+    let mut rig = Rig::new("[settings]\nhide_after = 3\n");
+    rig.click(DIAL_PAGE);
+    rig.enter_seconds("");
+    rig.click_id("show".into());
+    assert!(!rig.shows(BAD_TIME), "it could not be corrected");
+    rig.click_id("leave".into());
+    rig.send(vec![Message::Seconds("8".into()), Message::LeaveScreen(false)]);
+    let file = rig.file().unwrap();
+    assert_eq!(file, "[settings]\nhide_after = 3\n\n[display]\nshow = false\n");
+    assert!(!rig.display().show);
+}
+
+#[test]
+fn the_page_for_the_dial_is_apart_from_the_apps() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click(DIAL_PAGE);
+    for text in ["All other apps", "Kate", "Add app"] {
+        assert!(!rig.shows(text), "{text}");
+    }
+    rig.click("Apps");
+    assert!(rig.shows("All other apps"));
+    assert!(rig.shows("Undo"), "the menu that was open before");
+    rig.click("Change");
+    rig.type_into("title", "x");
+    rig.click(DIAL_PAGE);
+    assert!(rig.shows("Choose Done or Cancel first."));
+}
+
+#[test]
+fn a_style_and_a_size_are_chosen_by_their_names() {
+    let mut rig = Rig::new("[display]\nmargin = 8 # small\n");
+    rig.click(DIAL_PAGE);
+    assert!(rig.shows("Dark and flat."), "Classic is the default");
+    for name in ["Light", "Minimal", "KDE colours", "Classic", "Dusk"] {
+        rig.click(name);
+        assert_eq!(rig.shows("Dark and flat."), name == "Classic");
+    }
+    assert_eq!(rig.effects.len(), 5);
+    rig.click("Dusk");
+    assert_eq!(rig.effects.len(), 5, "it is chosen already");
+    rig.click("Compact");
+    let file = "[display]\nmargin = 8 # small\nstyle = \"dusk\"\nsize = \"compact\"\n";
+    assert_eq!(rig.file().unwrap(), file);
+    rig.click("Normal");
+    rig.click("Classic");
+    let display = rig.display();
+    assert_eq!((display.style, display.size), (Style::Classic, Size::Normal));
+}
+
+#[test]
+fn without_the_picture_style_and_size_keep_their_values() {
+    let only_lines = "Only a thin ring, the icons, and the name on a small dark label.";
+    let mut rig = Rig::new("[display]\nstyle = \"minimal\"\n");
+    rig.click(DIAL_PAGE);
+    assert!(rig.shows(only_lines));
+    rig.click_id("show".into());
+    rig.click("Dusk");
+    rig.click("Compact");
+    rig.send(vec![Message::Style(Style::Dusk), Message::Size(Size::Compact)]);
+    assert!(rig.shows(only_lines));
+    assert_eq!(rig.file().unwrap(), "[display]\nstyle = \"minimal\"\nshow = false\n");
+}
+
+#[test]
+fn a_late_answer_does_not_hide_other_news() {
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    rig.click("Dusk");
+    fs::write(rig.dir.path().join("config.toml"), "# mine\n").unwrap();
+    rig.click("Light");
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert!(rig.window.notice().unwrap().starts_with("Not saved: "));
+    rig.click("Apps");
+    rig.send(vec![Message::Applied(Ok(true))]);
+    assert_eq!(rig.window.notice(), None, "it is about another page");
+    rig.send(vec![Message::Applied(Err("no".into()))]);
+    assert!(rig.window.notice().unwrap().contains("no"));
+}
+
+#[test]
+fn closing_only_asks_while_something_is_not_saved() {
+    let asks = "There are changes that are not saved.";
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    rig.enter_seconds("");
+    rig.send(vec![Message::CloseRequested]);
+    assert!(rig.shows(asks));
+    rig.enter_seconds("12");
+    assert!(!rig.shows(asks));
+    rig.enter_seconds("");
+    assert!(!rig.shows(asks), "not before closing again");
 }

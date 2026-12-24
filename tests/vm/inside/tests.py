@@ -10,6 +10,7 @@ import traceback
 
 from desktop import HERE, Keys, Session, install, run, until
 from hid import Mouse, Touchpad
+from screen import pixel
 
 F13, F14, F15 = 183, 184, 185
 HIDE_AFTER = 3
@@ -24,6 +25,12 @@ def functions(table, *keys):
 SETTINGS = f"[settings]\nhide_after = {HIDE_AFTER}\n"
 APP = '[[app]]\nmatch = ["kdialog"]\n' + functions("app", "F14")
 CONFIG = SETTINGS + functions("default", "F13") + APP
+STAYING = CONFIG.replace(SETTINGS, "[settings]\nhide_after = 0\n")
+
+# Inside of the centre of the dial but beside its text, and in its ring at the top, above the other windows.
+CENTRE = (640, 445)
+EDGE = (640, 305)
+CLASSIC = (0x21, 0x25, 0x35)
 
 # After its rules, like at the start of a computer.
 install()
@@ -55,12 +62,22 @@ def turning_sends(*codes):
     expect("keys", list(codes), keys.pressed())
 
 
+def reads():
+    """How often odial has read the configuration again."""
+    return first.log("odial").count("as it is now")
+
+
 def names(session=first):
     return [window["name"] for window in session.windows()]
 
 
 def is_shown():
     return "odial-display" in names()
+
+
+def is_green(colour):
+    """More than anything else, as in the style Dusk."""
+    return max(colour) == colour[1] != colour[2]
 
 
 def active():
@@ -117,7 +134,7 @@ def a_mistake_in_the_file_changes_nothing():
     turning_sends(F15, F15, F15)
     first.configure(CONFIG)
     first.reload()
-    until("the correct file is used", lambda: first.log("odial").count("as it is now") == 2)
+    until("the correct file is used", lambda: reads() == 2)
     turning_sends(F13, F13, F13)
 
 
@@ -149,14 +166,40 @@ def saving_in_the_settings_leaves_the_dial_on():
     """Without a menu of its own, the program gets the normal one."""
     before = first.process("odial"), first.process("odial-display")
     lights = pad.switched
-    click_in_settings(50, 99)  # the program in the list
-    click_in_settings(-85, 76)  # Remove app
+    click_in_settings(50, 147)  # the program in the list
+    click_in_settings(-85, 124)  # Remove app
     click_in_settings(-42, -28)  # Save
     until("the file is saved", lambda: "kdialog" not in first.config.read_text())
-    until("odial has read it", lambda: first.log("odial").count("as it is now") == 3)
+    until("odial has read it", lambda: reads() == 3)
     turning_sends(F13, F13, F13)
     expect("the processes", before, (first.process("odial"), first.process("odial-display")))
     expect("how often the light was switched", lights, pad.switched)
+
+
+def the_picture_can_be_switched_off_and_on_again():
+    lights = pad.switched
+    click_in_settings(147, 60)  # Dial on the screen
+    click_in_settings(40, 188)  # Show the dial on the screen
+    until("the dial has left the screen", lambda: not is_shown())
+    until("odial has read it", lambda: reads() == 4)
+    turning_sends(F13, F13, F13)
+    expect("the dial is on the screen", False, is_shown())
+    click_in_settings(40, 188)
+    until("odial has read it again", lambda: reads() == 5)
+    turning_sends(F13, F13, F13)
+    until("the dial is on the screen again", is_shown)
+    expect("how often the light was switched", lights, pad.switched)
+
+
+def another_style_applies_to_the_dial_on_the_screen():
+    first.activate("org.kde.kdialog")
+    until("the dial has its usual colour", lambda: pixel(*CENTRE) == CLASSIC)
+    first.activate("odial-settings")
+    click_in_settings(127, 300)  # Dusk
+    until("the file is saved", lambda: 'style = "dusk"' in first.config.read_text())
+    first.activate("org.kde.kdialog")
+    until("the dial is above the settings", lambda: order() == ["settings", "dial"])
+    until("the dial has the new colour", lambda: is_green(pixel(*CENTRE)))
 
 
 def the_dial_goes_after_the_settings_have_closed():
@@ -164,6 +207,32 @@ def the_dial_goes_after_the_settings_have_closed():
     until("the settings have closed", lambda: "odial-settings" not in names())
     until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
     expect("the light", True, pad.light)
+
+
+def a_dial_can_stay():
+    first.configure(STAYING)
+    first.reload()
+    until("odial has read it", lambda: reads() == 7)
+    turn()
+    until("the dial is on the screen", is_shown)
+    time.sleep(HIDE_AFTER + 2)
+    expect("the dial is still on the screen", True, is_shown())
+
+
+def a_smaller_dial_leaves_the_clicks_beside_it_alone():
+    expect("the colour of the dial", CLASSIC, pixel(*CENTRE))
+    behind = pixel(10, 10)
+    assert pixel(*EDGE) != behind, "the dial is not where it should be"
+    first.configure(STAYING + '[display]\nsize = "compact"\n')
+    first.reload()
+    until("the dial is smaller", lambda: pixel(*EDGE) == behind)
+    expect("the colour of the dial", CLASSIC, pixel(*CENTRE))
+    mouse.click(EDGE[0] / 1280, EDGE[1] / 800)
+    time.sleep(2)
+    expect("the settings are open", False, "odial-settings" in names())
+    first.configure(CONFIG)
+    first.reload()
+    until("odial has read it again", lambda: reads() == 9)
 
 
 def another_user_at_the_screen_gets_nothing():
@@ -193,7 +262,11 @@ TESTS = [
     the_dial_stays_with_the_menu_of_the_last_window_while_the_settings_are_open,
     the_active_settings_are_above_the_dial,
     saving_in_the_settings_leaves_the_dial_on,
+    the_picture_can_be_switched_off_and_on_again,
+    another_style_applies_to_the_dial_on_the_screen,
     the_dial_goes_after_the_settings_have_closed,
+    a_dial_can_stay,
+    a_smaller_dial_leaves_the_clicks_beside_it_alone,
     another_user_at_the_screen_gets_nothing,
 ]
 

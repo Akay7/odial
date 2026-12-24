@@ -1,8 +1,16 @@
 //! Looks at pixels of the drawn dial. Angles are in degrees clockwise from the top.
 
+use odial::config::{Size, Style};
+use odial_display::look::Look;
 use odial_display::message::{Slice, View};
-use odial_display::picture::{Painter, SIZE};
+use odial_display::picture::Painter;
 use resvg::tiny_skia::Pixmap;
+
+const SIZE: u32 = 236;
+
+fn classic() -> Look {
+    Look::of(Style::Classic, Size::Normal, || None)
+}
 
 type Colour = [u8; 4];
 const CLEAR: Colour = [0; 4];
@@ -21,7 +29,7 @@ fn at(picture: &Pixmap, angle: f64, radius: f64) -> Colour {
 }
 
 fn paint(view: &View) -> Pixmap {
-    Painter::new().paint(view, 2)
+    Painter::new().paint(view, &classic(), 2)
 }
 
 fn menu(slices: &[(Option<&str>, Option<&str>)], selected: Option<usize>) -> View {
@@ -54,7 +62,7 @@ fn differences(a: &Pixmap, b: &Pixmap, from: f64, to: f64) -> usize {
 #[test]
 fn the_picture_fits_the_scale_and_is_clear_around_the_dial() {
     for scale in [1, 2, 3] {
-        let picture = Painter::new().paint(&menu(&[EMPTY; 4], None), scale);
+        let picture = Painter::new().paint(&menu(&[EMPTY; 4], None), &classic(), scale);
         assert_eq!((picture.width(), picture.height()), (SIZE * scale, SIZE * scale));
         assert_eq!(picture.pixel(0, 0).unwrap().alpha(), 0);
         assert_ne!(at(&picture, 45.0, RING), CLEAR);

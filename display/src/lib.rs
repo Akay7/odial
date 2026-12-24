@@ -2,6 +2,7 @@
 
 pub mod drag;
 pub mod fonts;
+pub mod look;
 pub mod message;
 pub mod overlay;
 pub mod picture;

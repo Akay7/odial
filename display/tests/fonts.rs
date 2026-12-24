@@ -2,12 +2,16 @@
 
 use std::process::Command;
 
+use odial::config::{Size, Style};
+use odial_display::look::Look;
 use odial_display::message::View;
 use odial_display::picture::Painter;
 
 fn drawn(painter: &Painter, title: &str) -> usize {
     let view = |title: &str| View::Function { title: title.into(), value: None, unit: None };
-    let (empty, full) = (painter.paint(&view(""), 2), painter.paint(&view(title), 2));
+    let look = Look::of(Style::Classic, Size::Normal, || None);
+    let paint = |title| painter.paint(&view(title), &look, 2);
+    let (empty, full) = (paint(""), paint(title));
     empty.pixels().iter().zip(full.pixels()).filter(|(one, other)| one != other).count()
 }
 

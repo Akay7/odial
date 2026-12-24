@@ -1,11 +1,9 @@
 //! The colours of KDE, so that the window looks like the rest of the desktop.
 
-use std::path::{Path, PathBuf};
-use std::{env, fs};
-
 use iced::theme::Palette;
-use iced::widget::{button, container, pick_list, radio, rule, text_input};
+use iced::widget::{button, container, pick_list, radio, rule, text_input, toggler};
 use iced::{Border, Color, Theme, border, overlay};
+use odial::scheme::{Rgb, Scheme};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colours {
@@ -23,106 +21,30 @@ pub struct Colours {
     pub negative: Color,
 }
 
-const fn rgb(red: u8, green: u8, blue: u8) -> Color {
+const fn colour([red, green, blue]: Rgb) -> Color {
     Color::from_rgb8(red, green, blue)
-}
-
-/// The colours that the user has chosen in KDE, if this is KDE and they can be read.
-pub fn chosen() -> Option<Colours> {
-    let desktop = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if !desktop.split(':').any(|name| name == "KDE") {
-        return None;
-    }
-    let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
-    let own = variable("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(Path::new(&variable("HOME")?).join(".config")));
-    let system = variable("XDG_CONFIG_DIRS").unwrap_or_else(|| "/etc/xdg".into());
-    let files = own.into_iter().chain(env::split_paths(&system));
-    let files: Vec<_> = files.map(|folder| folder.join("kdeglobals")).collect();
-    let schemes = crate::applications::data_folders().into_iter();
-    let schemes: Vec<_> = schemes.map(|folder| folder.join("color-schemes")).collect();
-    kde(&files, &schemes)
-}
-
-/// The first of `files` that says something about colours counts. It has them itself, or names
-/// a scheme in one of the `schemes` folders. `None` if anything is missing or wrong.
-pub fn kde(files: &[PathBuf], schemes: &[PathBuf]) -> Option<Colours> {
-    let mut texts = files.iter().filter_map(|file| fs::read_to_string(file).ok());
-    texts.find_map(|text| {
-        if text.lines().any(|line| line.trim().starts_with("[Colors:")) {
-            return Some(read(&text));
-        }
-        let name = entry(&text, "General", "ColorScheme")?;
-        if name.contains('/') {
-            return Some(None);
-        }
-        let files = schemes.iter().map(|folder| folder.join(format!("{name}.colors")));
-        let scheme = files.filter_map(|file| fs::read_to_string(file).ok()).next();
-        Some(scheme.and_then(|text| read(&text)))
-    })?
-}
-
-fn read(text: &str) -> Option<Colours> {
-    let colour = |group: &str, key: &str| {
-        let numbers = entry(text, &format!("Colors:{group}"), key)?.split(',');
-        let numbers: Option<Vec<u8>> = numbers.map(|number| number.trim().parse().ok()).collect();
-        match numbers?[..] {
-            // The fourth is the opacity, which has no use here.
-            [red, green, blue] | [red, green, blue, _] => Some(rgb(red, green, blue)),
-            _ => None,
-        }
-    };
-    Some(Colours {
-        window: colour("Window", "BackgroundNormal")?,
-        view: colour("View", "BackgroundNormal")?,
-        button: colour("Button", "BackgroundNormal")?,
-        text: colour("Window", "ForegroundNormal")?,
-        quiet_text: colour("Window", "ForegroundInactive")?,
-        selection: colour("Selection", "BackgroundNormal")?,
-        selected_text: colour("Selection", "ForegroundNormal")?,
-        focus: colour("Window", "DecorationFocus")?,
-        negative: colour("Window", "ForegroundNegative")?,
-    })
-}
-
-fn entry<'a>(text: &'a str, group: &str, key: &str) -> Option<&'a str> {
-    let header = format!("[{group}]");
-    let lines = text.lines().map(str::trim).skip_while(|line| *line != header).skip(1);
-    let mut entries = lines.take_while(|line| !line.starts_with('['));
-    entries.find_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        (name.trim() == key).then(|| value.trim())
-    })
 }
 
 /// How rounded things are in Breeze.
 const RADIUS: f32 = 5.0;
 
 impl Colours {
-    pub const BREEZE_LIGHT: Self = Self {
-        window: rgb(239, 240, 241),
-        view: rgb(255, 255, 255),
-        button: rgb(252, 252, 252),
-        text: rgb(35, 38, 41),
-        quiet_text: rgb(112, 125, 138),
-        selection: rgb(61, 174, 233),
-        selected_text: rgb(255, 255, 255),
-        focus: rgb(61, 174, 233),
-        negative: rgb(218, 68, 83),
-    };
+    pub const BREEZE_LIGHT: Self = Self::of(Scheme::BREEZE_LIGHT);
+    pub const BREEZE_DARK: Self = Self::of(Scheme::BREEZE_DARK);
 
-    pub const BREEZE_DARK: Self = Self {
-        window: rgb(32, 35, 38),
-        view: rgb(20, 22, 24),
-        button: rgb(41, 44, 48),
-        text: rgb(252, 252, 252),
-        quiet_text: rgb(161, 169, 177),
-        selection: rgb(61, 174, 233),
-        selected_text: rgb(252, 252, 252),
-        focus: rgb(61, 174, 233),
-        negative: rgb(218, 68, 83),
-    };
+    pub const fn of(scheme: Scheme) -> Self {
+        Self {
+            window: colour(scheme.window),
+            view: colour(scheme.view),
+            button: colour(scheme.button),
+            text: colour(scheme.text),
+            quiet_text: colour(scheme.quiet_text),
+            selection: colour(scheme.selection),
+            selected_text: colour(scheme.selected_text),
+            focus: colour(scheme.focus),
+            negative: colour(scheme.negative),
+        }
+    }
 
     /// For everything without a style below.
     pub fn theme(&self) -> Theme {
@@ -194,6 +116,20 @@ impl Colours {
         }
     }
 
+    /// For one of several things, of which one is chosen.
+    pub fn option(&self, is_chosen: bool, status: button::Status) -> button::Style {
+        let normal = self.button(status);
+        if !is_chosen {
+            return normal;
+        }
+        let opacity = if status == button::Status::Disabled { 0.4 } else { 1.0 };
+        button::Style {
+            background: Some(self.selection.scale_alpha(opacity).into()),
+            text_color: self.selected_text,
+            ..normal
+        }
+    }
+
     /// Behind a list, or around one thing in it.
     pub fn view(&self) -> container::Style {
         container::background(self.view).border(self.border(self.line()))
@@ -246,6 +182,27 @@ impl Colours {
             selected_text_color: self.selected_text,
             selected_background: self.selection.into(),
             shadow: Default::default(),
+        }
+    }
+
+    pub fn switch(&self, status: toggler::Status) -> toggler::Style {
+        let (is_on, is_used, opacity) = match status {
+            toggler::Status::Active { is_toggled } => (is_toggled, false, 1.0),
+            toggler::Status::Hovered { is_toggled } => (is_toggled, true, 1.0),
+            toggler::Status::Disabled { is_toggled } => (is_toggled, false, 0.4),
+        };
+        let background = if is_on { mix(self.button, self.focus, 0.5) } else { self.button };
+        let edge = if is_on || is_used { self.focus } else { self.line() };
+        toggler::Style {
+            background: background.scale_alpha(opacity).into(),
+            background_border_width: 1.0,
+            background_border_color: edge.scale_alpha(opacity),
+            foreground: self.view.into(),
+            foreground_border_width: 1.0,
+            foreground_border_color: edge.scale_alpha(opacity),
+            text_color: Some(self.text.scale_alpha(opacity)),
+            border_radius: None,
+            padding_ratio: 0.1,
         }
     }
 

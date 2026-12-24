@@ -5,9 +5,10 @@ use std::process::ExitCode;
 use clap::Parser;
 use iced::keyboard::Event as KeyEvent;
 use iced::{Event, Size, Subscription, Task, event, system, window};
-use odial::{files, kde};
+use odial::{files, kde, scheme};
+use odial_settings::colours::Colours;
 use odial_settings::window::{Effect, Message, Window};
-use odial_settings::{applications, colours, service};
+use odial_settings::{applications, service};
 
 /// The same as the name of the `.desktop` file, so that the desktop finds the icon.
 const APPLICATION_ID: &str = kde::SETTINGS_WINDOW;
@@ -49,8 +50,8 @@ fn run(path: PathBuf) -> iced::Result {
         let language = language.find(|value| !value.is_empty()).unwrap_or_default();
         let programs = applications::find(&applications::folders(), &language);
         let window = Window::new(path.clone(), programs);
-        match colours::chosen() {
-            Some(colours) => (window.with_colours(colours), Task::none()),
+        match scheme::chosen() {
+            Some(scheme) => (window.with_colours(Colours::of(scheme)), Task::none()),
             None => (window, system::theme().map(Message::Mode)),
         }
     };

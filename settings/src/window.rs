@@ -6,10 +6,11 @@ use std::path::PathBuf;
 
 use iced::keyboard::key::Physical;
 use iced::widget::{
-    Column, button, column, container, pick_list, radio, row, rule, scrollable, space, text,
-    text_input,
+    Column, Row, button, column, container, pick_list, radio, row, rule, scrollable, space, text,
+    text_input, toggler,
 };
 use iced::{Center, Element, Fill, Theme, theme};
+use odial::config::{HIDE_AFTER, Size, Style};
 
 use crate::applications::{Application, recognise};
 use crate::colours::Colours;
@@ -43,6 +44,15 @@ pub enum Effect {
 #[derive(Debug, Clone)]
 pub enum Message {
     Choose(Menu),
+    /// The page for the dial on the screen.
+    OpenScreen,
+    ShowDial(bool),
+    Style(Style),
+    Size(Size),
+    /// Whether an unused dial leaves the screen.
+    LeaveScreen(bool),
+    /// After how long, as it was entered.
+    Seconds(String),
     AddApp,
     Search(String),
     /// By its place in the list of installed programs.
@@ -107,6 +117,11 @@ enum Page {
         original: Option<String>,
         title: String,
     },
+    /// The dial on the screen.
+    Screen {
+        /// As entered, which can be wrong. `None` if the dial stays.
+        seconds: Option<String>,
+    },
 }
 
 impl Window {
@@ -155,23 +170,38 @@ impl Window {
         self.is_editing() || self.document.as_ref().is_some_and(Document::is_changed)
     }
 
-    /// Whether something has been entered in a function or in the name of a group.
+    /// Whether something has been entered that is not in the document.
     fn is_editing(&self) -> bool {
         match &self.page {
             Page::Edit(editor) => editor.is_changed(),
             Page::NameGroup { original, title } => title != original.as_deref().unwrap_or_default(),
+            Page::Screen { .. } => self.is_time_wrong(),
             _ => false,
         }
     }
 
     /// Whether the page has to be finished before the changes are complete.
     fn is_unfinished(&self) -> bool {
-        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. })
+        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. }) || self.is_time_wrong()
+    }
+
+    /// Whether something else than a time was entered. It is not in the document then.
+    fn is_time_wrong(&self) -> bool {
+        let Page::Screen { seconds: Some(entered) } = &self.page else { return false };
+        whole_seconds(entered).is_none()
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|document| seconds(document) != Some(entered.clone()))
     }
 
     pub fn update(&mut self, message: Message) -> Option<Effect> {
         match message {
             Message::Applied(result) => {
+                // It comes later, when there may be other news.
+                if result.is_ok() && self.notice.as_deref() != Some(SAVED) {
+                    return None;
+                }
                 self.notice = Some(match result {
                     Ok(true) => "Saved. The dial uses it now.".into(),
                     Ok(false) => "Saved. odial does not run as a service, so start it again to \
@@ -197,8 +227,12 @@ impl Window {
             }
             _ => {}
         }
-        if matches!(message, Message::Choose(_) | Message::AddApp) && self.is_editing() {
-            self.notice = Some("Choose Done or Cancel first.".into());
+        if matches!(message, Message::Choose(_) | Message::OpenScreen | Message::AddApp)
+            && self.is_editing()
+        {
+            let is_time = matches!(self.page, Page::Screen { .. });
+            let first = if is_time { WRONG_TIME } else { "Choose Done or Cancel first." };
+            self.notice = Some(first.into());
             return None;
         }
         let document = self.document.as_mut()?;
@@ -209,6 +243,10 @@ impl Window {
                 if document.is_menu(menu) {
                     self.open(menu);
                 }
+            }
+            Message::OpenScreen => {
+                self.page = Page::Screen { seconds: seconds(document) };
+                self.notice = None;
             }
             Message::AddApp => self.page = Page::AddApp { search: String::new() },
             Message::Search(text) => self.page = Page::AddApp { search: text },
@@ -296,6 +334,9 @@ impl Window {
             },
             Message::Cancel => self.open(self.menu),
             Message::Save => return self.save(),
+            message if matches!(self.page, Page::Screen { .. }) => {
+                return self.change_screen(message);
+            }
             message => match &mut self.page {
                 Page::Edit(editor) => editor.update(message),
                 Page::NameGroup { title, .. } => {
@@ -333,7 +374,7 @@ impl Window {
                     document.mark_saved(&text);
                 }
                 self.original = text;
-                self.notice = Some("Saved.".into());
+                self.notice = Some(SAVED.into());
                 Some(Effect::Apply)
             }
             Err(error) => {
@@ -341,6 +382,56 @@ impl Window {
                 None
             }
         }
+    }
+
+    /// Changes the dial on the screen, and saves that at once. The menus are left as they are in
+    /// the file, because a change to them can be half finished.
+    fn change_screen(&mut self, message: Message) -> Option<Effect> {
+        let document = self.document.as_mut()?;
+        let Page::Screen { seconds: entered } = &mut self.page else { return None };
+        if !document.is_dial_shown() && !matches!(message, Message::ShowDial(_)) {
+            return None;
+        }
+        self.is_closing = false;
+        self.notice = None;
+        if let Message::Seconds(text) = &message {
+            *entered = Some(text.clone());
+            whole_seconds(text)?;
+        }
+        let change = |document: &mut Document| match &message {
+            Message::ShowDial(show) => document.show_dial(*show),
+            Message::Style(style) => document.set_style(*style),
+            Message::Size(size) => document.set_size(*size),
+            Message::LeaveScreen(true) => document.set_hide_after(HIDE_AFTER as u32),
+            Message::LeaveScreen(false) => document.set_hide_after(0),
+            Message::Seconds(text) => {
+                document.set_hide_after(whole_seconds(text).expect("checked before"));
+            }
+            _ => {}
+        };
+        let mut new = document.without_changes();
+        change(&mut new);
+        let mut effect = None;
+        if new.is_changed() {
+            let saved = new.text().and_then(|text| {
+                file::save(&self.path, &self.original, &text)?;
+                Ok(text)
+            });
+            match saved {
+                Ok(text) => {
+                    document.mark_change_saved(new, &text, change);
+                    self.original = text;
+                    self.notice = Some(SAVED.into());
+                    effect = Some(Effect::Apply);
+                }
+                Err(error) => self.notice = Some(format!("Not saved: {error}")),
+            }
+        }
+        if effect.is_none() || !matches!(message, Message::Seconds(_)) {
+            // Also corrects what could not be saved.
+            *entered = seconds(document);
+        }
+        effect
     }
 
     /// What to do about an application or a group without functions, if there is one.
@@ -397,23 +488,42 @@ impl Window {
             Page::AddApp { search } => self.view_programs(search),
             Page::AddFunction => view_presets(self.colours),
             Page::Edit(editor) => editor.view(self.colours),
+            Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
                 view_group_name(original.is_none(), title, self.colours)
             }
         };
         let content = container(scrollable(container(page).padding(24).width(Fill)).height(Fill));
+        let is_screen = matches!(self.page, Page::Screen { .. });
+        let apps = (!is_screen).then(|| self.view_apps(document));
+        let line = || rule::horizontal(1).style(move |_| colours.rule());
         column![
-            row![self.view_apps(document), content.width(Fill)].height(Fill),
-            rule::horizontal(1).style(move |_| colours.rule()),
+            self.view_tabs(is_screen),
+            line(),
+            Row::new().push(apps).push(content.width(Fill)).height(Fill),
+            line(),
             self.view_bar(),
         ]
         .into()
     }
 
+    fn view_tabs(&self, is_screen: bool) -> Element<'_, Message> {
+        let colours = self.colours;
+        let tab = |name, is_chosen, message| {
+            button(text(name))
+                .style(move |_, status| colours.entry(is_chosen, status))
+                .on_press(message)
+        };
+        let apps = tab("Apps", !is_screen, Message::Choose(self.menu));
+        let screen = tab("Dial on the screen", is_screen, Message::OpenScreen);
+        container(row![apps, screen].spacing(4)).padding([8, 12]).into()
+    }
+
     fn view_apps<'a>(&'a self, document: &Document) -> Element<'a, Message> {
         let colours = self.colours;
+        let has_menu = !matches!(self.page, Page::AddApp { .. });
         let entry = |name: String, menu| {
-            let is_chosen = menu == self.menu.outer() && !matches!(self.page, Page::AddApp { .. });
+            let is_chosen = has_menu && menu == self.menu.outer();
             button(text(name))
                 .width(Fill)
                 .style(move |_, status| colours.entry(is_chosen, status))
@@ -517,6 +627,83 @@ impl Window {
         Column::new().push(where_it_is).push(heading).push(list).push(add).spacing(16).into()
     }
 
+    fn view_screen<'a>(
+        &'a self,
+        document: &Document,
+        seconds: Option<&'a str>,
+    ) -> Element<'a, Message> {
+        let colours = self.colours;
+        let is_shown = document.is_dial_shown();
+        let switch = |id: &'static str, label, is_on, message: Option<fn(bool) -> Message>| {
+            let switch = toggler(is_on).label(label).spacing(10).on_toggle_maybe(message);
+            container(switch.style(move |_, status| colours.switch(status))).id(id)
+        };
+        let hint = |hint| text(hint).size(13).color(colours.quiet_text);
+        let show = column![
+            switch("show", "Show the dial on the screen", is_shown, Some(Message::ShowDial)),
+            hint(
+                "Without it, the dial on the touchpad works as before, but you do not see which \
+                 function you have chosen. You find this window in the program menu."
+            ),
+        ];
+        let chosen = document.style();
+        let styles = Style::ALL.into_iter().map(|style| {
+            button(text(describe_style(style).0))
+                .style(move |_, status| colours.option(style == chosen, status))
+                .on_press_maybe(is_shown.then_some(Message::Style(style)))
+                .into()
+        });
+        let label =
+            |label| text(label).color(if is_shown { colours.text } else { colours.quiet_text });
+        let style =
+            column![label("Style"), row(styles).spacing(6).wrap(), hint(describe_style(chosen).1),];
+        let chosen = document.size();
+        let sizes = Size::ALL.into_iter().map(|size| {
+            let name = match size {
+                Size::Normal => "Normal",
+                Size::Compact => "Compact",
+            };
+            button(text(name))
+                .style(move |_, status| colours.option(size == chosen, status))
+                .on_press_maybe(is_shown.then_some(Message::Size(size)))
+                .into()
+        });
+        let size = column![label("Size"), row(sizes).spacing(6)];
+        let change = is_shown.then_some(Message::LeaveScreen as fn(bool) -> Message);
+        let mut leave = column![switch(
+            "leave",
+            "Leave the screen when it is not used",
+            seconds.is_some(),
+            change
+        )];
+        if let Some(seconds) = seconds {
+            let field = text_input("", seconds).id("seconds").width(80);
+            let field = field.on_input_maybe(is_shown.then_some(Message::Seconds));
+            let time = row![
+                label("After"),
+                field.style(move |_, status| colours.field(status)),
+                label("seconds without a touch"),
+            ];
+            leave = leave.push(time.spacing(8).align_y(Center));
+        }
+        if self.is_time_wrong() {
+            leave = leave.push(text(WRONG_TIME).color(colours.negative));
+        }
+        column![
+            column![
+                text("Dial on the screen").size(20),
+                hint("Changes on this page are saved and used at once."),
+            ]
+            .spacing(6),
+            show.spacing(6),
+            style.spacing(6),
+            size.spacing(6),
+            leave.spacing(10),
+        ]
+        .spacing(20)
+        .into()
+    }
+
     fn view_programs(&self, search: &str) -> Element<'_, Message> {
         let colours = self.colours;
         let wanted = search.to_lowercase();
@@ -556,15 +743,45 @@ impl Window {
             // It would look as if the open function were saved, too.
             let is_changed = self.document.as_ref().is_some_and(Document::is_changed);
             let can_save = is_changed && !self.is_unfinished();
-            row![
-                text(self.notice.as_deref().unwrap_or_default()).width(Fill),
+            let has_button = !matches!(self.page, Page::Screen { .. });
+            let save = has_button.then(|| {
                 button(text("Save"))
                     .style(move |_, status| colours.main_button(status))
-                    .on_press_maybe(can_save.then_some(Message::Save)),
-            ]
+                    .on_press_maybe(can_save.then_some(Message::Save))
+            });
+            row![text(self.notice.as_deref().unwrap_or_default()).width(Fill)].push(save)
         };
-        container(bar.spacing(12).align_y(Center)).padding(12).into()
+        // As high with a button as without.
+        container(bar.spacing(12).height(31).align_y(Center)).padding(12).into()
     }
+}
+
+/// The name of a style, and how it looks.
+fn describe_style(style: Style) -> (&'static str, &'static str) {
+    match style {
+        Style::Classic => ("Classic", "Dark and flat."),
+        Style::Dusk => {
+            ("Dusk", "A raised centre, shades of slate, and amber for the selected function.")
+        }
+        Style::Kde => ("KDE colours", "The colours that you have chosen for your desktop."),
+        Style::Light => ("Light", "Light colours and a soft shadow."),
+        Style::Minimal => {
+            ("Minimal", "Only a thin ring, the icons, and the name on a small dark label.")
+        }
+    }
+}
+
+const SAVED: &str = "Saved.";
+const WRONG_TIME: &str = "Enter a whole number of seconds above 0.";
+
+/// The time in the document as it is entered, or `None` if the dial stays.
+fn seconds(document: &Document) -> Option<String> {
+    let seconds = document.hide_after();
+    (seconds > 0.0).then(|| seconds.to_string())
+}
+
+fn whole_seconds(entered: &str) -> Option<u32> {
+    entered.trim().parse().ok().filter(|seconds| *seconds > 0)
 }
 
 fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
