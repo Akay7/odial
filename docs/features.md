@@ -35,6 +35,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 27 | Showing what is not saved | The settings window marks the menus and functions that are not saved, and names them beside Save | done |
 | 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
 | 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
+| 30 | No picture for an app | The dial can stay off the screen for a single app, such as a game that shows itself what is chosen, and works as before | done |
 
 ## Later
 

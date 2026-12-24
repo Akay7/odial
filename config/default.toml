@@ -76,6 +76,7 @@ unit = "%"
 #
 # [[app]]
 # match = ["code", "kate"]
+# show = true  # `false` keeps the dial off the screen here, for example in a game
 #
 # [[app.function]]
 # title = "Undo"

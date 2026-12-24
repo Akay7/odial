@@ -181,6 +181,8 @@ pub struct App {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
+    /// Whether the dial appears on the screen, if it does at all.
+    pub show: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -276,6 +278,7 @@ struct RawApp {
     patterns: Vec<String>,
     #[serde(default, rename = "title")]
     titles: Vec<String>,
+    show: Option<bool>,
     #[serde(default, rename = "function")]
     functions: Vec<Function>,
 }
@@ -350,7 +353,7 @@ impl Config {
             layout: raw.layout,
             display: raw.display,
             apps: raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?,
-            default: Profile::new(default.functions, "the default profile")?,
+            default: Profile::new(default.functions, true, "the default profile")?,
         })
     }
 
@@ -448,7 +451,7 @@ impl TryFrom<RawApp> for App {
         Ok(Self {
             patterns: lowercase(raw.patterns),
             titles: lowercase(raw.titles),
-            profile: Profile::new(raw.functions, &name)?,
+            profile: Profile::new(raw.functions, raw.show.unwrap_or(true), &name)?,
         })
     }
 }
@@ -465,9 +468,9 @@ impl Profile {
         group.unwrap_or(&self.functions)
     }
 
-    fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
+    fn new(functions: Vec<Function>, show: bool, owner: &str) -> Result<Self, ConfigError> {
         check_list(&functions, owner)?;
-        let profile = Self { functions };
+        let profile = Self { functions, show };
         let is_menu = profile.is_menu();
         for function in &profile.functions {
             let title = &function.title;

@@ -91,7 +91,14 @@ pub struct Document {
 #[derive(Debug, Clone, Default)]
 struct Menus {
     normal: Vec<Function>,
-    apps: Vec<(App, Vec<Function>)>,
+    apps: Vec<SavedApp>,
+}
+
+#[derive(Debug, Clone)]
+struct SavedApp {
+    app: App,
+    show: Option<bool>,
+    functions: Vec<Function>,
 }
 
 /// Some programs put it at the start of a text.
@@ -128,33 +135,42 @@ impl Document {
     }
 
     fn menus(&self) -> Menus {
-        let functions = |index| self.functions(Menu::App(index));
+        let saved = |(index, app)| SavedApp {
+            app,
+            show: self.show_of(index),
+            functions: self.functions(Menu::App(index)),
+        };
         let apps = self.apps().into_iter().enumerate();
-        Menus {
-            normal: self.functions(Menu::Normal),
-            apps: apps.map(|(index, app)| (app, functions(index))).collect(),
-        }
+        Menus { normal: self.functions(Menu::Normal), apps: apps.map(saved).collect() }
     }
 
-    /// The functions that the file has for an application or for all others. `None` if the
-    /// application is new.
+    /// What the file has for an application. `None` if that is new.
+    fn saved_app(&self, index: usize) -> Option<&SavedApp> {
+        let apps = self.apps();
+        let app = apps.get(index)?;
+        // A file can have several entries for the same windows.
+        let earlier = count(&apps[..index], app);
+        self.saved.apps.iter().filter(|saved| saved.app == *app).nth(earlier)
+    }
+
+    /// The functions that the file has for an application or for all others.
     fn saved_functions(&self, menu: Menu) -> Option<&Vec<Function>> {
         match menu.outer() {
-            Menu::App(index) => {
-                let apps = self.apps();
-                let app = apps.get(index)?;
-                // A file can have several entries for the same windows.
-                let earlier = count(&apps[..index], app);
-                let mut saved = self.saved.apps.iter().filter(|(saved, _)| saved == app);
-                saved.nth(earlier).map(|(_, menu)| menu)
-            }
+            Menu::App(index) => self.saved_app(index).map(|saved| &saved.functions),
             _ => Some(&self.saved.normal),
         }
     }
 
     /// Whether the menu of an application, or of all others, differs from the file.
     pub fn is_menu_unsaved(&self, menu: Menu) -> bool {
-        self.saved_functions(menu) != Some(&self.functions(menu.outer()))
+        let is_shown_as_saved = match menu.outer() {
+            Menu::App(index) => {
+                let saved = self.saved_app(index).and_then(|saved| saved.show);
+                saved.unwrap_or(true) == self.is_shown_for(index)
+            }
+            _ => true,
+        };
+        !is_shown_as_saved || self.saved_functions(menu) != Some(&self.functions(menu.outer()))
     }
 
     /// Which functions of the menu are new or changed. Those of a group are compared with the
@@ -184,7 +200,7 @@ impl Document {
     /// The applications that are only in the file.
     pub fn removed_apps(&self) -> Vec<&App> {
         let apps = self.apps();
-        let saved: Vec<_> = self.saved.apps.iter().map(|(app, _)| app).collect();
+        let saved: Vec<_> = self.saved.apps.iter().map(|saved| &saved.app).collect();
         let is_removed =
             |index: &usize| count(&saved[..*index], &saved[*index]) >= count(&apps, saved[*index]);
         (0..saved.len()).filter(is_removed).map(|index| saved[index]).collect()
@@ -286,6 +302,36 @@ impl Document {
         apps.iter()
             .map(|app| App { patterns: texts(*app, "match"), titles: texts(*app, "title") })
             .collect()
+    }
+
+    /// Whether the dial appears on the screen for this application, if it does at all.
+    pub fn is_shown_for(&self, index: usize) -> bool {
+        self.show_of(index).unwrap_or(true)
+    }
+
+    fn show_of(&self, index: usize) -> Option<bool> {
+        tables(self.toml.get("app")?).get(index)?.get("show")?.as_bool()
+    }
+
+    pub fn show_for(&mut self, index: usize, show: bool) {
+        if show == self.is_shown_for(index) {
+            return;
+        }
+        // Only written if it has to be, or if the user has it in the file.
+        let is_in_file = self.saved_app(index).is_some_and(|saved| saved.show.is_some());
+        let app: Option<&mut dyn TableLike> = match self.toml.get_mut("app") {
+            Some(Item::ArrayOfTables(apps)) => apps.get_mut(index).map(|app| app as _),
+            Some(Item::Value(Value::Array(apps))) => {
+                apps.get_mut(index).and_then(Value::as_inline_table_mut).map(|app| app as _)
+            }
+            _ => None,
+        };
+        let Some(app) = app else { return };
+        if show && !is_in_file {
+            app.remove("show");
+        } else {
+            set_value(app, "show", show.into());
+        }
     }
 
     /// For the normal menu, these are the built-in ones unless the file has its own.
