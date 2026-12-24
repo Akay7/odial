@@ -5,7 +5,7 @@ A version tag publishes a GitHub release and sends the same version to the [open
 ## Publish a version
 
 1. Set the new version in every `Cargo.toml`, and in the `odial` dependency of the other crates. Run `cargo check --workspace` so that `Cargo.lock` follows.
-2. Commit, push to `main` and wait for the checks.
+2. Commit, push to `main` and wait for the checks. They include the system tests in a virtual machine, `tests/vm/run.sh`.
 3. Tag and push the tag:
 
    ```sh
@@ -14,6 +14,18 @@ A version tag publishes a GitHub release and sends the same version to the [open
    ```
 
 If the tag does not match the versions, or a check or the package build fails, nothing is published. Try the version check beforehand with `packaging/check-version.sh v0.2.0`.
+
+## Check on the laptop
+
+The system tests simulate the touchpad. What they cannot show needs a short look on a real one before the tag: the light goes on and off, the swipe and the ring feel right, and the pointer stays still while the dial turns.
+
+## The weekly run
+
+Every Monday GitHub runs all checks with the newest Tumbleweed. If they fail, GitHub sends an email to whoever last changed the schedule in `.github/workflows/ci.yml`, provided that email is switched on for "Actions" in their [notification settings](https://github.com/settings/notifications).
+
+Pushes and releases use the last system that passed the system tests. The weekly run keeps it alive. If GitHub has deleted it nevertheless, the next run builds a new one.
+
+GitHub stops weekly runs after 60 days without activity in the repository. Switch them on again on the "Actions" page.
 
 ## Set up OBS once
 
