@@ -8,24 +8,23 @@ use std::io::Read;
 use resvg::tiny_skia::{Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
 use resvg::usvg::{FontResolver, ImageHrefResolver, Options, Resolvers, Tree};
 
+use odial::scheme::Rgb;
+
 use crate::fonts;
+use crate::look::{Fill, Line, Look, Shades};
 use crate::message::{Slice, View};
 
-/// Width and height of the picture, in points.
-pub const SIZE: u32 = 236;
-
-const MIDDLE: f64 = SIZE as f64 / 2.0;
+/// The dial is described with this width and height, and then drawn in the size of its style.
+const SIZE: f64 = 236.0;
+const MIDDLE: f64 = SIZE / 2.0;
 const RADIUS: f64 = 110.0;
 const CENTRE_RADIUS: f64 = 70.0;
 const RING_MIDDLE: f64 = (RADIUS + CENTRE_RADIUS) / 2.0;
-
-// The colours of `dialpad_ui.py`.
-const DARK: &str = "#0e131b";
-const CENTRE: &str = "#212535";
-const HIGHLIGHT: &str = "#a5988a";
-const TEXT: &str = "#b9bab9";
-const TEXT_COLOUR: [u8; 3] = [0xb9, 0xba, 0xb9];
-const CENTRE_COLOUR: [u8; 3] = [0x21, 0x25, 0x35];
+/// How far the shadow of the centre reaches, and how much lower than the centre it is.
+const SHADOW: f64 = 17.0;
+const SHADOW_DROP: f64 = 3.0;
+/// The dark edge around things without a background.
+const OUTLINE: f64 = 1.3;
 
 /// Many times the size of a usual icon. Drawing much larger ones can take very long.
 const LARGEST_ICON: u64 = 64 * 1024;
@@ -46,9 +45,9 @@ impl Painter {
     }
 
     /// `scale` is the number of pixels per point.
-    pub fn paint(&self, view: &View, scale: u32) -> Pixmap {
-        let mut picture = new_pixmap(SIZE * scale);
-        let scale = f64::from(scale);
+    pub fn paint(&self, view: &View, look: &Look, scale: u32) -> Pixmap {
+        let mut picture = new_pixmap(look.size * scale);
+        let scale = f64::from(look.size * scale) / SIZE;
         let (slices, selected) = match view {
             View::Off => return picture,
             View::Menu { slices, selected } => (slices.as_slice(), *selected),
@@ -56,22 +55,33 @@ impl Painter {
         };
         let size = icon_size(slices.len());
         let icon = |(index, slice): (usize, &Slice)| {
-            let colour = if selected == Some(index) { CENTRE_COLOUR } else { TEXT_COLOUR };
+            let colour = if selected == Some(index) { look.selected_text } else { look.text };
             silhouette(&self.icon(slice)?, (size * scale).round() as u32, colour)
         };
         let icons: Vec<_> = slices.iter().enumerate().map(icon).collect();
         let has_icon: Vec<_> = icons.iter().map(Option::is_some).collect();
 
-        let dial = self.parse(svg(view, &has_icon).as_bytes());
+        let dial = self.parse(svg(view, look, &has_icon, |text| self.width(text)).as_bytes());
         let dial = dial.expect("our own SVG is valid");
         let larger = Transform::from_scale(scale as f32, scale as f32);
         resvg::render(&dial, larger, &mut picture.as_mut());
         for (index, icon) in icons.iter().enumerate() {
             let Some(icon) = icon else { continue };
-            let (x, y) = on_ring(index, icons.len());
+            let (x, y) = on_ring(index, icons.len(), look);
             let corner = |middle: f64| ((middle - size / 2.0) * scale).round() as i32;
             let (x, y, paint) = (corner(x), corner(y), PixmapPaint::default());
-            picture.draw_pixmap(x, y, icon.as_ref(), &paint, Transform::identity(), None);
+            let mut draw = |icon: &Pixmap, x: i32, y: i32| {
+                picture.draw_pixmap(x, y, icon.as_ref(), &paint, Transform::identity(), None);
+            };
+            if let Some(outline) = look.outline {
+                let edge = recoloured(icon, outline);
+                for step in 0..12 {
+                    let (sin, cos) = (f64::from(step) / 12.0 * TAU).sin_cos();
+                    let shift = |part: f64| (part * OUTLINE * scale).round() as i32;
+                    draw(&edge, x + shift(sin), y + shift(cos));
+                }
+            }
+            draw(icon, x, y);
         }
         picture
     }
@@ -83,6 +93,11 @@ impl Painter {
             return None;
         }
         self.parse(&read_icon(File::open(path).ok()?)?)
+    }
+
+    fn width(&self, text: &str) -> Option<f64> {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{text}</svg>"#);
+        Some(self.parse(svg.as_bytes())?.root().bounding_box()?.width().into())
     }
 
     fn parse(&self, svg: &[u8]) -> Option<Tree> {
@@ -108,7 +123,7 @@ fn new_pixmap(size: u32) -> Pixmap {
 }
 
 /// The shape of the icon in one colour. `None` if there is nothing to see.
-fn silhouette(icon: &Tree, size: u32, [red, green, blue]: [u8; 3]) -> Option<Pixmap> {
+fn silhouette(icon: &Tree, size: u32, colour: Rgb) -> Option<Pixmap> {
     let mut pixmap = new_pixmap(size);
     let (width, height) = (icon.size().width(), icon.size().height());
     let side = pixmap.width() as f32;
@@ -116,112 +131,307 @@ fn silhouette(icon: &Tree, size: u32, [red, green, blue]: [u8; 3]) -> Option<Pix
     let centred = Transform::from_scale(scale, scale)
         .post_translate((side - width * scale) / 2.0, (side - height * scale) / 2.0);
     resvg::render(icon, centred, &mut pixmap.as_mut());
-    for pixel in pixmap.pixels_mut() {
+    let visible = pixmap.pixels().iter().any(|pixel| pixel.alpha() > 0);
+    visible.then(|| recoloured(&pixmap, colour))
+}
+
+fn recoloured(picture: &Pixmap, [red, green, blue]: Rgb) -> Pixmap {
+    let mut picture = picture.clone();
+    for pixel in picture.pixels_mut() {
         let alpha = pixel.alpha();
         let dim = |colour: u8| (u16::from(colour) * u16::from(alpha) / 255) as u8;
         *pixel = PremultipliedColorU8::from_rgba(dim(red), dim(green), dim(blue), alpha)
             .expect("no colour is stronger than its alpha");
     }
-    let visible = pixmap.pixels().iter().any(|pixel| pixel.alpha() > 0);
-    visible.then_some(pixmap)
+    picture
 }
 
-fn svg(view: &View, has_icon: &[bool]) -> String {
+/// `text_width` measures SVG texts, if there is something to see.
+fn svg(
+    view: &View,
+    look: &Look,
+    has_icon: &[bool],
+    text_width: impl Fn(&str) -> Option<f64>,
+) -> String {
     let mut ring = String::new();
-    let mut centre = CENTRE;
+    let mut mark = String::new();
     let mut text = String::new();
+    let mut centre = (look.centre, look.rim);
+    let labels = Labels { scale: look.text_scale, outline: look.outline };
+    let accent = hex(look.accent);
     match view {
         View::Off => {}
         View::Menu { slices, selected } => {
             for (index, slice) in slices.iter().enumerate() {
                 let (from, to) = (part(index, slices.len()), part(index + 1, slices.len()));
                 let is_selected = *selected == Some(index);
-                let fill = if is_selected { HIGHLIGHT } else { "none" };
-                let path = segment(from, to);
-                add(
-                    &mut ring,
-                    format_args!(
-                        r#"<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-opacity="0.35"/>"#
-                    ),
-                );
+                let (band, fill) = if is_selected {
+                    (look.accent_band, accent.clone())
+                } else {
+                    let shade = |shades| shade(shades, slice, (from + to) / 2.0);
+                    (look.band, look.shades.as_ref().map_or("none".into(), shade))
+                };
+                let path = if slices.len() == 1 && look.gap == 0.0 {
+                    circle(band)
+                } else {
+                    segment(from, to, band, look.gap)
+                };
+                edge(&mut ring, &path, look);
+                let line = look.part_line.map(stroke).unwrap_or_default();
+                add(&mut ring, format_args!(r#"<path d="{path}" fill="{fill}"{line}/>"#));
                 if let (false, Some(title)) = (has_icon[index], &slice.title) {
-                    let (x, y) = on_ring(index, slices.len());
-                    let colour = if is_selected { CENTRE } else { TEXT };
-                    label(&mut ring, title, x, y, colour, 11.0, icon_size(slices.len()) * 1.5);
+                    let (x, y) = on_ring(index, slices.len(), look);
+                    let colour = if is_selected { look.selected_text } else { look.text };
+                    let width = icon_size(slices.len()) * 1.5;
+                    labels.add(&mut ring, title, (x, y), colour, 11.0, width);
                 }
             }
+            if let Some(index) = selected.filter(|index| look.has_mark && *index < slices.len()) {
+                let middle = (index as f64 + 0.5) / slices.len() as f64;
+                let half = (0.22 / slices.len() as f64).min(0.03);
+                let path = arc(middle - half, middle + half, CENTRE_RADIUS - 5.0);
+                add(
+                    &mut mark,
+                    format_args!(
+                        r#"<path d="{path}" fill="none" stroke="{accent}" stroke-width="3.5" stroke-linecap="round"/>"#
+                    ),
+                );
+            }
             let title = selected.and_then(|index| slices.get(index)?.title.as_deref());
-            label(&mut text, title.unwrap_or_default(), MIDDLE, MIDDLE, TEXT, 16.0, 118.0);
+            let title = title.unwrap_or_default();
+            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.title, 16.0, 118.0);
         }
         View::Pressed { title } => {
-            centre = HIGHLIGHT;
+            track(&mut ring, look);
+            centre = (look.pressed, look.pressed_rim);
             let title = title.as_deref().unwrap_or_default();
-            label(&mut text, title, MIDDLE, MIDDLE, CENTRE, 16.0, 118.0);
+            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.pressed_title, 16.0, 118.0);
         }
         View::Function { title, value, unit } => {
+            track(&mut ring, look);
             let number = value.as_deref().and_then(|value| value.trim().parse::<f64>().ok());
             let number = number.filter(|number| number.is_finite());
             let filled = number.map_or(0.0, |number| (number / 100.0).clamp(0.0, 1.0));
             if filled > 0.0 {
-                // In two parts, because an arc cannot end where it starts.
                 let path = if filled > 0.9999 {
-                    segment(0.0, 0.5) + &segment(0.5, 1.0)
+                    circle(look.accent_band)
                 } else {
-                    segment(0.0, filled)
+                    segment(0.0, filled, look.accent_band, 0.0)
                 };
-                add(&mut ring, format_args!(r#"<path d="{path}" fill="{HIGHLIGHT}"/>"#));
+                edge(&mut ring, &path, look);
+                add(&mut ring, format_args!(r#"<path d="{path}" fill="{accent}"/>"#));
             }
             let title_y = if value.is_some() { MIDDLE - 14.0 } else { MIDDLE };
-            label(&mut text, title, MIDDLE, title_y, TEXT, 16.0, 112.0);
+            labels.add(&mut text, title, (MIDDLE, title_y), look.title, 16.0, 112.0);
             if let Some(value) = value {
                 let unit = unit.as_deref().filter(|_| number.is_some()).unwrap_or_default();
                 let value = format!("{value}{unit}");
-                label(&mut text, &value, MIDDLE, MIDDLE + 16.0, TEXT, 24.0, 108.0);
+                labels.add(&mut text, &value, (MIDDLE, MIDDLE + 16.0), look.value, 24.0, 108.0);
             }
         }
     }
+    let mut under = String::new();
+    if look.glow > 0.0 {
+        shadow(&mut under, "glow", 0.0, (RADIUS, MIDDLE), look.glow);
+    }
+    if let Some(ground) = look.ground {
+        disc(&mut under, "ground", RADIUS, ground, None);
+    }
+    let mut middle = String::new();
+    if look.depth > 0.0 {
+        let radii = (CENTRE_RADIUS - SHADOW_DROP, CENTRE_RADIUS + SHADOW);
+        shadow(&mut middle, "depth", SHADOW_DROP, radii, look.depth);
+    }
+    match centre {
+        (Some(fill), rim) => disc(&mut middle, "centre", CENTRE_RADIUS, fill, rim),
+        (None, Some(rim)) => {
+            let path = circle((CENTRE_RADIUS - rim.width, CENTRE_RADIUS));
+            edge(&mut middle, &path, look);
+            let colour = hex(rim.colour);
+            add(&mut middle, format_args!(r#"<path d="{path}" fill="{colour}"/>"#));
+        }
+        (None, None) => {}
+    }
+    let behind = look.label.and_then(|fill| {
+        let width = text_width(&text)?;
+        let has_value = matches!(view, View::Function { value: Some(_), .. });
+        Some(label(width, has_value, look.text_scale, fill))
+    });
+    let behind = behind.unwrap_or_default();
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}">
 <clipPath id="inside"><circle cx="{MIDDLE}" cy="{MIDDLE}" r="{CENTRE_RADIUS}"/></clipPath>
 <clipPath id="dial"><circle cx="{MIDDLE}" cy="{MIDDLE}" r="{RADIUS}"/></clipPath>
-<circle cx="{MIDDLE}" cy="{MIDDLE}" r="{RADIUS}" fill="{DARK}" fill-opacity="0.88"/>
+{under}
 <g clip-path="url(#dial)">{ring}</g>
-<circle cx="{MIDDLE}" cy="{MIDDLE}" r="{CENTRE_RADIUS}" fill="{centre}" stroke="{TEXT}" stroke-opacity="0.35"/>
-<g clip-path="url(#inside)">{text}</g>
+{middle}{mark}
+<g clip-path="url(#inside)">{behind}{text}</g>
 </svg>"#
     )
+}
+
+/// A rounded background for texts in the centre that are this wide.
+fn label(width: f64, has_value: bool, scale: f64, fill: Fill) -> String {
+    const SPACE: f64 = 11.0;
+    const ROUND: f64 = 13.0;
+
+    // Not from the height of the letters, or it would change from one name to the next.
+    let (above, below) = if has_value { (14.0, 16.0 + 17.0 * scale) } else { (0.0, 14.5 * scale) };
+    let (top, bottom) = (MIDDLE - above - 14.5 * scale, MIDDLE + below);
+    let (left, width, height) = (MIDDLE - width / 2.0 - SPACE, width + 2.0 * SPACE, bottom - top);
+    let (colour, opacity) = (hex(fill.top), fill.opacity);
+    format!(
+        r#"<rect x="{left:.2}" y="{top:.2}" width="{width:.2}" height="{height:.2}" rx="{ROUND}" fill="{colour}" fill-opacity="{opacity}"/>"#
+    )
+}
+
+/// The ring without parts.
+fn track(svg: &mut String, look: &Look) {
+    let Some(shades) = look.shades else { return };
+    let path = circle(look.band);
+    edge(svg, &path, look);
+    let fill = Fill { top: shades.top, bottom: shades.bottom, opacity: 1.0 };
+    let paint = paint(svg, "track", fill);
+    add(svg, format_args!(r#"<path d="{path}" fill="{paint}"/>"#));
+}
+
+/// Parts are darker towards the bottom.
+fn shade(shades: &Shades, slice: &Slice, middle: f64) -> String {
+    if slice.title.is_none() {
+        return hex(shades.empty);
+    }
+    let down = (1.0 - (middle * TAU).cos()) / 2.0;
+    let mix = |index: usize| {
+        let (top, bottom) = (f64::from(shades.top[index]), f64::from(shades.bottom[index]));
+        (top + (bottom - top) * down).round() as u8
+    };
+    hex([mix(0), mix(1), mix(2)])
+}
+
+/// Draws a dark edge around a shape that follows, if there is no background.
+fn edge(svg: &mut String, path: &str, look: &Look) {
+    if let Some(outline) = look.outline {
+        let (colour, width) = (hex(outline), OUTLINE * 2.0);
+        add(
+            svg,
+            format_args!(
+                r#"<path d="{path}" fill="{colour}" stroke="{colour}" stroke-width="{width}"/>"#
+            ),
+        );
+    }
+}
+
+fn disc(svg: &mut String, name: &str, radius: f64, fill: Fill, line: Option<Line>) {
+    let paint = paint(svg, name, fill);
+    let line = line.map(stroke).unwrap_or_default();
+    let opacity = match fill.opacity {
+        1.0 => String::new(),
+        opacity => format!(r#" fill-opacity="{opacity}""#),
+    };
+    add(
+        svg,
+        format_args!(
+            r#"<circle cx="{MIDDLE}" cy="{MIDDLE}" r="{radius}" fill="{paint}"{opacity}{line}/>"#
+        ),
+    );
+}
+
+/// The value for `fill`. Describes the gradient first, if it is one.
+fn paint(svg: &mut String, name: &str, fill: Fill) -> String {
+    let (top, bottom) = (hex(fill.top), hex(fill.bottom));
+    if top == bottom {
+        return top;
+    }
+    add(
+        svg,
+        format_args!(
+            r#"<linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient>"#
+        ),
+    );
+    format!("url(#{name})")
+}
+
+/// Black that fades between two radii, a little below the middle. A gradient, because filters take long and much memory.
+fn shadow(svg: &mut String, name: &str, down: f64, (from, to): (f64, f64), opacity: f64) {
+    let start = from / to;
+    // Not the whole circle, because gradients take time, too. What is drawn next hides the edge.
+    let path = circle((from - 1.0, to));
+    // Slower at the end, like a real one.
+    let half = (start + 1.0) / 2.0;
+    let weak = opacity * 0.3;
+    add(
+        svg,
+        format_args!(
+            r#"<radialGradient id="{name}"><stop offset="{start:.4}" stop-opacity="0"/><stop offset="{start:.4}" stop-opacity="{opacity}"/><stop offset="{half:.4}" stop-opacity="{weak:.3}"/><stop offset="1" stop-opacity="0"/></radialGradient><path d="{path}" transform="translate(0 {down})" fill="url(#{name})"/>"#
+        ),
+    );
+}
+
+fn stroke(line: Line) -> String {
+    let Line { colour, opacity, width } = line;
+    let colour = hex(colour);
+    format!(r#" stroke="{colour}" stroke-opacity="{opacity}" stroke-width="{width}""#)
+}
+
+fn hex([red, green, blue]: Rgb) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
 fn add(svg: &mut String, element: std::fmt::Arguments) {
     svg.write_fmt(element).expect("writing to a string cannot fail");
 }
 
-/// Centred text that gets smaller, and is then cut off, to fit into `width`.
-fn label(svg: &mut String, text: &str, x: f64, y: f64, colour: &str, size: f64, width: f64) {
-    const SMALLEST: f64 = 9.0;
-    /// Width of an average letter compared with the font size.
-    const LETTER: f64 = 0.58;
+/// How texts are written in a style.
+struct Labels {
+    scale: f64,
+    outline: Option<Rgb>,
+}
 
-    let most = ((width / (SMALLEST * LETTER)) as usize).max(1);
-    let lines = text.trim().chars().map(|letter| if letter.is_whitespace() { ' ' } else { letter });
-    let mut letters: Vec<char> = lines.filter(|letter| is_allowed(*letter)).collect();
-    if letters.len() > most {
-        letters.truncate(most.saturating_sub(1));
-        letters.push('…');
+impl Labels {
+    /// Centred text that gets smaller, and is then cut off, to fit into `width`.
+    fn add(
+        &self,
+        svg: &mut String,
+        text: &str,
+        (x, y): (f64, f64),
+        colour: Rgb,
+        size: f64,
+        width: f64,
+    ) {
+        const SMALLEST: f64 = 9.0;
+        /// Width of an average letter compared with the font size.
+        const LETTER: f64 = 0.58;
+
+        let (size, smallest) = (size * self.scale, SMALLEST * self.scale);
+        let most = ((width / (smallest * LETTER)) as usize).max(1);
+        let lines =
+            text.trim().chars().map(|letter| if letter.is_whitespace() { ' ' } else { letter });
+        let mut letters: Vec<char> = lines.filter(|letter| is_allowed(*letter)).collect();
+        if letters.len() > most {
+            letters.truncate(most.saturating_sub(1));
+            letters.push('…');
+        }
+        if letters.is_empty() {
+            return;
+        }
+        let size = size.min(width / (letters.len() as f64 * LETTER)).max(smallest);
+        // `dominant-baseline` is not supported everywhere, so move the baseline instead.
+        let y = y + size * 0.35;
+        let text: String = letters.into_iter().map(escape).collect();
+        let colour = hex(colour);
+        let outline = self.outline.map_or(String::new(), |outline| {
+            let (outline, width) = (hex(outline), OUTLINE * 2.0);
+            format!(
+                r#" stroke="{outline}" stroke-width="{width}" stroke-linejoin="round" paint-order="stroke""#
+            )
+        });
+        add(
+            svg,
+            format_args!(
+                r#"<text x="{x:.2}" y="{y:.2}" font-family="sans-serif" font-size="{size:.2}" text-anchor="middle" fill="{colour}"{outline}>{text}</text>"#
+            ),
+        );
     }
-    if letters.is_empty() {
-        return;
-    }
-    let size = size.min(width / (letters.len() as f64 * LETTER)).max(SMALLEST);
-    // `dominant-baseline` is not supported everywhere, so move the baseline instead.
-    let y = y + size * 0.35;
-    let text: String = letters.into_iter().map(escape).collect();
-    add(
-        svg,
-        format_args!(
-            r#"<text x="{x:.2}" y="{y:.2}" font-family="sans-serif" font-size="{size:.2}" text-anchor="middle" fill="{colour}">{text}</text>"#
-        ),
-    );
 }
 
 /// Whether XML can contain the character at all.
@@ -244,8 +454,8 @@ fn part(index: usize, count: usize) -> f64 {
 }
 
 /// The middle of a slice on the ring.
-fn on_ring(index: usize, count: usize) -> (f64, f64) {
-    point((index as f64 + 0.5) / count as f64, RING_MIDDLE)
+fn on_ring(index: usize, count: usize, look: &Look) -> (f64, f64) {
+    point((index as f64 + 0.5) / count as f64, look.icons)
 }
 
 fn icon_size(slices: usize) -> f64 {
@@ -258,28 +468,53 @@ fn point(part: f64, radius: f64) -> (f64, f64) {
     (MIDDLE + radius * sin, MIDDLE - radius * cos)
 }
 
-/// The outline of a piece of the ring.
-fn segment(from: f64, to: f64) -> String {
+/// The outline of a piece of the ring between two radii. Half of the `gap` to the next one is
+/// left out at both ends.
+fn segment(from: f64, to: f64, (inner, outer): (f64, f64), gap: f64) -> String {
     let large = u8::from(to - from > 0.5);
-    let [(ax, ay), (bx, by)] = [point(from, RADIUS), point(to, RADIUS)];
-    let [(cx, cy), (dx, dy)] = [point(to, CENTRE_RADIUS), point(from, CENTRE_RADIUS)];
+    let ends = |radius: f64| {
+        let cut = (gap / 2.0 / radius).asin() / TAU;
+        [point(from + cut, radius), point(to - cut, radius)]
+    };
+    let ([(ax, ay), (bx, by)], [(dx, dy), (cx, cy)]) = (ends(outer), ends(inner));
     format!(
-        "M{ax:.3} {ay:.3}A{RADIUS} {RADIUS} 0 {large} 1 {bx:.3} {by:.3}\
-         L{cx:.3} {cy:.3}A{CENTRE_RADIUS} {CENTRE_RADIUS} 0 {large} 0 {dx:.3} {dy:.3}Z"
+        "M{ax:.3} {ay:.3}A{outer} {outer} 0 {large} 1 {bx:.3} {by:.3}\
+         L{cx:.3} {cy:.3}A{inner} {inner} 0 {large} 0 {dx:.3} {dy:.3}Z"
     )
 }
 
-/// The area of the dial as rectangles: left, top, width and height, in points.
-pub fn strips() -> Vec<[i32; 4]> {
+/// The whole ring, without a line from one edge to the other.
+fn circle((inner, outer): (f64, f64)) -> String {
+    // In two arcs, because one cannot end where it starts.
+    let edge = |radius: f64, direction: u8| {
+        let ((ax, ay), (bx, by)) = (point(0.0, radius), point(0.5, radius));
+        format!(
+            "M{ax:.3} {ay:.3}A{radius} {radius} 0 0 {direction} {bx:.3} {by:.3}\
+             A{radius} {radius} 0 0 {direction} {ax:.3} {ay:.3}Z"
+        )
+    };
+    edge(outer, 1) + &edge(inner, 0)
+}
+
+/// A line along a circle.
+fn arc(from: f64, to: f64, radius: f64) -> String {
+    let ((ax, ay), (bx, by)) = (point(from, radius), point(to, radius));
+    format!("M{ax:.3} {ay:.3}A{radius} {radius} 0 0 1 {bx:.3} {by:.3}")
+}
+
+/// The area of a dial of that size as rectangles: left, top, width and height, in points.
+pub fn strips(size: u32) -> Vec<[i32; 4]> {
     const HEIGHT: i32 = 4;
 
+    let middle = f64::from(size) / 2.0;
+    let radius = RADIUS * f64::from(size) / SIZE;
     let strip = |top: i32| {
-        let distance = f64::from(top) + f64::from(HEIGHT) / 2.0 - MIDDLE;
-        let half = (RADIUS * RADIUS - distance * distance).max(0.0).sqrt().round() as i32;
-        let left = MIDDLE.round() as i32 - half;
+        let distance = f64::from(top) + f64::from(HEIGHT) / 2.0 - middle;
+        let half = (radius * radius - distance * distance).max(0.0).sqrt().round() as i32;
+        let left = middle.round() as i32 - half;
         (half > 0).then_some([left, top, 2 * half, HEIGHT])
     };
-    (0..SIZE as i32).step_by(HEIGHT as usize).filter_map(strip).collect()
+    (0..size as i32).step_by(HEIGHT as usize).filter_map(strip).collect()
 }
 
 #[cfg(test)]

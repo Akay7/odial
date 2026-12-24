@@ -46,9 +46,8 @@ impl AsFd for Requests {
     }
 }
 
-/// The position in the configuration that has just been loaded, or the old one if there is a
-/// problem.
-pub fn position(old: Display, loaded: anyhow::Result<Config>) -> Display {
+/// What the configuration that has just been loaded says, or the old one if there is a problem.
+pub fn display(old: Display, loaded: anyhow::Result<Config>) -> Display {
     match loaded {
         Ok(config) => config.display,
         Err(error) => {

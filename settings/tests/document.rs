@@ -1,4 +1,4 @@
-use odial::config::{Config, DEFAULT_CONFIG, Window};
+use odial::config::{Config, DEFAULT_CONFIG, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
 
 const FILE: &str = r#"# My dial
@@ -397,5 +397,163 @@ fn other_ways_to_write_groups_are_read_and_changed() {
         document.move_function(Menu::Normal, 1, 0);
         assert_eq!(saved(&document, "any"), ["G", "A"], "{text}");
         assert_eq!(saved_group(&document, "any", 0), ["C", "B"], "{text}");
+    }
+}
+
+#[test]
+fn the_dial_on_the_screen_is_read_or_has_the_defaults() {
+    let empty = Document::parse("").unwrap();
+    assert!(empty.is_dial_shown());
+    assert_eq!(empty.hide_after(), 5.0);
+    for file in [
+        "[display]\nshow = false\n[settings]\nhide_after = 2.5\n",
+        "display = { show = false }\nsettings = { hide_after = 2.5 }\n",
+        "display.show = false\nsettings.hide_after = 2.5\n",
+    ] {
+        let document = Document::parse(file).unwrap();
+        assert!(!document.is_dial_shown(), "{file}");
+        assert_eq!(document.hide_after(), 2.5, "{file}");
+    }
+}
+
+#[test]
+fn settings_of_the_dial_change_only_their_own_line() {
+    let file = FILE.replace("position = ", "show = true # look\nposition = ");
+    let file = file.replace("idle_timeout", "hide_after = 3 # soon\nidle_timeout");
+    let mut document = Document::parse(&file).unwrap();
+    document.set_hide_after(10);
+    document.show_dial(false);
+    let expected = file.replace("hide_after = 3 #", "hide_after = 10 #");
+    let expected = expected.replace("show = true #", "show = false #");
+    assert_eq!(document.text().unwrap(), expected);
+}
+
+#[test]
+fn a_section_is_only_added_for_what_was_changed() {
+    let mut document = Document::parse("").unwrap();
+    document.set_hide_after(0);
+    assert_eq!(document.text().unwrap(), "[settings]\nhide_after = 0\n");
+
+    let file = FILE.replace("[settings]\nidle_timeout = 60 # a minute\n\n", "");
+    let mut document = Document::parse(&file).unwrap();
+    document.set_hide_after(7);
+    document.show_dial(false);
+    let expected = file.replace("of the way\n", "of the way\nshow = false\n");
+    assert_eq!(document.text().unwrap(), format!("{expected}\n[settings]\nhide_after = 7\n"));
+
+    for file in
+        ["display = { margin = 8 }\n", "display.margin = 8\n", "[display]\r\nmargin = 8\r\n"]
+    {
+        let mut document = Document::parse(file).unwrap();
+        document.show_dial(false);
+        let text = document.text().unwrap();
+        let display = Config::parse(&text).unwrap().display;
+        assert!(!display.show && display.margin == 8, "{text}");
+        assert!(text.matches('[').count() <= 1, "{text}");
+    }
+}
+
+#[test]
+fn a_setting_that_is_the_same_is_not_a_change() {
+    for file in ["", FILE, "[settings]\nhide_after = 5.0 # short\n", "[display]\n"] {
+        let mut document = Document::parse(file).unwrap();
+        document.show_dial(document.is_dial_shown());
+        document.set_style(document.style());
+        document.set_size(document.size());
+        document.set_hide_after(document.hide_after() as u32);
+        assert!(!document.is_changed(), "{file}");
+        assert_eq!(document.text().unwrap(), file);
+    }
+}
+
+#[test]
+fn a_new_section_comes_after_the_last_comment() {
+    for file in ["# only a comment\n", "# no line end", "[settings]\nswipe = false\n\n# [[app]]\n"]
+    {
+        let mut document = Document::parse(file).unwrap();
+        document.set_style(Style::Dusk);
+        let expected = format!("{}\n\n[display]\nstyle = \"dusk\"\n", file.trim_end());
+        assert_eq!(document.text().unwrap(), expected);
+    }
+}
+
+#[test]
+fn the_style_of_the_dial_is_read_and_changed() {
+    assert_eq!(Document::parse("").unwrap().style(), Style::Classic);
+    let file = "[display]\nmargin = 8 # small\nstyle = \"light\" # bright\n";
+    let mut document = Document::parse(file).unwrap();
+    assert_eq!(document.style(), Style::Light);
+    for style in Style::ALL {
+        document.set_style(style);
+        assert_eq!(document.style(), style);
+        assert_eq!(document.text().unwrap(), file.replace("light", style.name()));
+    }
+
+    let mut document = Document::parse("").unwrap();
+    document.set_style(Style::Dusk);
+    assert_eq!(document.text().unwrap(), "[display]\nstyle = \"dusk\"\n");
+}
+
+#[test]
+fn comments_above_a_setting_stay() {
+    for file in [
+        "[settings]\n# My eyes are slow\nhide_after = 3 # soon\n\n[display]\n\n  # Off at work\n  show = false\n  # Bright\n  \"style\" = \"light\"\n",
+        "settings = {\n  # My eyes are slow\n  hide_after = 3,\n}\ndisplay = { show = false, \"style\" = \"light\" }\n",
+    ] {
+        let mut document = Document::parse(file).unwrap();
+        document.set_hide_after(9);
+        document.show_dial(true);
+        document.set_style(Style::Dusk);
+        let text = document.text().unwrap();
+        let expected = file.replace("= 3", "= 9").replace("false", "true");
+        assert_eq!(text, expected.replace("light", "dusk"));
+    }
+}
+
+#[test]
+fn a_new_section_leaves_the_order_of_the_others() {
+    let function = "title = \"One\"\npress = { keys = [\"KEY_A\"] }\n";
+    let file = format!(
+        "[[app]]\nmatch = [\"a\"]\n[[app.function]]\n{function}\n[[default.function]]\n{function}\n\
+         [[app]]\nmatch = [\"b\"]\n[[app.function]]\n{function}"
+    );
+    let mut document = Document::parse(&file).unwrap();
+    document.show_dial(false);
+    document.set_hide_after(7);
+    let expected = format!("{file}\n[display]\nshow = false\n\n[settings]\nhide_after = 7\n");
+    assert_eq!(document.text().unwrap(), expected);
+}
+
+#[test]
+fn sections_written_as_lists_are_refused() {
+    for file in ["display = []\n", "display = [true]\n", "settings = []\n"] {
+        assert!(Config::parse(file).is_ok(), "{file}");
+        assert!(Document::parse(file).is_err(), "{file}");
+    }
+}
+
+#[test]
+fn one_change_is_saved_without_the_others() {
+    for file in ["", FILE, "[settings]\r\nidle_timeout = 60\r\n"] {
+        let mut document = Document::parse(file).unwrap();
+        document.add_function(Menu::Normal, &function("New"));
+        let other = document.text().unwrap();
+        for seconds in [7, 5, 0] {
+            let change = |document: &mut Document| document.set_hide_after(seconds);
+            let mut saved = document.without_changes();
+            change(&mut saved);
+            let text = saved.text().unwrap();
+            assert!(!text.contains("New"));
+            document.mark_change_saved(saved, &text, change);
+            assert_eq!(document.hide_after(), f64::from(seconds));
+            assert!(document.is_changed());
+            assert_eq!(document.without_changes().text().unwrap(), text);
+        }
+        let mut expected = Document::parse(&other).unwrap();
+        expected.set_hide_after(0);
+        let config = |document: &Document| Config::parse(&document.text().unwrap()).unwrap();
+        assert_eq!(config(&document), config(&expected));
+        document.remove_function(Menu::Normal, document.functions(Menu::Normal).len() - 1);
+        assert_eq!(document.hide_after(), 0.0);
     }
 }

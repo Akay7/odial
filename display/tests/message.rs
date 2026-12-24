@@ -1,3 +1,4 @@
+use odial::config::Display;
 use odial_display::message::{Slice, View, parse};
 
 fn slice(title: &str, icon: Option<&str>) -> Slice {
@@ -65,4 +66,17 @@ fn additional_parts_do_not_matter() {
     let text = br#"{"enabled":true,"title":"a","value":null,"unit":null,"touches":7}"#;
     let expected = View::Function { title: "a".into(), value: None, unit: None };
     assert_eq!(parse(text), Some(expected));
+}
+
+#[test]
+fn nothing_is_visible_while_the_picture_is_switched_off() {
+    let on = Display::default();
+    let off = Display { show: false, ..on };
+    let menu = View::Menu { slices: Vec::new(), selected: None };
+    let function = View::Function { title: "Volume".into(), value: None, unit: None };
+    for view in [menu, function, View::Pressed { title: None }] {
+        assert!(view.is_visible(&on), "{view:?}");
+        assert!(!view.is_visible(&off), "{view:?}");
+    }
+    assert!(!View::Off.is_visible(&on));
 }

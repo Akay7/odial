@@ -2,6 +2,9 @@
 
 use std::fs;
 
+use odial::config::{Size, Style};
+use odial::scheme::Scheme;
+use odial_display::look::Look;
 use odial_display::message::{Slice, View};
 use odial_display::picture::Painter;
 
@@ -21,9 +24,12 @@ fn drawing_needs_little_memory() {
     let before = own_memory();
     let painter = Painter::new();
     let slice = |title: &str| Slice { title: Some(title.into()), icon: None };
-    for title in ["Volume", "Громкость", "音量", "العربية"] {
-        let slices = vec![slice(title), slice("Zoom"), Slice::default()];
-        painter.paint(&View::Menu { slices, selected: Some(0) }, 2);
+    for style in Style::ALL {
+        let look = Look::of(style, Size::Normal, || Some(Scheme::BREEZE_DARK));
+        for title in ["Volume", "Громкость", "音量", "العربية"] {
+            let slices = vec![slice(title), slice("Zoom"), Slice::default()];
+            painter.paint(&View::Menu { slices, selected: Some(0) }, &look, 2);
+        }
     }
     let used = own_memory().saturating_sub(before);
     assert!(used < 7_000, "{used} kB");

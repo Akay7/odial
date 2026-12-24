@@ -10,6 +10,9 @@ use serde::Deserialize;
 /// The shipped example, which is also the source of the built-in default profile.
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 
+/// The default of `hide_after`, in seconds.
+pub const HIDE_AFTER: f64 = 5.0;
+
 const MAX_MARGIN: u16 = 1000;
 const MAX_MENU_SLICES: usize = 36;
 /// Wheel steps per action.
@@ -51,10 +54,14 @@ pub struct Config {
     pub default: Profile,
 }
 
-/// Where the on-screen dial appears.
+/// The dial on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Display {
+    /// Without it, only the picture is missing: the dial on the touchpad works.
+    pub show: bool,
+    pub style: Style,
+    pub size: Size,
     pub position: Position,
     /// Distance from the edges of the screen, or from the panels there, in points.
     pub margin: u16,
@@ -62,7 +69,60 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { position: Position::Center, margin: 40 }
+        Self {
+            show: true,
+            style: Style::Classic,
+            size: Size::Normal,
+            position: Position::Center,
+            margin: 40,
+        }
+    }
+}
+
+/// How large the dial on the screen is, in every style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Size {
+    Normal,
+    Compact,
+}
+
+impl Size {
+    pub const ALL: [Self; 2] = [Self::Normal, Self::Compact];
+
+    /// As in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Compact => "compact",
+        }
+    }
+}
+
+/// How the dial on the screen looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    Classic,
+    Dusk,
+    /// With the colours that the user has chosen in KDE.
+    Kde,
+    Light,
+    Minimal,
+}
+
+impl Style {
+    pub const ALL: [Self; 5] = [Self::Classic, Self::Dusk, Self::Kde, Self::Light, Self::Minimal];
+
+    /// As in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Dusk => "dusk",
+            Self::Kde => "kde",
+            Self::Light => "light",
+            Self::Minimal => "minimal",
+        }
     }
 }
 
@@ -186,7 +246,7 @@ impl Default for RawSettings {
         Self {
             activation_time: 1.0,
             idle_timeout: 120.0,
-            hide_after: 5.0,
+            hide_after: HIDE_AFTER,
             threshold: 90.0,
             menu_slices: 4,
             swipe: true,

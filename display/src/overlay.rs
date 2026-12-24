@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use odial::config::{Config, Display};
-use odial::files;
+use odial::{files, scheme};
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -49,9 +49,10 @@ use smithay_client_toolkit::subcompositor::SubcompositorState;
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 
 use crate::drag::Drag;
+use crate::look::Look;
 use crate::message::View;
-use crate::picture::{Painter, SIZE, strips};
-use crate::place::Place;
+use crate::picture::{Painter, strips};
+use crate::place::{Place, room};
 use crate::receiver::Receiver;
 use crate::reload::{self, Requests};
 use crate::settings::Opener;
@@ -81,7 +82,8 @@ struct Overlay {
     pool: SlotPool,
     queue: QueueHandle<Self>,
     painter: Painter,
-    /// For the next time the dial appears.
+    /// The style of `configured`, also for a dial that is on the screen.
+    look: Look,
     configured: Display,
     /// Where it was dragged to.
     place: Option<Place>,
@@ -104,7 +106,7 @@ struct Surface {
     on_sheet: WlSubsurface,
     level: Layer,
     scale: u32,
-    /// Stays the same while the dial is on the screen.
+    /// Its style is not used here. A new position is for the next time the dial appears.
     configured: Display,
     /// The size of the sheet in points. Unknown until the desktop has answered.
     area: Option<(i32, i32)>,
@@ -130,7 +132,8 @@ pub fn run(
     let (globals, events) = registry_queue_init(&connection)?;
     let queue = events.handle();
     let shm = Shm::bind(&globals, &queue)?;
-    let pool = SlotPool::new((SIZE * SIZE * BYTES_PER_PIXEL) as usize, &shm)?;
+    let look = Look::of(configured.style, configured.size, scheme::chosen);
+    let pool = SlotPool::new((look.size * look.size * BYTES_PER_PIXEL) as usize, &shm)?;
     let compositor = CompositorState::bind(&globals, &queue)?;
     let subsurfaces =
         SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &queue)?;
@@ -149,6 +152,7 @@ pub fn run(
         pool,
         queue,
         painter: Painter::new(),
+        look,
         configured,
         place: files::display_place().ok().and_then(|path| Place::load(&path)),
         drag: None,
@@ -159,7 +163,7 @@ pub fn run(
     };
     // Look for the fonts now rather than when the dial is first used.
     let sample = View::Function { title: "odial".into(), value: None, unit: None };
-    overlay.painter.paint(&sample, 1);
+    overlay.painter.paint(&sample, &overlay.look, 1);
 
     let mut events_loop = EventLoop::<Overlay>::try_new()?;
     let handle: LoopHandle<_> = events_loop.handle();
@@ -180,7 +184,7 @@ pub fn run(
         .insert_source(requests, move |_, requests, overlay| {
             // SAFETY: the file is only read, and stays open.
             if unsafe { requests.get_mut() }.take()? {
-                overlay.configured = reload::position(overlay.configured, load());
+                overlay.reconfigure(reload::display(overlay.configured, load()));
             }
             Ok(PostAction::Continue)
         })
@@ -198,11 +202,35 @@ pub fn run(
 impl Overlay {
     fn show(&mut self, view: View) {
         self.may_reopen = true;
-        if view == self.view && (self.view == View::Off || self.surface.is_some()) {
-            return;
-        }
+        let is_new = view != self.view;
         self.view = view;
-        if self.view == View::Off {
+        if is_new || self.surface.is_some() != self.is_visible() {
+            self.update();
+        }
+    }
+
+    /// Uses other settings, also for a dial that is on the screen.
+    fn reconfigure(&mut self, configured: Display) {
+        self.configured = configured;
+        // The colours of KDE may have changed, too.
+        let look = Look::of(configured.style, configured.size, scheme::chosen);
+        let is_new = look != self.look;
+        self.look = look;
+        if self.surface.is_some() != self.is_visible() {
+            self.update();
+        } else if is_new {
+            self.arrange();
+            self.draw();
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        self.view.is_visible(&self.configured)
+    }
+
+    /// Makes the screen show what it should.
+    fn update(&mut self) {
+        if !self.is_visible() {
             self.close();
             return;
         }
@@ -281,7 +309,12 @@ impl Overlay {
     /// Where the dial is on its sheet. Unknown until the size of the sheet is.
     fn place(&self) -> Option<Place> {
         let surface = self.surface.as_ref()?;
-        Some(Place::choose(self.place, &surface.configured, surface.area?))
+        Some(Place::choose(self.place, &surface.configured, self.room(surface)?))
+    }
+
+    /// How far the dial can go. Unknown until the size of the sheet is.
+    fn room(&self, surface: &Surface) -> Option<(i32, i32)> {
+        Some(room(surface.area?, self.look.size))
     }
 
     /// Puts the dial where it belongs and lets it take the mouse there.
@@ -296,7 +329,7 @@ impl Overlay {
         let Some(place) = self.place() else { return Ok(()) };
         // Everything beside the circle belongs to what is below.
         let circle = Region::new(&self.compositor)?;
-        for [left, top, width, height] in strips() {
+        for [left, top, width, height] in strips(self.look.size) {
             circle.add(place.x + left, place.y + top, width, height);
         }
         surface.layer.set_input_region(Some(circle.wl_region()));
@@ -311,8 +344,11 @@ impl Overlay {
 
     /// Moves the dial with the mouse while the button is down.
     fn follow(&mut self, mouse: (f64, f64)) {
-        let (Some(drag), Some(surface)) = (&mut self.drag, &self.surface) else { return };
-        let Some(place) = surface.area.and_then(|area| drag.motion(mouse, area)) else { return };
+        let Some(surface) = &self.surface else { return };
+        let Some(room) = self.room(surface) else { return };
+        let Some(place) = self.drag.as_mut().and_then(|drag| drag.motion(mouse, room)) else {
+            return;
+        };
         if self.place != Some(place) {
             self.place = Some(place);
             surface.on_sheet.set_position(place.x, place.y);
@@ -359,8 +395,8 @@ impl Overlay {
         let Some(surface) = self.surface.as_ref().filter(|surface| surface.area.is_some()) else {
             return Ok(());
         };
-        let picture = self.painter.paint(&self.view, surface.scale);
-        let side = (SIZE * surface.scale) as i32;
+        let picture = self.painter.paint(&self.view, &self.look, surface.scale);
+        let side = (self.look.size * surface.scale) as i32;
         let stride = side * BYTES_PER_PIXEL as i32;
         let format = wl_shm::Format::Argb8888;
         let (buffer, canvas) = self.pool.create_buffer(side, side, stride, format)?;
@@ -435,7 +471,7 @@ impl LayerShellHandler for Overlay {
         }
         let (width, height) = configure.new_size;
         // The desktop leaves it to us if it says 0, which it has no reason to do here.
-        let area = (width.max(SIZE) as i32, height.max(SIZE) as i32);
+        let area = (width.max(self.look.size) as i32, height.max(self.look.size) as i32);
         let is_new = surface.area.replace(area).is_none();
         surface.viewport.set_destination(area.0, area.1);
         if is_new {
@@ -517,7 +553,7 @@ impl OutputHandler for Overlay {
     }
 
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
-        if self.view != View::Off && self.surface.is_none() {
+        if self.is_visible() && self.surface.is_none() {
             self.reopen();
         }
     }

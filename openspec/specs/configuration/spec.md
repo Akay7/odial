@@ -140,3 +140,28 @@ A function SHALL be a group if it has a list `function` of its own. Its function
 #### Scenario: Programs
 - **WHEN** the default profile has a function `Programs` with the functions `Konsole` and `Firefox`
 - **THEN** the menu has one entry for them, which is a group with two functions
+
+### Requirement: Showing the dial
+The section `[display]` SHALL accept the setting `show`, which switches the dial on the screen on or off. It SHALL be on by default.
+
+#### Scenario: Left out
+- **WHEN** the configuration does not mention `show`
+- **THEN** the dial appears on the screen
+
+### Requirement: Style setting
+The section `[display]` SHALL accept the setting `style`, which is one of `classic`, `dusk`, `kde`, `light` and `minimal`. It SHALL be `classic` by default.
+
+#### Scenario: Left out
+- **WHEN** the configuration does not mention `style`
+- **THEN** the dial looks as it did before there were styles
+
+#### Scenario: Unknown style
+- **WHEN** the style is none of these
+- **THEN** the configuration is rejected with a message that names the setting
+
+### Requirement: Size setting
+The section `[display]` SHALL accept the setting `size`, which is `normal` or `compact`. It SHALL be `normal` by default, and SHALL apply to every style.
+
+#### Scenario: Unknown size
+- **WHEN** the size is neither of them
+- **THEN** the configuration is rejected with a message that names the setting

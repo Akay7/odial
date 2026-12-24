@@ -28,6 +28,8 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 20 | Reloading the configuration | A changed configuration applies while the dial stays on, and a mistake in it does not stop odial | done |
 | 21 | Dial beside the settings | The dial stays on the screen while the settings window is open, with the menu of the app used before | done |
 | 22 | System tests | The installed odial is tried in a virtual machine, on any computer and on GitHub | in progress |
+| 23 | Settings of the dial on the screen | The settings window says when an unused dial leaves the screen, or that it stays, and switches the picture off | done |
+| 24 | Styles | The dial on the screen has five looks to choose from, such as Dusk or the colours of KDE, and two sizes | done |
 
 ## Later
 

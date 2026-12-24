@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use evdev::KeyCode;
-use odial::config::{Action, Config, Display, Function, Layout, Position, Window};
+use odial::config::{Action, Config, Display, Function, Layout, Position, Size, Style, Window};
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
 
@@ -306,10 +306,50 @@ fn a_tiny_idle_timeout_is_not_never() {
 }
 
 #[test]
+fn the_dial_on_the_screen_can_be_switched_off() {
+    assert!(parse("[display]\nmargin = 8").display.show, "it is on by default");
+    let display = parse("[display]\nshow = false").display;
+    assert_eq!(display, Display { show: false, ..Default::default() });
+    assert!(rejection("[display]\nshow = \"no\"").contains("show"));
+}
+
+#[test]
+fn the_dial_on_the_screen_has_a_style() {
+    let style = |name: &str| parse(&format!("[display]\nstyle = \"{name}\"")).display.style;
+    let names = ["classic", "dusk", "kde", "light", "minimal"];
+    assert_eq!(names.map(style), Style::ALL);
+    assert_eq!(names, Style::ALL.map(Style::name));
+    assert_eq!(parse("[display]\nmargin = 8").display.style, Style::Classic);
+    let error = rejection("[display]\nstyle = \"asus\"");
+    assert!(error.contains("style") && error.contains("dusk"), "{error}");
+}
+
+#[test]
+fn the_dial_on_the_screen_has_a_size() {
+    let size = |name: &str| parse(&format!("[display]\nsize = \"{name}\"")).display.size;
+    assert_eq!(Size::ALL.map(Size::name).map(size), [Size::Normal, Size::Compact]);
+    assert_eq!(parse("[display]\nstyle = \"dusk\"").display.size, Size::Normal);
+    let error = rejection("[display]\nsize = \"tiny\"");
+    assert!(error.contains("size") && error.contains("compact"), "{error}");
+}
+
+#[test]
 fn the_display_can_be_placed() {
-    assert_eq!(parse("").display, Display { position: Position::Center, margin: 40 });
+    assert_eq!(
+        parse("").display,
+        Display {
+            show: true,
+            style: Style::Classic,
+            size: Size::Normal,
+            position: Position::Center,
+            margin: 40
+        }
+    );
     let corner = parse("[display]\nposition = \"bottom-right\"\nmargin = 8").display;
-    assert_eq!(corner, Display { position: Position::BottomRight, margin: 8 });
+    assert_eq!(
+        corner,
+        Display { position: Position::BottomRight, margin: 8, ..Default::default() }
+    );
     for (name, position) in [
         ("top", Position::Top),
         ("bottom", Position::Bottom),

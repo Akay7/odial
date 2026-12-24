@@ -1,5 +1,6 @@
 //! What odial tells the display. Every message describes the whole picture.
 
+use odial::config::Display;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -8,6 +9,14 @@ pub enum View {
     Menu { slices: Vec<Slice>, selected: Option<usize> },
     Pressed { title: Option<String> },
     Function { title: String, value: Option<String>, unit: Option<String> },
+}
+
+impl View {
+    /// Whether it puts the dial on the screen. odial does not know that the picture can be
+    /// switched off, and sends the same messages.
+    pub fn is_visible(&self, display: &Display) -> bool {
+        display.show && *self != Self::Off
+    }
 }
 
 /// One part of the menu's ring.

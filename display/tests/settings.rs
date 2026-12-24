@@ -7,8 +7,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use odial::files;
-use odial_display::picture::{SIZE, strips};
+use odial_display::picture::strips;
 use odial_display::settings::Opener;
+
+const SIZE: u32 = 236;
 
 /// A program that one test starts briefly holds the open files of all others, such as a lock or
 /// a script that is being written. So they take turns.
@@ -74,7 +76,7 @@ fn a_missing_program_is_an_error_and_not_the_end() {
 
 #[test]
 fn the_dial_takes_clicks_and_its_corners_do_not() {
-    let strips = strips();
+    let strips = strips(SIZE);
     let takes = |x: f64, y: f64| {
         strips.iter().any(|strip| {
             let [left, top, width, height] = strip.map(f64::from);

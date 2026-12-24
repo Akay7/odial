@@ -5,8 +5,6 @@ use std::{fs, io};
 
 use odial::config::{Display, Position};
 
-use crate::picture::SIZE;
-
 /// The top left corner of the dial, in points from the one of the area that panels leave free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
@@ -14,13 +12,20 @@ pub struct Place {
     pub y: i32,
 }
 
+/// The place furthest to the right and to the bottom where all of a dial of that size is in the
+/// area.
+pub fn room(area: (i32, i32), size: u32) -> (i32, i32) {
+    let along = |length: i32| (length - size as i32).max(0);
+    (along(area.0), along(area.1))
+}
+
+/// `room` is the one for the size of the dial.
 impl Place {
-    pub fn configured(display: &Display, area: (i32, i32)) -> Self {
+    pub fn configured(display: &Display, room: (i32, i32)) -> Self {
         use Position::*;
 
         let margin = i32::from(display.margin);
-        let along = |length: i32, is_start: bool, is_end: bool| {
-            let last = length - SIZE as i32;
+        let along = |last: i32, is_start: bool, is_end: bool| {
             if is_start {
                 margin
             } else if is_end {
@@ -32,28 +37,27 @@ impl Place {
         let position = display.position;
         Self {
             x: along(
-                area.0,
+                room.0,
                 matches!(position, Left | TopLeft | BottomLeft),
                 matches!(position, Right | TopRight | BottomRight),
             ),
             y: along(
-                area.1,
+                room.1,
                 matches!(position, Top | TopLeft | TopRight),
                 matches!(position, Bottom | BottomLeft | BottomRight),
             ),
         }
-        .inside(area)
+        .inside(room)
     }
 
     /// Where it was dragged to comes before the configured position.
-    pub fn choose(dragged: Option<Self>, display: &Display, area: (i32, i32)) -> Self {
-        dragged.unwrap_or_else(|| Self::configured(display, area)).inside(area)
+    pub fn choose(dragged: Option<Self>, display: &Display, room: (i32, i32)) -> Self {
+        dragged.unwrap_or_else(|| Self::configured(display, room)).inside(room)
     }
 
     /// The nearest place where all of the dial is in the area.
-    pub fn inside(self, area: (i32, i32)) -> Self {
-        let within = |from: i32, length: i32| from.clamp(0, (length - SIZE as i32).max(0));
-        Self { x: within(self.x, area.0), y: within(self.y, area.1) }
+    pub fn inside(self, room: (i32, i32)) -> Self {
+        Self { x: self.x.clamp(0, room.0), y: self.y.clamp(0, room.1) }
     }
 
     pub fn load(path: &Path) -> Option<Self> {

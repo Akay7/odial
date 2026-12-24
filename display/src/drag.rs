@@ -22,15 +22,15 @@ impl Drag {
         Self { start: mouse, grip, has_moved: false }
     }
 
-    /// Where the dial belongs now, in a sheet of the size `area`.
-    pub fn motion(&mut self, mouse: (f64, f64), area: (i32, i32)) -> Option<Place> {
+    /// Where the dial belongs now, with that much `room`.
+    pub fn motion(&mut self, mouse: (f64, f64), room: (i32, i32)) -> Option<Place> {
         let way = (mouse.0 - self.start.0).hypot(mouse.1 - self.start.1);
         self.has_moved |= way >= THRESHOLD;
         let place = Place {
             x: (mouse.0 - self.grip.0).round() as i32,
             y: (mouse.1 - self.grip.1).round() as i32,
         };
-        self.has_moved.then(|| place.inside(area))
+        self.has_moved.then(|| place.inside(room))
     }
 
     pub fn is_click(&self) -> bool {
