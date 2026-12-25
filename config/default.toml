@@ -73,8 +73,10 @@ unit = "%"
 
 # Example for one application. `match` looks in the window class and the executable path,
 # `title` looks in the window title. Case does not matter; the first matching entry wins.
+# A number at the end of a `match` has to be a whole one: "game1" is not found in "game12".
 #
 # [[app]]
+# name = "Editors"  # only for the settings window
 # match = ["code", "kate"]
 # show = true  # `false` keeps the dial off the screen here, for example in a game
 #

@@ -228,8 +228,9 @@ pub struct Active {
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
+    #[default]
     Others,
     App(usize),
 }
@@ -274,6 +275,8 @@ impl Default for RawSettings {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawApp {
+    /// For people. It is only checked here.
+    name: Option<String>,
     #[serde(default, rename = "match")]
     patterns: Vec<String>,
     #[serde(default, rename = "title")]
@@ -333,6 +336,38 @@ fn parse_key(name: &str) -> Result<KeyCode, String> {
     }
 }
 
+/// Whether a pattern stands for a class or an executable. Both are in lower case. A number at
+/// its end has to be a whole one: 12 is not in 123.
+pub fn is_in(pattern: &str, text: &str) -> bool {
+    let starts_with_digit = |text: &str| text.starts_with(|first: char| first.is_ascii_digit());
+    if !pattern.ends_with(|last: char| last.is_ascii_digit()) {
+        return text.contains(pattern);
+    }
+    // Every place, also those that overlap.
+    text.char_indices().any(|(place, _)| {
+        text[place..].strip_prefix(pattern).is_some_and(|rest| !starts_with_digit(rest))
+    })
+}
+
+impl Window {
+    #[must_use]
+    pub fn to_lowercase(&self) -> Self {
+        Self {
+            class: self.class.to_lowercase(),
+            executable: self.executable.to_lowercase(),
+            title: self.title.to_lowercase(),
+        }
+    }
+
+    /// Whether an entry with these patterns is for this window. Everything is in lower case.
+    pub fn fits(&self, patterns: &[String], titles: &[String]) -> bool {
+        patterns
+            .iter()
+            .any(|pattern| is_in(pattern, &self.class) || is_in(pattern, &self.executable))
+            || titles.iter().any(|title| self.title.contains(title))
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let raw: RawConfig = toml::from_str(text)?;
@@ -358,13 +393,8 @@ impl Config {
     }
 
     pub fn menu_for(&self, window: &Window) -> Menu {
-        let class = window.class.to_lowercase();
-        let executable = window.executable.to_lowercase();
-        let title = window.title.to_lowercase();
-        let place = self.apps.iter().position(|app| {
-            app.patterns.iter().any(|p| class.contains(p) || executable.contains(p))
-                || app.titles.iter().any(|t| title.contains(t))
-        });
+        let window = window.to_lowercase();
+        let place = self.apps.iter().position(|app| window.fits(&app.patterns, &app.titles));
         place.map_or(Menu::Others, Menu::App)
     }
 
@@ -445,6 +475,9 @@ impl TryFrom<RawApp> for App {
             return invalid(
                 "an [[app]] entry has an empty `match` or `title`, which would match every window",
             );
+        }
+        if raw.name.is_some_and(|name| name.trim().is_empty()) {
+            return invalid("an [[app]] entry has an empty `name`");
         }
         let name = format!("app {:?}", raw.patterns.first().or(raw.titles.first()).unwrap());
         let lowercase = |list: Vec<String>| list.iter().map(|p| p.trim().to_lowercase()).collect();

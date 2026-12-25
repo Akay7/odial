@@ -121,7 +121,11 @@ impl ActiveWindow {
 fn executable(pid: &str) -> String {
     match pid.parse::<u32>() {
         Ok(pid) => fs::read_link(format!("/proc/{pid}/exe"))
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| {
+                let path = path.to_string_lossy();
+                // Linux adds this if the file was replaced meanwhile, such as by an update.
+                path.strip_suffix(" (deleted)").unwrap_or(&path).to_owned()
+            })
             .unwrap_or_default(),
         Err(_) => String::new(),
     }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use odial::config::{Active, Config, Menu, Window};
 use odial::kde::{self, PointerHold};
-use odial::preview::{self, Draft, Preview};
+use odial::preview::{self, Current, Draft, Preview};
 use odial::setup::Setup;
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -164,6 +164,20 @@ async fn the_reported_window_is_available() {
     let executable = std::env::current_exe().unwrap().display().to_string();
     let expected = Window { class: "org.kde.kate".into(), executable, title: "notes.txt".into() };
     assert_eq!(window, expected);
+}
+
+#[tokio::test]
+async fn a_program_that_was_replaced_keeps_its_path() {
+    let rig = Rig::new().await;
+    let path = rig.dir.path().join("game");
+    std::fs::copy("/usr/bin/sleep", &path).unwrap();
+    let mut game = std::process::Command::new(&path).arg("30").spawn().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    rig.report("", &game.id().to_string(), "").await;
+    let executable = rig.windows.borrow().window.executable.clone();
+    game.kill().unwrap();
+    game.wait().unwrap();
+    assert_eq!(PathBuf::from(executable), path);
 }
 
 #[tokio::test]
@@ -375,7 +389,11 @@ async fn the_window_learns_the_menu_and_sends_its_drafts() {
     );
     let window = tokio::spawn(window);
     let odial = odial.build().await.unwrap();
-    eventually("the menu", || *opened.lock().unwrap() == Some(Menu::App(0))).await;
+    let current = |menu| {
+        let (class, title) = ("org.kde.kate".into(), "notes.txt".into());
+        Current { menu, window: Window { class, title, ..Window::default() } }
+    };
+    eventually("the menu", || *opened.lock().unwrap() == Some(current(Menu::App(0)))).await;
     assert!(previews.borrow().is_none());
     drafts.send_replace(Some(Draft { text: Some("[mistake".into()), menu: Menu::Others }));
     drafts.send_replace(Some(Draft { text: Some(NEW.into()), menu: Menu::App(0) }));
@@ -391,7 +409,7 @@ async fn the_window_learns_the_menu_and_sends_its_drafts() {
     let (path, name) = ("/org/odial/Settings", "org.odial.Settings");
     for (number, menu) in [(-1, Menu::Others), (0, Menu::App(0))] {
         odial.emit_signal(None::<&str>, path, name, "Recalled", &(number,)).await.unwrap();
-        assert_eq!(recalled.recv().await, Some(menu));
+        assert_eq!(recalled.recv().await, Some(current(menu)));
     }
     drop(drafts);
     window.await.unwrap().unwrap();
@@ -419,6 +437,45 @@ async fn odial_tells_the_window_the_current_menu_when_asked() {
         let told = tokio::time::timeout(Duration::from_secs(5), told).await;
         assert_eq!(told.expect("nothing was told"), menu, "{class}");
     }
+}
+
+#[tokio::test]
+async fn odial_tells_the_window_that_was_used_last() {
+    let rig = Rig::new().await;
+    let ask = async || {
+        let (path, name) = ("/org/odial/Settings", Some("org.odial.Settings"));
+        let call = rig.server.call_method(None::<&str>, path, name, "Window", &());
+        let answer = tokio::time::timeout(Duration::from_secs(5), call).await;
+        answer.expect("no answer").unwrap().body().deserialize::<(String, String, String)>()
+    };
+    assert_eq!(ask().await.unwrap(), Default::default());
+    rig.report("Blue Estate", &std::process::id().to_string(), "steam_app_123").await;
+    rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
+    let (class, executable, title) = ask().await.unwrap();
+    assert_eq!((class.as_str(), title.as_str()), ("steam_app_123", "Blue Estate"));
+    assert_eq!(PathBuf::from(executable), std::env::current_exe().unwrap());
+}
+
+#[tokio::test]
+async fn an_odial_that_does_not_tell_the_window_still_tells_the_menu() {
+    struct Older;
+    #[interface(name = "org.odial.Settings")]
+    impl Older {
+        fn current(&self) -> i32 {
+            2
+        }
+    }
+
+    let (a, b) = UnixStream::pair().unwrap();
+    let server = Builder::unix_stream(a).server(Guid::generate()).p2p();
+    let server = server.serve_at("/org/odial/Settings", Older).build();
+    let (_drafts, receiver) = watch::channel(None);
+    let (opened, current) = tokio::sync::oneshot::channel();
+    let tell = move |current| opened.send(current).unwrap();
+    tokio::spawn(preview::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
+    let _server = server.await.unwrap();
+    let current = tokio::time::timeout(Duration::from_secs(1), current).await.unwrap();
+    assert_eq!(current, Ok(Current { menu: Menu::App(2), window: Window::default() }));
 }
 
 #[tokio::test]

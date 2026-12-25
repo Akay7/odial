@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use evdev::KeyCode;
-use odial::config::{Action, Config, Display, Function, Layout, Position, Size, Style, Window};
+use odial::config::{
+    Action, Config, Display, Function, Layout, Menu, Position, Size, Style, Window,
+};
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
 
@@ -537,4 +539,43 @@ fn the_picture_can_be_off_for_one_app() {
         "[default]\nshow = false\n[[default.function]]\ntitle = \"T\"\npress = { command = \"x\" }\n",
     );
     assert!(error.contains("show"), "{error}");
+}
+
+const T: &str = "[[app.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\n";
+
+#[test]
+fn a_pattern_does_not_end_within_a_number() {
+    let fits = |pattern: &str, class: &str, executable: &str| {
+        let config = parse(&format!("[[app]]\nmatch = [\"{pattern}\"]\n{T}"));
+        let (class, executable) = (class.into(), executable.into());
+        config.menu_for(&Window { class, executable, ..Window::default() }) == Menu::App(0)
+    };
+    assert!(fits("steam_app_123", "Steam_App_123", ""));
+    assert!(!fits("steam_app_123", "steam_app_1234", ""));
+    assert!(fits("blender-5", "blender-5.1", ""));
+    assert!(!fits("blender-5", "blender-51", ""));
+    assert!(fits("steam_app_", "steam_app_1234", ""), "all of them, if there is no number");
+    assert!(fits("game1", "game12-game1", ""), "it is there further on");
+    assert!(fits("11", "x111", ""), "also if it begins within another one");
+    assert!(fits("python3", "", "/usr/bin/python3.13"));
+    assert!(!fits("python3", "", "/usr/bin/python311"));
+    assert!(fits("игра 1", "", "/игры/игра 1"));
+
+    let config = parse(&format!("[[app]]\ntitle = [\"level 1\"]\n{T}"));
+    let title = Window { title: "Level 12".into(), ..Window::default() };
+    assert_eq!(config.menu_for(&title), Menu::App(0), "titles are texts");
+}
+
+#[test]
+fn an_app_can_have_a_name_for_people() {
+    let config =
+        parse(&format!("[[app]]\nname = \"Blue Estate\"\nmatch = [\"steam_app_123\"]\n{T}"));
+    let game = Window { class: "steam_app_123".into(), ..Window::default() };
+    assert_eq!(config.menu_for(&game), Menu::App(0));
+    let video = Window { class: "firefox".into(), title: "Blue Estate".into(), ..game };
+    assert_eq!(config.menu_for(&video), Menu::Others);
+    let error = rejection(&format!("[[app]]\nname = \" \"\nmatch = [\"a\"]\n{T}"));
+    assert!(error.contains("name"), "{error}");
+    let error = rejection(&format!("[[app]]\nname = \"Blue Estate\"\n{T}"));
+    assert!(error.contains("match"), "{error}");
 }

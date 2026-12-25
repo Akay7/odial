@@ -9,7 +9,6 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Event as KeyEvent, Key};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{Event, Size, Subscription, Task, event, system, window};
-use odial::config::Menu;
 use odial::preview::Draft;
 use odial::{files, kde, scheme};
 use odial_settings::colours::Colours;
@@ -75,7 +74,7 @@ fn run(path: PathBuf, has_preview: bool) -> iced::Result {
         let language = language.find(|value| !value.is_empty()).unwrap_or_default();
         let programs = applications::find(&applications::folders(), &language);
         let mut window =
-            Window::new(path.clone(), programs).opened_on(opened.unwrap_or(Menu::Others));
+            Window::new(path.clone(), programs).opened_on(opened.clone().unwrap_or_default());
         show(&first, window.draft());
         let recalled = recalled.lock().ok().and_then(|mut recalled| recalled.take());
         let recalls = recalled.map_or_else(Task::none, |mut recalled| {

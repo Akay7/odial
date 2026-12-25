@@ -1,4 +1,4 @@
-use odial::config::{Config, DEFAULT_CONFIG, Style, Window};
+use odial::config::{Config, DEFAULT_CONFIG, Menu as ConfigMenu, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
 use odial_settings::presets;
 
@@ -68,6 +68,7 @@ fn applications_and_functions_are_read() {
     let app = |patterns: &[&str], titles: &[&str]| App {
         patterns: patterns.iter().map(|text| text.to_string()).collect(),
         titles: titles.iter().map(|text| text.to_string()).collect(),
+        ..App::default()
     };
     assert_eq!(document.apps(), [app(&["kate", "code"], &[]), app(&["krita"], &["painting"])]);
     let undo = Function {
@@ -262,6 +263,47 @@ fn the_entry_that_odial_would_use_is_found() {
         let config = Config::parse(FILE).unwrap();
         let is_normal = config.profile_for(&window(class)) == &config.default;
         assert_eq!(is_normal, expected.is_none(), "odial agrees on {class}");
+    }
+}
+
+#[test]
+fn a_number_is_only_found_as_a_whole() {
+    let mut document = Document::parse("").unwrap();
+    document.add_app(&["game1".into()]);
+    assert_eq!(document.app_for(&["game12".into()]), None);
+    assert_eq!(document.app_for(&["game1".into()]), Some(0));
+}
+
+#[test]
+fn an_application_can_have_a_name() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = document.add_named_app("Blue \"Estate\"", "steam_app_123");
+    document.add_function(Menu::App(app), &function("Weapon"));
+    let text = document.text().unwrap();
+    let entry = "\n[[app]]\nname = 'Blue \"Estate\"'\nmatch = [\"steam_app_123\"]\n";
+    assert!(text.contains(entry), "{text}");
+    assert_eq!(saved(&document, "steam_app_123"), ["Weapon"]);
+    let read = Document::parse(&text).unwrap().apps();
+    assert_eq!(read[app].name.as_deref(), Some("Blue \"Estate\""));
+    assert_eq!(read[0].name, None);
+}
+
+#[test]
+fn the_entry_for_a_window_is_the_one_that_odial_uses() {
+    let document = Document::parse(FILE).unwrap();
+    let config = Config::parse(FILE).unwrap();
+    for (class, executable, title, expected) in [
+        ("org.kde.KATE", "", "", Some(0)),
+        ("", "/usr/share/Code/x", "", Some(0)),
+        ("gwenview", "", "My Painting", Some(1)),
+        ("firefox", "/usr/bin/firefox", "kate", None),
+        ("", "", "", None),
+    ] {
+        let (class, executable, title) = (class.into(), executable.into(), title.into());
+        let window = Window { class, executable, title };
+        assert_eq!(document.app_for_window(&window), expected, "{window:?}");
+        let odial = config.menu_for(&window);
+        assert_eq!(odial, expected.map_or(ConfigMenu::Others, ConfigMenu::App), "{window:?}");
     }
 }
 

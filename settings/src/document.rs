@@ -1,6 +1,8 @@
 //! Changes the text of the configuration, and only where the user changed something.
 
-use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style};
+use odial::config::{
+    self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, Window, is_in,
+};
 use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
@@ -60,6 +62,8 @@ pub struct Function {
 /// What an application is recognised by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct App {
+    /// For people, if the file has one.
+    pub name: Option<String>,
     pub patterns: Vec<String>,
     pub titles: Vec<String>,
 }
@@ -73,7 +77,7 @@ impl App {
     pub fn is_for(&self, classes: &[String]) -> bool {
         let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
         let mut patterns = self.patterns.iter().map(|pattern| pattern.trim().to_lowercase());
-        patterns.any(|pattern| classes.iter().any(|class| class.contains(&pattern)))
+        patterns.any(|pattern| classes.iter().any(|class| is_in(&pattern, class)))
     }
 }
 
@@ -292,6 +296,16 @@ impl Document {
         self.apps().iter().position(|app| app.is_for(classes))
     }
 
+    /// The entry that odial would use for this window if all menus here were saved.
+    pub fn app_for_window(&self, window: &Window) -> Option<usize> {
+        let window = window.to_lowercase();
+        let lowercase = |texts: &[String]| -> Vec<_> {
+            texts.iter().map(|text| text.trim().to_lowercase()).collect()
+        };
+        let fits = |app: &App| window.fits(&lowercase(&app.patterns), &lowercase(&app.titles));
+        self.apps().iter().position(fits)
+    }
+
     pub fn apps(&self) -> Vec<App> {
         let texts = |app: &dyn TableLike, key| {
             let list = app.get(key).and_then(Item::as_array);
@@ -300,7 +314,11 @@ impl Document {
         };
         let apps = self.toml.get("app").map(tables).unwrap_or_default();
         apps.iter()
-            .map(|app| App { patterns: texts(*app, "match"), titles: texts(*app, "title") })
+            .map(|app| App {
+                name: app.get("name").and_then(Item::as_str).map(ToOwned::to_owned),
+                patterns: texts(*app, "match"),
+                titles: texts(*app, "title"),
+            })
             .collect()
     }
 
@@ -366,8 +384,18 @@ impl Document {
 
     /// Adds an application without functions at the end and returns its place.
     pub fn add_app(&mut self, patterns: &[String]) -> usize {
-        let is_first = self.toml.to_string().is_empty();
+        self.push_app(Table::new(), patterns)
+    }
+
+    /// The same for one that is not an installed program.
+    pub fn add_named_app(&mut self, name: &str, pattern: &str) -> usize {
         let mut app = Table::new();
+        app.insert("name", Item::Value(name.into()));
+        self.push_app(app, &[pattern.to_owned()])
+    }
+
+    fn push_app(&mut self, mut app: Table, patterns: &[String]) -> usize {
+        let is_first = self.toml.to_string().is_empty();
         app.insert(
             "match",
             Item::Value(Array::from_iter(patterns.iter().map(String::as_str)).into()),

@@ -258,7 +258,7 @@ def closing_asks_and_takes_the_keys_for_it():
     first.activate("odial-settings")
     click_in_settings(40, 60)  # Apps
     click_in_settings(50, 112)  # All other apps
-    click_in_settings(320, 250)  # Add function
+    click_in_settings(320, 321)  # Add function, below the offer to add the program
     click_in_settings(400, 170)  # the first one in the list
     for _ in range(2):
         first.close("odial-settings")
@@ -281,11 +281,33 @@ def the_dial_goes_after_the_settings_have_closed():
     expect("the light", True, pad.light)
 
 
+def the_program_used_last_gets_a_menu_from_the_offer():
+    """It is not in the search, because it has no entry in the program menu."""
+    first.activate("org.kde.kdialog")
+    turn()
+    until("the dial is on the screen", is_shown)
+    mouse.click(0.5, 0.5)
+    until("the settings are active", lambda: active() == "odial-settings")
+    time.sleep(1)
+    click_in_settings(-85, 183)  # Add this app
+    click_in_settings(290, 214)  # Done, with the title of its window as the name
+    click_in_settings(320, 243)  # Add function
+    click_in_settings(400, 170)  # the first one in the list
+    click_in_settings(-42, -28)  # Save
+    until("the file has the program", lambda: 'match = ["org.kde.kdialog"]' in first.config.read_text())
+    name = next(line for line in first.config.read_text().splitlines() if line.startswith("name = "))
+    assert len(name) > len('name = ""'), name
+    until("odial has read it", lambda: reads() == 8)
+    first.close("odial-settings")
+    until("the settings have closed", lambda: "odial-settings" not in names())
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+
+
 def a_program_can_do_without_the_picture():
     first.activate("org.kde.kdialog")
     first.configure(CONFIG.replace("[[app]]\n", "[[app]]\nshow = false\n"))
     first.reload()
-    until("odial has read it", lambda: reads() == 8)
+    until("odial has read it", lambda: reads() == 9)
     turning_sends(F14, F14, F14)
     expect("the dial is on the screen", False, is_shown())
     first.activate_none()
@@ -298,7 +320,7 @@ def a_program_can_do_without_the_picture():
 def a_dial_can_stay():
     first.configure(STAYING)
     first.reload()
-    until("odial has read it", lambda: reads() == 9)
+    until("odial has read it", lambda: reads() == 10)
     turn()
     until("the dial is on the screen", is_shown)
     time.sleep(HIDE_AFTER + 2)
@@ -318,7 +340,7 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     expect("the settings are open", False, "odial-settings" in names())
     first.configure(CONFIG)
     first.reload()
-    until("odial has read it again", lambda: reads() == 11)
+    until("odial has read it again", lambda: reads() == 12)
 
 
 def another_user_at_the_screen_gets_nothing():
@@ -355,6 +377,7 @@ TESTS = [
     another_style_applies_to_the_dial_on_the_screen,
     closing_asks_and_takes_the_keys_for_it,
     the_dial_goes_after_the_settings_have_closed,
+    the_program_used_last_gets_a_menu_from_the_offer,
     a_program_can_do_without_the_picture,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,

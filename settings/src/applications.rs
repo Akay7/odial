@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use odial::config::is_in;
 use odial::scheme::data_folders;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +23,7 @@ impl Application {
         let mut patterns: Vec<String> = Vec::new();
         for class in &self.classes {
             let covers =
-                |pattern: &str, class: &str| class.to_lowercase().contains(&pattern.to_lowercase());
+                |pattern: &str, class: &str| is_in(&pattern.to_lowercase(), &class.to_lowercase());
             if !patterns.iter().any(|pattern| covers(pattern, class)) {
                 patterns.retain(|pattern| !covers(class, pattern));
                 patterns.push(class.clone());
@@ -179,7 +180,7 @@ pub fn recognise<'a>(
             application.classes.iter().map(move |class| (class, application))
         });
         let matching = matching
-            .filter(|(class, _)| !pattern.is_empty() && class.to_lowercase().contains(&pattern));
+            .filter(|(class, _)| !pattern.is_empty() && is_in(&pattern, &class.to_lowercase()));
         // The shortest is the closest, and an exact one is the shortest possible.
         let closest = matching.min_by_key(|(class, _)| class.chars().count());
         closest.map(|(_, application)| application)

@@ -5,9 +5,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::{io, thread};
 
-use odial::config::Menu;
 use odial::kde;
-use odial::preview::{self, Draft};
+use odial::preview::{self, Current, Draft};
 use tokio::runtime::{Builder as Runtime, Runtime as Running};
 use tokio::sync::{mpsc as later, watch};
 use tokio::time::timeout;
@@ -21,9 +20,9 @@ pub struct Link {
     /// The latest one goes to odial.
     pub drafts: watch::Sender<Option<Draft>>,
     /// For the app that was used last, if odial told it in time.
-    pub opened: Option<Menu>,
-    /// The menus to change to, one for every click on the dial.
-    pub recalled: later::UnboundedReceiver<Menu>,
+    pub opened: Option<Current>,
+    /// What to change to, once for every click on the dial.
+    pub recalled: later::UnboundedReceiver<Current>,
 }
 
 impl Link {
@@ -37,25 +36,25 @@ impl Link {
 /// Starts to send every draft to odial.
 pub fn connect() -> Link {
     let (drafts, receiver) = watch::channel(None);
-    let (opened, menu) = mpsc::channel();
+    let (opened, current) = mpsc::channel();
     let (recall, recalled) = later::unbounded_channel();
     thread::spawn(move || {
         let sending = preview::send(
             Builder::session(),
-            move |menu| {
+            move |current| {
                 // The window may not wait any more.
-                let _ = opened.send(menu);
+                let _ = opened.send(current);
             },
-            move |menu| {
+            move |current| {
                 // The window may be closing.
-                let _ = recall.send(menu);
+                let _ = recall.send(current);
             },
             receiver,
         );
         // Without odial there is nothing to preview on.
         let _ = runtime().map(|runtime| runtime.block_on(sending));
     });
-    Link { drafts, opened: menu.recv_timeout(PATIENCE).ok(), recalled }
+    Link { drafts, opened: current.recv_timeout(PATIENCE).ok(), recalled }
 }
 
 /// Brings the window that is already open to the front. The script for it goes to `path`.
