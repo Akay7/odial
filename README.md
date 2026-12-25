@@ -110,7 +110,7 @@ With a single function that can be turned there is no menu: turning uses it righ
 
 A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
 
-The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open, the dial stays.
+The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open and not minimised, the dial stays.
 
 Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
 
@@ -120,7 +120,7 @@ Click on the dial on the screen, hold its centre on the touchpad for a second, o
 
 The window opens on the menu of the app that you used last. While you work in it, the dial has the menu that you have chosen there, with every change before you save it, so you can try it. If you change to another app, the dial has the menu for that one, also with your changes. A dot marks the apps whose menu is not saved, and the window names them beside **Save**. **Save** keeps the changes; if you close the window without saving, the dial goes back to the saved menus. A new group is on the dial as soon as it has a function.
 
-The dial stays on the screen while the settings window is open. If that window is minimised or behind others, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now (on KDE Plasma).
+The dial stays on the screen while the settings window is open, also beside or behind others. On KDE Plasma it leaves as usual while that window is minimised. If the window is minimised or behind others there, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now.
 
 There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 

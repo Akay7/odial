@@ -228,11 +228,43 @@ def a_click_on_the_dial_brings_the_settings_back():
     first.minimise("odial-settings")
     until("another window is active", lambda: active() != "odial-settings")
     first.activate("org.kde.kdialog")
+    turn()  # The dial does not stay for ever now.
     until("the dial is above the settings", lambda: order() == ["settings", "dial"])
     mouse.click(0.5, 0.5)
     until("the settings are active again", lambda: active() == "odial-settings")
     turning_sends(F14, F14, F14)  # the menu of the program again
     until("it is the same window", lambda: run("pgrep", "--exact", "odial-settings") == process)
+
+
+def the_dial_goes_while_the_settings_are_minimised():
+    first.minimise("odial-settings")
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+    expect("the light", True, pad.light)
+    first.minimise("odial-settings", False)
+    the_dial_comes_and_stays()
+    # As long as one of two windows is not minimised, the dial stays.
+    first.minimise("odial-settings")
+    first.start_program("settings", "odial-settings")
+    until("both settings are open", lambda: names().count("odial-settings") == 2)
+    the_dial_comes_and_stays()
+    first.systemctl("stop", "settings")
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+    # A new window has nothing to do with one that ended while it was minimised.
+    run("pkill", "--exact", "odial-settings")
+    until("the settings have ended", lambda: "odial-settings" not in names())
+    first.activate("org.kde.kdialog")
+    turn()
+    until("the dial is on the screen again", is_shown)
+    mouse.click(0.5, 0.5)
+    until("the settings are active", lambda: active() == "odial-settings")
+    the_dial_comes_and_stays()
+
+
+def the_dial_comes_and_stays():
+    turn()
+    until("the dial is on the screen", is_shown)
+    time.sleep(HIDE_AFTER + 2)
+    expect("the dial is still on the screen", True, is_shown())
 
 
 def saving_in_the_settings_leaves_the_dial_on():
@@ -451,6 +483,7 @@ TESTS = [
     the_dial_has_the_menu_that_is_chosen_in_the_settings,
     a_change_is_tried_before_it_is_saved_and_ends_with_the_window,
     a_click_on_the_dial_brings_the_settings_back,
+    the_dial_goes_while_the_settings_are_minimised,
     saving_in_the_settings_leaves_the_dial_on,
     the_picture_can_be_switched_off_and_on_again,
     another_style_applies_to_the_dial_on_the_screen,

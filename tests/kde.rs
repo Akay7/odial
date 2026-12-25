@@ -132,13 +132,20 @@ impl Rig {
     }
 
     async fn report(&self, caption: &str, pid: &str, class: &str) {
-        let message = (caption, pid, class);
+        self.call("Update", &(caption, pid, class)).await;
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        message: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) {
         let call = self.server.call_method(
             None::<&str>,
             "/org/odial/ActiveWindow",
             Some("org.odial.ActiveWindow"),
-            "Update",
-            &message,
+            method,
+            message,
         );
         tokio::time::timeout(Duration::from_secs(5), call).await.expect("no answer").unwrap();
     }
@@ -223,11 +230,32 @@ async fn the_settings_window_does_not_count_as_the_active_one() {
     let firefox = rig.windows.borrow().window.clone();
     assert!(!rig.windows.borrow().is_settings);
     rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
-    assert_eq!(*rig.windows.borrow(), Active { window: firefox, is_settings: true });
+    let expected = Active { window: firefox, is_settings: true, are_settings_hidden: false };
+    assert_eq!(*rig.windows.borrow(), expected);
 
     rig.report("Picture", "0", "gimp").await;
     rig.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
     assert_eq!(rig.windows.borrow().window.class, "gimp");
+}
+
+#[tokio::test]
+async fn hidden_settings_are_reported_beside_the_window() {
+    let mut rig = Rig::new().await;
+    rig.report("Start page", "0", "firefox").await;
+    let firefox = rig.windows.borrow_and_update().clone();
+    assert!(!firefox.are_settings_hidden, "nothing was reported");
+
+    rig.call("HideSettings", &(true,)).await;
+    assert_eq!(*rig.windows.borrow(), Active { are_settings_hidden: true, ..firefox.clone() });
+    assert!(rig.windows.has_changed().unwrap());
+    rig.report("Picture", "0", "gimp").await;
+    assert!(rig.windows.borrow().are_settings_hidden, "another window does not change it");
+
+    rig.report("Start page", "0", "firefox").await;
+    rig.call("HideSettings", &(false,)).await;
+    assert_eq!(*rig.windows.borrow_and_update(), firefox);
+    rig.call("HideSettings", &(false,)).await;
+    assert!(!rig.windows.has_changed().unwrap(), "it is the same as before");
 }
 
 #[tokio::test]
@@ -239,6 +267,8 @@ async fn the_script_has_the_parts_that_raise_the_settings() {
         r#"String(window.resourceClass) === "odial-settings""#,
         "keepAbove(current, false)",
         "keepAbove(window, true)",
+        r#""HideSettings""#,
+        "minimizedChanged.connect(reportSettings)",
     ] {
         assert!(script.contains(part), "{part}");
     }

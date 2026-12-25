@@ -231,6 +231,8 @@ pub struct Active {
     /// Never the settings window. While that is the active one, this is the one before.
     pub window: Window,
     pub is_settings: bool,
+    /// There are settings windows, but all are minimised.
+    pub are_settings_hidden: bool,
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.

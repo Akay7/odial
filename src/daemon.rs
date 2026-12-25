@@ -48,7 +48,8 @@ pub trait Machine {
     /// Whether the settings window or another one is the active one now. Only called if the
     /// desktop tells it, and it has changed.
     fn use_front(&mut self, is_settings: bool);
-    /// Whether the user has a settings window open. The dial then stays, used or not.
+    /// Whether the user has a settings window open. The dial then stays, used or not, unless the
+    /// desktop tells that the window is hidden.
     fn is_settings_open(&mut self) -> bool;
 }
 
@@ -77,6 +78,7 @@ pub async fn operate(
     let mut is_new = false;
     let mut find_profile = false;
     let mut front = None;
+    let mut hidden = windows.borrow().are_settings_hidden;
     if *windows.borrow() != Active::default() {
         find_front(&mut front, &windows, machine);
     }
@@ -131,7 +133,7 @@ pub async fn operate(
             () = &mut stop => break Ok(()),
             () = timer => {
                 let now = now();
-                stay_with_settings(&mut dial, machine, now);
+                stay_with_settings(&mut dial, machine, hidden, now);
                 effects = dial.tick(now);
             }
             touches = touches.next() => match touches {
@@ -139,7 +141,7 @@ pub async fn operate(
                 Ok(_) if !here => {}
                 Ok(touches) => {
                     let now = now();
-                    stay_with_settings(&mut dial, machine, now);
+                    stay_with_settings(&mut dial, machine, hidden, now);
                     touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
@@ -151,6 +153,11 @@ pub async fn operate(
             },
             Ok(()) = windows.changed() => {
                 find_front(&mut front, &windows, machine);
+                let was_hidden = std::mem::replace(&mut hidden, windows.borrow().are_settings_hidden);
+                if hidden && !was_hidden {
+                    // Until now, the time could end at any moment.
+                    dial.stay(now());
+                }
                 find_profile = true;
             }
             Ok(()) = setups.changed() => {
@@ -163,7 +170,8 @@ pub async fn operate(
             }
         }
         if std::mem::take(&mut find_profile) {
-            let functions = setup.profile_for(&windows.borrow_and_update());
+            // Not marked as seen: there may be more news in it than the window.
+            let functions = setup.profile_for(&windows.borrow());
             if *functions != *profile {
                 profile = Arc::new(functions.clone());
                 machine.use_profile(&profile);
@@ -191,9 +199,14 @@ fn find_front(
     }
 }
 
-/// Lets the dial stay if it is only about to go because nobody uses it.
-fn stay_with_settings(dial: &mut Dial, machine: &mut impl Machine, now: std::time::Instant) {
-    if dial.is_unused(now) && machine.is_settings_open() {
+/// Lets the dial stay if it is only about to go because nobody uses it. Not with `hidden` settings.
+fn stay_with_settings(
+    dial: &mut Dial,
+    machine: &mut impl Machine,
+    hidden: bool,
+    now: std::time::Instant,
+) {
+    if !hidden && dial.is_unused(now) && machine.is_settings_open() {
         dial.stay(now);
     }
 }

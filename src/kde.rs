@@ -22,10 +22,11 @@ pub const SETTINGS_WINDOW: &str = "odial-settings";
 const SCRIPT_NAME: &str = "odial-active-window";
 const WINDOW_PATH: &str = "/org/odial/ActiveWindow";
 
-/// Runs inside KWin. Everything is sent as text because `callDBus` turns numbers into doubles.
+/// Runs inside KWin. Numbers are sent as text because `callDBus` turns them into doubles.
 ///
 /// It also keeps the settings window above others while it is active. Otherwise the dial, which
-/// stays on the screen, could cover it.
+/// stays on the screen, could cover it. And it tells when all settings windows are minimised, or
+/// not any more.
 const SCRIPT: &str = r#"
 let current = null;
 function report() {
@@ -34,8 +35,11 @@ function report() {
              current ? String(current.pid || 0) : "0",
              current ? String(current.resourceClass || "") : "");
 }
+function isSettings(window) {
+    return String(window.resourceClass) === "odial-settings";
+}
 function keepAbove(window, above) {
-    if (window && String(window.resourceClass) === "odial-settings") {
+    if (window && isSettings(window)) {
         try { window.keepAbove = above; } catch (error) {}
     }
 }
@@ -53,6 +57,28 @@ function activated(window) {
 }
 workspace.windowActivated.connect(activated);
 activated(workspace.activeWindow);
+
+// Not known yet, so that odial is told in any case. It may know something old.
+let hidden = null;
+function reportSettings() {
+    // The other list still has a window that has just closed.
+    const settings = workspace.windowList().filter(isSettings);
+    const now = settings.length > 0 && settings.every(window => window.minimized);
+    if (now !== hidden) {
+        hidden = now;
+        callDBus("org.odial.Daemon", "/org/odial/ActiveWindow", "org.odial.ActiveWindow", "HideSettings", now);
+    }
+}
+function added(window) {
+    if (isSettings(window)) {
+        window.minimizedChanged.connect(reportSettings);
+        reportSettings();
+    }
+}
+workspace.windowAdded.connect(added);
+workspace.windowRemoved.connect(reportSettings);
+workspace.stackingOrder.forEach(added);
+reportSettings();
 "#;
 
 /// Brings the settings window to the front.
@@ -109,10 +135,17 @@ impl ActiveWindow {
             (!is_settings).then(|| Window { class, executable: executable(pid), title: caption });
         self.0.send_if_modified(|current| {
             let window = window.unwrap_or_else(|| current.window.clone());
-            let new = Active { window, is_settings };
+            let new = Active { window, is_settings, ..current.clone() };
             let changed = *current != new;
             *current = new;
             changed
+        });
+    }
+
+    /// Whether every settings window is minimised.
+    fn hide_settings(&self, hidden: bool) {
+        self.0.send_if_modified(|current| {
+            std::mem::replace(&mut current.are_settings_hidden, hidden) != hidden
         });
     }
 }

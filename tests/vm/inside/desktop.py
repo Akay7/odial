@@ -131,8 +131,8 @@ class Session:
     def activate_none(self):
         self._ask_kwin("(workspace.activeWindow = null) || []")
 
-    def minimise(self, name):
-        self._ask_kwin(f"({self._window(name)}.minimized = true) && []")
+    def minimise(self, name, minimised=True):
+        self._ask_kwin(f"[{self._window(name)}.minimized = {str(minimised).lower()}] && []")
 
     def fill_screen(self, name, fill):
         self._ask_kwin(f"[{self._window(name)}.fullScreen = {str(fill).lower()}] && []")

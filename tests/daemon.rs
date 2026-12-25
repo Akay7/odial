@@ -46,7 +46,8 @@ fn setup(text: &str) -> Arc<Setup> {
 }
 
 fn window(class: &str, is_settings: bool) -> Active {
-    Active { window: Window { class: class.into(), ..Default::default() }, is_settings }
+    let window = Window { class: class.into(), ..Default::default() };
+    Active { window, is_settings, are_settings_hidden: false }
 }
 
 struct Script(mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>);
@@ -196,6 +197,12 @@ impl Rig {
 
     async fn announce(&self) {
         self.news.send(()).unwrap();
+        self.wait(0.01).await;
+    }
+
+    /// Minimises the settings, or shows them again.
+    async fn hide_settings(&self, hide: bool) {
+        self.windows.send_modify(|active| active.are_settings_hidden = hide);
         self.wait(0.01).await;
     }
 
@@ -574,6 +581,108 @@ async fn the_dial_stays_while_the_settings_are_open() {
     assert_eq!(rig.take_log(), ["closed"]);
     rig.wait(120.0).await;
     assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_goes_as_usual_while_the_settings_are_hidden() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    // Shortly before the time would start again.
+    rig.wait(19.0).await;
+    rig.take_log();
+    rig.hide_settings(true).await;
+    rig.wait(4.9).await;
+    assert_eq!(rig.take_log(), [""; 0], "it counts from the moment of hiding");
+    rig.wait(0.2).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.wait(4.0).await;
+    // Another window or title does not count as hiding.
+    rig.windows.send_modify(|active| active.window.title = "other".into());
+    rig.wait(1.1).await;
+    assert_eq!(rig.take_log(), ["closed"], "it counts from the last touch");
+    rig.wait(120.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_that_were_hidden_before_the_start_do_not_keep_the_dial() {
+    let hidden = Active { are_settings_hidden: true, ..Default::default() };
+    let rig = Rig::start_in(hidden, false, true);
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.wait(5.1).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_touch_does_not_keep_the_dial_with_hidden_settings() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    // Without a pause for the loop in between.
+    rig.touches.send(Ok(vec![TOP, Touch::Up])).unwrap();
+    tokio::time::advance(Duration::from_secs(130)).await;
+    rig.wait(0.01).await;
+    let log = rig.take_log();
+    assert!(log.contains(&"switch false".into()), "{log:?}");
+}
+
+/// The settings end while they are hidden: the menus and the windows change at the same time.
+#[tokio::test(start_paused = true)]
+async fn a_reload_does_not_hide_news_about_the_windows() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    // The loop picks one of two things that are ready by chance.
+    for _ in 0..50 {
+        for hide in [true, false] {
+            rig.touch(&[TOP, Touch::Up]).await;
+            rig.take_log();
+            rig.setups.send_replace(setup(CONFIG));
+            rig.hide_settings(hide).await;
+            rig.wait(6.0).await;
+            assert_eq!(rig.take_log().contains(&"closed".into()), hide);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_stays_again_when_the_settings_are_shown() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.wait(4.0).await;
+    rig.hide_settings(false).await;
+    rig.wait(600.0).await;
+    assert_eq!(rig.take_log(), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_that_never_hides_stays_with_hidden_settings() {
+    let rig = Rig::start(false);
+    rig.reload(&format!("[settings]\nhide_after = 0\nidle_timeout = 0\n{CONFIG}")).await;
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    rig.touch(&[Touch::Up]).await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.wait(600.0).await;
+    assert_eq!(rig.take_log(), [""; 0]);
 }
 
 #[tokio::test(start_paused = true)]
