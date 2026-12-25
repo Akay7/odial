@@ -4,8 +4,13 @@ use std::path::Path;
 use std::process::Command;
 
 /// Lets odial and its display read the file again, and tells whether odial runs as a service
-/// at all. `systemctl` is the program to ask.
-pub fn apply(systemctl: &Path) -> Result<bool, String> {
+/// at all.
+pub fn apply() -> Result<bool, String> {
+    apply_with(Path::new("systemctl"))
+}
+
+/// `systemctl` is the program to ask.
+pub fn apply_with(systemctl: &Path) -> Result<bool, String> {
     let run = |arguments: &[&str]| {
         let output = Command::new(systemctl).arg("--user").args(arguments).output();
         output.map_err(|error| error.to_string())

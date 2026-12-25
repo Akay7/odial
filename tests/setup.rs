@@ -127,6 +127,7 @@ fn without_a_file_the_defaults_are_used_again() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "inside_a_home_without_a_file", "--nocapture"])
         .env("XDG_CONFIG_HOME", home.path())
+        .env("APPDATA", home.path())
         .env(HOME, home.path())
         .output()
         .unwrap();

@@ -12,8 +12,9 @@ use zbus::fdo::RequestNameFlags;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, interface, proxy};
 
+use super::link;
 use crate::config::{Active, Window};
-use crate::preview::{self, Preview};
+use crate::preview::Preview;
 use crate::setup::Setup;
 
 pub const BUS_NAME: &str = "org.odial.Daemon";
@@ -144,7 +145,7 @@ pub async fn connect(
 ) -> zbus::Result<(Connection, Reports)> {
     let (sender, windows) = watch::channel(Active::default());
     let builder = builder.serve_at(WINDOW_PATH, ActiveWindow(sender));
-    let (builder, previews) = preview::serve(builder, setups, windows.clone());
+    let (builder, previews) = link::serve(builder, setups, windows.clone());
     let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
     Ok((connection, Reports { windows, previews }))
 }
@@ -166,12 +167,12 @@ pub async fn load_script(connection: &Connection, path: &Path) -> zbus::Result<(
 pub async fn raise_settings(builder: Builder<'_>, path: &Path) -> zbus::Result<()> {
     let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
     // Before the script changes it.
-    let was_active = preview::is_active(&connection).await;
+    let was_active = link::is_active(&connection).await;
     let raised = async {
         run_script(&connection, path, RAISE_NAME, RAISE_SCRIPT).await?;
         if let Ok(false) = was_active {
             // Only the menu in the window would be missing.
-            let _ = preview::recall(&connection).await;
+            let _ = link::recall(&connection).await;
         }
         tokio::time::sleep(RAISE_TIME).await;
         ScriptingProxy::new(&connection).await?.unload_script(RAISE_NAME).await

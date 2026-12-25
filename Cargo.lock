@@ -2186,6 +2186,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows",
  "zbus 6.7.0",
 ]
 
@@ -2215,7 +2216,6 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
- "evdev",
  "iced",
  "iced_test",
  "nix 0.32.0",

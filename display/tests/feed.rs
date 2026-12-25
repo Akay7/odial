@@ -1,13 +1,16 @@
 //! What odial sends must arrive here as it was meant.
 
+#![cfg(target_os = "linux")]
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use odial::config::{Config, Profile};
 use odial::dial::Feedback;
 use odial::display::{Update, feed};
+use odial::linux::link::ToDisplay;
+use odial_display::linux::receiver::Receiver;
 use odial_display::message::View;
-use odial_display::receiver::Receiver;
 use tokio::sync::mpsc;
 
 /// Sends the updates and returns what the display shows in the end.
@@ -23,7 +26,8 @@ async fn shown(profile: &str, updates: Vec<Update>) -> View {
     }
     drop(sender);
     let user = nix::unistd::getuid().as_raw();
-    tokio::time::timeout(Duration::from_secs(10), feed(path, user, 4, queue)).await.unwrap();
+    let feed = feed(ToDisplay::new(path, user), 4, queue);
+    tokio::time::timeout(Duration::from_secs(10), feed).await.unwrap();
     receiver.latest().unwrap().expect("nothing arrived")
 }
 

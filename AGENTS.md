@@ -1,6 +1,6 @@
 # Working on odial
 
-odial is a userspace driver for the ASUS DialPad (a virtual dial on the touchpad), written in Rust for Linux.
+odial is a userspace driver for the ASUS DialPad (a virtual dial on the touchpad), written in Rust for Linux. A version for Windows 11 is being built, see "Two systems" below.
 It is an independent rewrite, inspired by [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver) (Python), and licensed under GPL-2.0-or-later. Do not copy code from there.
 The first target is the ProArt PX13 (touchpad ASCF1A03 2808:0357) on KDE Plasma 6 Wayland.
 
@@ -35,7 +35,15 @@ cargo test --workspace
 
 A test must stay harmless when the code it checks is broken: no input that never ends, such as `/dev/zero`. Run experiments with deliberately broken code under a memory limit: `systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 <command>`.
 
-The tests of the pictures need at least one font on the system. What `display/src/overlay.rs` does is only covered by the system tests.
+The tests of the pictures need at least one font on the system. What `display/src/linux/overlay.rs` does is only covered by the system tests.
+
+The same three commands must pass on Windows, where a stable Rust with the MSVC toolchain is enough. There, `cargo test` must not touch what belongs to the user: no mouse hook, no keys, no real folders. Whether the other system still compiles can be checked with a target added by `rustup target add`:
+
+```sh
+cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+```
+
+The other way round, `--target x86_64-pc-windows-msvc` should do the same on Linux, but was not tried. GitHub runs the checks on both.
 
 ### System tests
 
@@ -49,6 +57,18 @@ If a test fails, `target/vm` has the log of the machine and a picture of its scr
 
 GitHub runs the same command.
 
+## Two systems
+
+What is the same everywhere is directly in `src`, `display/src` and `settings/src`. What belongs to one system is in the folders `linux` and `windows` there, which offer the same names as `platform`. The table in the design of `prepare-for-windows`, decision 2, says what each part offers.
+
+- `main` and the shared modules only use `platform`, never `linux` or `windows`. The compiler checks that both have what is used; there is no trait for it.
+- Rules that both systems need are shared and tested on both, even if only one uses them so far.
+- Dependencies of one system go below `[target.'cfg(target_os = "...")'.dependencies]`, and the features of the crate `windows` one per line.
+- Tests for one system start with `#![cfg(target_os = "...")]`, or have it at the single test.
+- Windows starts with stand-ins that do nothing. They have the comment `STAND-IN` with the change that replaces them. Remove the comment with the stand-in: none may be left in a release for Windows.
+- `windows::messages` runs a thread with a window that nobody sees, for everything that Windows tells by messages. Use it instead of another message loop.
+- Files have LF at the end of lines on both systems, see `.gitattributes`.
+
 ## Releases
 
 [docs/releasing.md](docs/releasing.md) describes how a version is published. A new program or installed file also needs an entry in `packaging/odial.spec` and `packaging/test-package.sh`.
@@ -56,7 +76,7 @@ GitHub runs the same command.
 ## Design rules
 
 - Decision logic stays pure: no I/O, and time is passed in, so it can be tested without hardware.
-- The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks `session` before every effect; do not rely on an earlier answer.
+- The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks its `Presence` before every effect; do not rely on an earlier answer.
 - Only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
 - The on-screen dial is a program of its own (`display/`), without extra rights. The settings window (`settings/`) is another one. Nothing that draws, or reads fonts or icons, belongs into `odial`.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

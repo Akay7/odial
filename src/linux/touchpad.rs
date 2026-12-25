@@ -12,7 +12,9 @@ use nix::libc::O_NONBLOCK;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
-use crate::touch::{PadState, Point, Touch, TouchTracker};
+use super::touch::{PadState, TouchTracker};
+use crate::daemon::Touches;
+use crate::touch::{Point, Touch};
 
 /// Touches that waited longer were made while odial did not run, perhaps by another user.
 const MAX_AGE: Duration = Duration::from_secs(1);
@@ -158,6 +160,12 @@ impl TouchReader {
                 });
             }
         }
+    }
+}
+
+impl Touches for TouchReader {
+    async fn next(&mut self) -> io::Result<Vec<Touch>> {
+        self.next().await
     }
 }
 

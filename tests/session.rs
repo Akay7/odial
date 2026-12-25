@@ -1,10 +1,12 @@
 //! odial's view of who is at the screen, with a fake login manager.
 
+#![cfg(target_os = "linux")]
+
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use odial::daemon::Presence;
-use odial::session::{self, ActiveUser};
+use odial::linux::session::{self, ActiveUser};
 use zbus::connection::Builder;
 use zbus::{Connection, Guid, interface};
 use zbus::{ObjectPath, OwnedObjectPath};

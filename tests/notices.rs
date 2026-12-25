@@ -1,5 +1,7 @@
 //! `packaging/notices.py` collects the licence texts that have to come with the programs.
 
+#![cfg(target_os = "linux")]
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};

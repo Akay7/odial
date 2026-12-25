@@ -1,5 +1,7 @@
 //! Keep this the only test here: the memory of a process belongs to all its tests.
 
+#![cfg(target_os = "linux")]
+
 use std::fs;
 
 use odial::config::{Size, Style};

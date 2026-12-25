@@ -1,10 +1,15 @@
-//! The log.
+//! The log. `platform::log` decides where it goes.
 
 use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
+
+/// What the user wants to see: `ODIAL_LOG`, or what matters to everybody.
+pub fn filter() -> EnvFilter {
+    EnvFilter::try_from_env("ODIAL_LOG").unwrap_or_else(|_| "odial=info".into())
+}
 
 /// Writes what `filter` selects to `writer`.
 ///

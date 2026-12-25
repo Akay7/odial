@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::sync::Arc;
@@ -6,6 +8,7 @@ use std::time::{Duration, Instant};
 use odial::config::{Config, Profile};
 use odial::dial::{Direction, Feedback};
 use odial::display::{self, MAX_MESSAGE, Update};
+use odial::linux::link::ToDisplay;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
@@ -51,7 +54,7 @@ impl Rig {
         let path = dir.path().join("dial.sock");
         let screen = with_screen.then(|| listen(&path));
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(path, me(), 4, receiver));
+        let feed = tokio::spawn(display::feed(ToDisplay::new(path, me()), 4, receiver));
         let rig = Self { updates: Some(updates), screen, feed, dir };
         let count = rig.dir.path().join("count").display().to_string();
         rig.send(Update::Profile(profile(&MENU.replace("$COUNT", &count))));
@@ -333,7 +336,8 @@ async fn another_users_display_gets_nothing() {
     let screen = listen(&path);
     for (user, expected) in [(me() + 1, false), (me(), true)] {
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(path.clone(), user, 4, receiver));
+        let display = ToDisplay::new(path.clone(), user);
+        let feed = tokio::spawn(display::feed(display, 4, receiver));
         updates.send(Update::Switch(false)).unwrap();
         drop(updates);
         feed.await.unwrap();

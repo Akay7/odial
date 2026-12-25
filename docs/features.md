@@ -36,6 +36,20 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
 | 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
 
+## Windows 11 on the ProArt PX13
+
+Each stage is a change in `openspec/changes`. 31 to 33 only need 30, so they can be made at the same time.
+
+| Stage | Feature | What it gives the user | Needs | Status |
+|---|---|---|---|---|
+| 30 | Preparing (`prepare-for-windows`) | Nothing yet: the programs compile on Windows, and `odial --check` works | | in progress |
+| 31 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness | 30 | planned |
+| 32 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 30 | planned |
+| 33 | Programs (`connect-windows-programs`) | Reloading, stopping, starting again after a failure, and a log in files | 30 | planned |
+| 34 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, also in the colours of Windows | 33 | planned |
+| 35 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu | 32, 33, 34 | planned |
+| 36 | Installer (`install-on-windows`) | One setup file, starting at sign-in, and switching off the dial of ASUS | all | planned |
+
 ## Later
 
 - Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)

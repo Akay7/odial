@@ -1,5 +1,8 @@
+#![cfg(target_os = "linux")]
+
 use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, SynchronizationCode};
-use odial::touch::{PadState, Point, Touch, TouchTracker};
+use odial::linux::touch::{PadState, TouchTracker};
+use odial::touch::{Point, Touch};
 
 const TOUCH: KeyCode = KeyCode::BTN_TOUCH;
 const ONE: KeyCode = KeyCode::BTN_TOOL_FINGER;

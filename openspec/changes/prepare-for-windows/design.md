@@ -58,7 +58,7 @@ The alternative was to set `DIAL` to 0 and let odial do everything. That needs a
 
 ### 1. Platform modules in the existing crates
 
-Each crate gets a folder `linux` and a folder `windows`, chosen with `cfg(target_os)`. The present Linux modules move to `linux` without changes. Dependencies go below `[target.'cfg(...)'.dependencies]`. For Windows that is the crate `windows` by Microsoft (MIT or Apache-2.0).
+Each crate gets a folder `linux` and a folder `windows`, chosen with `cfg(target_os)`. The present Linux modules move to `linux`, as unchanged as possible. What was mixed is split: a shared module has the rules, and `platform` has the part of the same name for the system. Dependencies go below `[target.'cfg(...)'.dependencies]`. For Windows that is the crate `windows` by Microsoft (MIT or Apache-2.0).
 
 Separate crates per platform were the alternative. The parts are small and used in one place, and packaging and `notices.py` can stay as they are.
 
@@ -68,36 +68,55 @@ Separate crates per platform were the alternative. The parts are small and used 
 
 | Part | Offers | Windows: made by |
 |---|---|---|
-| `devices` | Opening the touchpad, its touches (`Touches`, far corner, vendor and product) and light | 2 |
+| `privilege` | `with_granted_group`. On Windows there is nothing to give up, so it is finished | here |
+| `devices` | Opening the touchpad, its touches (`Touches`, far corner, vendor and product) and light, in three steps: `Devices::open`, `check` once the configuration is known, `start` once odial may run | 2 |
 | `output` | `Output` with `offer` and `perform`; `shell`, which builds a command for the system's shell; `read`, which runs a value command with a time limit and ends it with its children | 2 |
 | `presence` | `Presence` | 3 |
 | `desktop` | The active window, holding the pointer | 3 |
-| `link` | Previews from the settings window, one instance, reload and stop as one stream of `Control`, and the way to the display | 4 |
+| `link` | `Link`: previews from the settings window, one instance, and reload and stop as one stream of `Control`. `ToDisplay`, the way to the display, with `reach` and `send` | 4 |
 | `files` | Folders for configuration, state and what lives as long as the session | 4 |
-| `log` | Where the log goes. On Windows the error output until 4 | 4 |
+| `log` | `start`, which decides where the log goes. On Windows the error output until 4 | 4 |
 | `scheme` | `chosen`, the colours of the desktop, for the two programs that draw | 5 |
+
+On Linux, `desktop` and `link` share one connection to D-Bus. So there `Desktop::connect` finds out that odial already runs, and `Link::previews` gets the previews from `Desktop`. On Windows, `Link::open` is the place for the first and `previews` for the second. The errors that only the user can fix, `daemon::UserError`, are shared.
 
 `light::reports`, `Touch` and `Point` stay shared. The mark of odial's own events, `output::MARK` (`0x6f64_6961`), is there from the start, because 2 sends it and 3 looks for it.
 
-On Windows every part starts as a stand-in that is missing: no touchpad, no light, no window, nobody at the screen. The daemon can already live without most of them. So 2 to 5 each replace their own files, and do not touch those of the others. Every stand-in has the comment `STAND-IN`, so that `install-on-windows` can look for it. `files` gets its final folders here already, because `--check` needs them: `%APPDATA%\odial` for the configuration, `%LOCALAPPDATA%\odial` for the rest. Both come from the environment variables, so that tests can use other folders.
+On Windows every part starts as a stand-in that is missing: no touchpad, no light, no window, nobody at the screen. The daemon can already live without most of them. So 2 to 5 each replace their own files, and do not touch those of the others. Every stand-in has the comment `STAND-IN`, so that `install-on-windows` can look for it. `files` gets its final folders here already, because `--check` needs them: `%APPDATA%\odial` for the configuration, `%LOCALAPPDATA%\odial` for the rest. Both come from the environment variables, so that tests can use other folders. Without a complete path in them there is an error, and no guess. `files::session` is also below `%LOCALAPPDATA%\odial`, and makes that folder, because Windows has none that is emptied when the session ends.
 
-Touches, windows, the end of the session and the mouse hook all arrive through the message loop of a window. So `windows::messages` has one helper for that: a thread with an invisible window, which hands messages to a function and ends cleanly. The window can be a top-level one, because Windows does not tell others about the end of the session. 2, 3 and 4 each start their own.
+Touches, windows, the end of the session and the mouse hook all arrive through the message loop of a window. So `windows::messages` has one helper for that: a thread with an invisible window, which hands messages to a function and ends cleanly. The window can be a top-level one, because Windows does not tell others about the end of the session. 2, 3 and 4 each start their own:
+
+- `MessageThread::start(name, kind, setup, handle)` calls `setup` on the thread and reports its error. `handle` gets what `setup` has made with each message, and may answer it. Dropping the `MessageThread` drops that on the thread, while the window still exists, and waits for the end.
+- `WM_CLOSE` from others does not end it, but `handle` sees it.
+- If a message comes while `handle` is busy, an own one (from `WM_APP` on) waits for its turn, and Windows answers all others.
+
+The name `messages` is taken by this. 4 needs another one for what the programs send each other.
 
 Three parts exist only on Windows and are not in the table: `messages` (here), `asus` (3), which says whether the dial of ASUS is in the way, and `settings` (6), which finds and raises the settings window.
+
+The other two programs have parts of their own, in `display/src` and `settings/src`:
+
+| Program | Part | Offers | Windows: made by |
+|---|---|---|---|
+| `odial-display` | `run`, `Requests`, `OwnArguments`, `is_for_the_user` | The dial on the screen, requests to read the configuration again, options that only one system has, and which errors only the user can fix | 5, and 4 for receiving |
+| | `fonts` | `find`, the font for a letter. Without an answer, all fonts are read, which is slow | 5 |
+| `odial-settings` | `window_settings` | What is special about the window. It fails on Windows, so the window does not open | 6 |
+| | `applications` | `installed`, the programs to choose from. Merging and recognising them is shared | 6 |
+| | `link`, `service` | `connect`, `raise` and `apply` | 6 |
 
 No trait for the whole platform: there is only ever one per build, and the compiler checks that both have what `main` uses.
 
 ### 3. An own type for keys
 
-`config::Key` is the kernel's number with its name, such as `KEY_VOLUMEUP`, from a table that a test on Linux compares with `evdev`. So files keep their format, and each system accepts the files of the other. `linux::output` turns it into `KeyCode`. The settings window uses the same table.
+`config::Key` is the kernel's number with its name, such as `KEY_VOLUMEUP`, from a table that a test on Linux compares with `evdev`. So files keep their format, and each system accepts the files of the other. `linux::output` sends the number as it is, and numbers without a name are refused as before. The settings window uses the same table.
 
 ### 4. Rules of the preview without D-Bus
 
-`preview` is split into its rules, which are the current menu, taking and replacing a preview, and its end with its window, and the connection. The rules stay in `preview` and are tested without a bus. The connection by D-Bus moves to `linux::link`.
+`preview` is split into its rules, which are the current menu, taking and replacing a preview, and its end with its window, and the connection. The rules stay in `preview` and are tested without a bus. The connection by D-Bus moves to `linux::link`. `preview::Desk` does not know how windows are told apart: on D-Bus by their names, on Windows by the number of a connection. `show` says whether the window is another one than before, and then the connection has to call `leave` when that one ends.
 
 ### 5. Line ends
 
-Git on this laptop turns line ends into CRLF. That breaks the scripts, `default.toml` as text in the program, and the pictures that `display/tests/classic.rs` compares. `.gitattributes` keeps them at LF.
+Git on this laptop turns line ends into CRLF. That breaks the scripts, `default.toml` as text in the program, and the pictures that `display/tests/classic.rs` compares. `.gitattributes` keeps them at LF. In a working tree from before, `git ls-files --eol` still shows CRLF until the files are written again.
 
 ## Risks / Trade-offs
 

@@ -3,7 +3,7 @@
 use odial::config::{Size, Style};
 use odial_display::look::Look;
 use odial_display::message::{Slice, View};
-use odial_display::picture::Painter;
+use odial_display::picture::{Painter, strips};
 use resvg::tiny_skia::Pixmap;
 
 const SIZE: u32 = 236;
@@ -172,27 +172,31 @@ fn icons_are_drawn_in_one_colour_or_replaced_by_the_title() {
             r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="16"><image xlink:href="{target}" width="16" height="16"/></svg>"#
         )
     };
-    // It would never end to read what these refer to.
-    let pipe = dir.path().join("pipe");
-    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
-    let pipe = pipe.to_str().unwrap().to_owned();
-    let refers_to_pipe = file("refers.svg", &image(&pipe));
     let refers_to_file = file("file.svg", &image(&other));
     let empty =
         file("empty.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>"#);
     let large = file("large.svg", &format!("{}<!--{}-->", square("red"), "x".repeat(70_000)));
-    for unusable in [
+    // It would never end to read what these refer to.
+    #[cfg(target_os = "linux")]
+    let pipes = {
+        let pipe = dir.path().join("pipe");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let pipe = pipe.to_str().unwrap().to_owned();
+        [file("refers.svg", &image(&pipe)), pipe]
+    };
+    #[cfg(not(target_os = "linux"))]
+    let pipes: [String; 0] = [];
+    let files = [
         broken.as_str(),
         "/nonexistent.svg",
         "",
         "/dev/null",
         "folder",
-        &pipe,
-        &refers_to_pipe,
         &refers_to_file,
         &empty,
         &large,
-    ] {
+    ];
+    for unusable in files.into_iter().chain(pipes.iter().map(String::as_str)) {
         assert_eq!(with(Some("Title"), unusable).data(), title.data(), "{unusable}");
     }
 }
@@ -246,4 +250,23 @@ fn nothing_is_drawn_outside_the_dial() {
 fn lines_of_a_value_are_kept_apart() {
     let picture = |value: &str| paint(&function("", Some(value)));
     assert_eq!(picture("40\n41").data(), picture("40 41").data());
+}
+
+#[test]
+fn the_dial_takes_clicks_and_its_corners_do_not() {
+    let strips = strips(SIZE);
+    let takes = |x: f64, y: f64| {
+        strips.iter().any(|strip| {
+            let [left, top, width, height] = strip.map(f64::from);
+            (left..left + width).contains(&x) && (top..top + height).contains(&y)
+        })
+    };
+    let middle = f64::from(SIZE) / 2.0;
+    for degrees in (0..360).step_by(5) {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        assert!(takes(middle + 106.0 * sin, middle + 106.0 * cos), "{degrees} degrees, inside");
+        assert!(!takes(middle + 114.0 * sin, middle + 114.0 * cos), "{degrees} degrees, outside");
+    }
+    assert!(takes(middle, middle) && !takes(1.0, 1.0));
+    assert!(strips.len() <= 64, "{}", strips.len());
 }

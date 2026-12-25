@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use odial::config::{Config, Display};
-use odial::{files, scheme};
+use odial::files;
+use odial::linux::scheme;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -48,13 +49,14 @@ use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::subcompositor::SubcompositorState;
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 
+use super::receiver::Receiver;
+use super::requests::Requests;
 use crate::drag::Drag;
 use crate::look::Look;
 use crate::message::View;
 use crate::picture::{Painter, strips};
 use crate::place::{Place, room};
-use crate::receiver::Receiver;
-use crate::reload::{self, Requests};
+use crate::reload;
 use crate::settings::Opener;
 
 const BYTES_PER_PIXEL: u32 = 4;

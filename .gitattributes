@@ -1,0 +1,3 @@
+# LF everywhere, also on Windows. CRLF would break the scripts, the texts that are built into the
+# programs, and what the tests compare. Git finds out by itself what is text.
+* text=auto eol=lf

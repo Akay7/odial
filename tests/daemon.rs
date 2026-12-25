@@ -540,6 +540,8 @@ fn odial(home: &Path, arguments: &[&str]) -> Output {
         .args(arguments)
         .env_clear()
         .env("HOME", home)
+        // Windows: the same folder as on Linux.
+        .env("APPDATA", home.join(".config"))
         .output()
         .unwrap()
 }

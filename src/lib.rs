@@ -1,18 +1,25 @@
-//! odial: a DialPad driver for ASUS laptops on Linux.
+//! odial: a DialPad driver for ASUS laptops.
+//!
+//! What it needs from the system is in `linux` and `windows`, which offer the same as `platform`.
 
 pub mod config;
 pub mod daemon;
 pub mod dial;
 pub mod display;
 pub mod files;
-pub mod kde;
 pub mod light;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod log;
 pub mod output;
 pub mod preview;
-pub mod privilege;
 pub mod scheme;
-pub mod session;
 pub mod setup;
 pub mod touch;
-pub mod touchpad;
+#[cfg(target_os = "windows")]
+pub mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux as platform;
+#[cfg(target_os = "windows")]
+pub use windows as platform;

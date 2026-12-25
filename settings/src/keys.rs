@@ -1,25 +1,25 @@
 //! Keys as the window reports them, as the configuration names them, and as people read them.
 
-use evdev::KeyCode;
 use iced::keyboard::key::{Code, NativeCode, Physical};
+use odial::config::Key;
 
 /// `None` if the key is unknown.
 pub fn name(key: Physical) -> Option<String> {
     /// Keys have other numbers in the desktop's protocol than in the kernel.
     const OFFSET: u32 = 8;
 
-    let code = match key {
+    let key = match key {
         Physical::Code(code) => kernel_key(code)?,
         Physical::Unidentified(NativeCode::Xkb(number)) => {
-            KeyCode(number.checked_sub(OFFSET).filter(|number| *number > 0)?.try_into().ok()?)
+            let number = number.checked_sub(OFFSET).filter(|number| *number > 0)?;
+            Key::from_code(number.try_into().ok()?)?
         }
         Physical::Unidentified(_) => return None,
     };
-    let name = format!("{code:?}");
-    name.starts_with("KEY_").then_some(name)
+    Some(key.name()).filter(|name| name.starts_with("KEY_")).map(Into::into)
 }
 
-fn kernel_key(code: Code) -> Option<KeyCode> {
+fn kernel_key(code: Code) -> Option<Key> {
     // Most have the same name apart from the style.
     let text = format!("{code:?}");
     let name = match code {

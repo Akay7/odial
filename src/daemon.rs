@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -12,18 +13,32 @@ use crate::config::{Active, Config, Profile};
 use crate::dial::{Dial, Effect};
 use crate::setup::Setup;
 use crate::touch::Touch;
-use crate::touchpad::TouchReader;
+
+/// What only the user can fix, so trying again does not help.
+#[derive(Debug, thiserror::Error)]
+pub enum UserError {
+    #[error(
+        "may not open {}. An administrator has to set odial up once for this computer, see \
+         \"Install\" in its README. Then start the installed program, not a copy of it", .0.display()
+    )]
+    NoAccess(PathBuf),
+    #[error("odial is already running")]
+    AlreadyRunning,
+}
+
+/// What others can ask of a running odial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// Read the configuration again.
+    Reload,
+    /// Switch the dial off and end.
+    Stop,
+}
 
 /// Where touches come from.
 pub trait Touches {
     /// Must be safe to cancel.
     fn next(&mut self) -> impl Future<Output = io::Result<Vec<Touch>>>;
-}
-
-impl Touches for TouchReader {
-    async fn next(&mut self) -> io::Result<Vec<Touch>> {
-        self.next().await
-    }
 }
 
 /// Knows whether odial's user is at the screen.

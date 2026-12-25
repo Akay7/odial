@@ -10,19 +10,19 @@
 
 ## 2. Boundary
 
-- [ ] 2.1 Add `.gitattributes`; after a fresh checkout on Windows, `git status` is clean and `git ls-files --eol` shows no CRLF in the working tree
-- [ ] 2.2 Write a failing test that compares a table of keys with `evdev`, then add `config::Key` and use it in `config`, `output` and the settings window; the existing tests of the configuration and of the keys pass
+- [x] 2.1 Add `.gitattributes`; after a fresh checkout on Windows, `git status` is clean and `git ls-files --eol` shows no CRLF in the working tree
+- [x] 2.2 Write a failing test that compares a table of keys with `evdev`, then add `config::Key` and use it in `config`, `output` and the settings window; the existing tests of the configuration and of the keys pass
 - [ ] 2.3 Write failing tests for the rules of the preview without a bus, then separate them from the connection; the tests with D-Bus still pass
 - [ ] 2.4 Move the Linux parts of `odial` to `linux`, and let `main` only use `platform`; all checks and `tests/vm/run.sh` pass on Linux
 - [ ] 2.5 Do the same for `odial-display` and `odial-settings`; all checks and `tests/vm/run.sh` pass on Linux
 
 ## 3. Compiling on Windows
 
-- [ ] 3.1 Write failing tests for the folders on Windows, then add `files` and the stand-ins; `odial --check` accepts `config/default.toml` on Windows
-- [ ] 3.2 Write a failing test for the helper with the message loop (a message arrives, the thread ends with its handle), then add `windows::messages`; the test passes on Windows
-- [ ] 3.3 Let `odial-display` and `odial-settings` compile on Windows, where they end with a message that they do not work there yet; `cargo test --workspace` passes on Windows
+- [x] 3.1 Write failing tests for the folders on Windows, then add `files` and the stand-ins; `odial --check` accepts `config/default.toml` on Windows
+- [x] 3.2 Write a failing test for the helper with the message loop (a message arrives, the thread ends with its handle), then add `windows::messages`; the test passes on Windows
+- [x] 3.3 Let `odial-display` and `odial-settings` compile on Windows, where they end with a message that they do not work there yet; `cargo test --workspace` passes on Windows
 - [ ] 3.4 Add the Windows job to `ci.yml`, with format, clippy and tests; it passes on GitHub
-- [ ] 3.5 Describe the boundary and the checks on Windows in AGENTS.md, and add the seven stages to docs/features.md
+- [x] 3.5 Describe the boundary and the checks on Windows in AGENTS.md, and add the seven stages to docs/features.md
 
 ## 4. Checks and review
 

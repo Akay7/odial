@@ -1,7 +1,8 @@
 use std::time::Duration;
 
-use evdev::KeyCode;
-use odial::config::{Action, Config, Display, Function, Layout, Position, Size, Style, Window};
+use odial::config::{
+    Action, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
+};
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
 
@@ -59,7 +60,7 @@ fn one_changed_setting_keeps_the_others() {
 fn actions_are_read() {
     assert_eq!(
         action(r#"{ keys = ["KEY_LEFTCTRL", "KEY_Z"] }"#),
-        Action::Keys(vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Z])
+        Action::Keys(vec![Key::KEY_LEFTCTRL, Key::KEY_Z])
     );
     assert_eq!(action("{ scroll = -2 }"), Action::Scroll(-2));
     assert_eq!(action(r#"{ command = "true" }"#), Action::Command("true".into()));
@@ -284,7 +285,7 @@ fn extreme_values_are_rejected() {
 
 #[test]
 fn only_keys_and_mouse_buttons_can_be_sent() {
-    assert_eq!(action(r#"{ keys = ["BTN_MIDDLE"] }"#), Action::Keys(vec![KeyCode::BTN_MIDDLE]));
+    assert_eq!(action(r#"{ keys = ["BTN_MIDDLE"] }"#), Action::Keys(vec![Key::BTN_MIDDLE]));
     for key in ["BTN_TOOL_FINGER", "BTN_TOUCH", "BTN_SOUTH", "KEY_RESERVED"] {
         let text = format!("[[default.function]]\ntitle = \"T\"\npress = {{ keys = [\"{key}\"] }}");
         assert!(rejection(&text).contains(key));
@@ -379,6 +380,7 @@ fn the_built_in_volume_and_brightness_show_percent() {
 }
 
 /// Runs the command with a shell function in place of `pactl`, which prints what the real one does.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_volume_is_read_from_the_default_output() {
     let config = parse("");
@@ -409,6 +411,7 @@ fn the_volume_is_read_from_the_default_output() {
 }
 
 /// Runs the command on a made-up backlight instead of the real one.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_brightness_is_read_from_the_backlight() {
     let config = parse("");

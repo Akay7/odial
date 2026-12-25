@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
 
@@ -8,18 +8,17 @@ use iced::futures::stream;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Event as KeyEvent, Key};
 use iced::widget::operation::{self, AbsoluteOffset};
+use iced::window::settings::PlatformSpecific;
 use iced::{Event, Size, Subscription, Task, event, system, window};
 use odial::config::Menu;
+use odial::files;
+use odial::platform::scheme;
 use odial::preview::Draft;
-use odial::{files, kde, scheme};
 use odial_settings::colours::Colours;
-use odial_settings::link::{self, Link};
+use odial_settings::link::Link;
+use odial_settings::platform::{applications, link, service, window_settings};
 use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
-use odial_settings::{applications, service};
 use tokio::sync::watch;
-
-/// The same as the name of the `.desktop` file, so that the desktop finds the icon.
-const APPLICATION_ID: &str = kde::SETTINGS_WINDOW;
 
 /// Settings window for the dial menus of odial
 #[derive(Parser)]
@@ -36,21 +35,21 @@ struct Arguments {
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     if arguments.raise {
-        return finish(link::raise(&files::runtime_directory().join("odial-raise-settings.js")));
+        return finish(link::raise());
     }
+    let platform_specific = match window_settings() {
+        Ok(settings) => settings,
+        Err(error) => return finish(Err(error)),
+    };
     // odial may use another file than the one that is named here.
     let has_preview = arguments.config.is_none();
-    let path = match arguments.config {
-        Some(path) => Ok(path),
-        None => files::user_directory("XDG_CONFIG_HOME", ".config")
-            .map(|folder| folder.join("config.toml")),
-    };
+    let path = arguments.config.map_or_else(files::config_file, Ok);
     // So that a click on the dial does not open a second window, and the dial stays on the
     // screen. Without the lock it still works.
     let lock = File::create(files::settings_lock()).ok();
     // This may have to wait for a moment while odial or the display look at the lock.
     let _ = lock.as_ref().map(File::lock_shared);
-    finish(path.and_then(|path| Ok(run(path, has_preview)?)))
+    finish(path.and_then(|path| Ok(run(path, has_preview, platform_specific)?)))
 }
 
 fn finish(result: anyhow::Result<()>) -> ExitCode {
@@ -63,17 +62,14 @@ fn finish(result: anyhow::Result<()>) -> ExitCode {
     }
 }
 
-fn run(path: PathBuf, has_preview: bool) -> iced::Result {
+fn run(path: PathBuf, has_preview: bool, platform_specific: PlatformSpecific) -> iced::Result {
     let link = if has_preview { link::connect() } else { Link::none() };
     let (drafts, opened) = (link.drafts, link.opened);
     let first = drafts.clone();
     // `boot` only runs once, but could run again as far as the compiler knows.
     let recalled = Mutex::new(Some(link.recalled));
     let boot = move || {
-        let language = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter();
-        let mut language = language.filter_map(|name| std::env::var(name).ok());
-        let language = language.find(|value| !value.is_empty()).unwrap_or_default();
-        let programs = applications::find(&applications::folders(), &language);
+        let programs = applications::installed();
         let mut window =
             Window::new(path.clone(), programs).opened_on(opened.unwrap_or(Menu::Others));
         show(&first, window.draft());
@@ -94,10 +90,7 @@ fn run(path: PathBuf, has_preview: bool) -> iced::Result {
         min_size: Some(Size::new(640.0, 400.0)),
         // To ask about changes that are not saved.
         exit_on_close_request: false,
-        platform_specific: window::settings::PlatformSpecific {
-            application_id: APPLICATION_ID.into(),
-            ..Default::default()
-        },
+        platform_specific,
         ..Default::default()
     };
     let update = move |window: &mut Window, message| {
@@ -126,9 +119,7 @@ fn show(drafts: &watch::Sender<Option<Draft>>, draft: Option<Draft>) {
 
 fn update(window: &mut Window, message: Message) -> Task<Message> {
     match window.update(message) {
-        Some(Effect::Apply) => {
-            Task::perform(async { service::apply(Path::new("systemctl")) }, Message::Applied)
-        }
+        Some(Effect::Apply) => Task::perform(async { service::apply() }, Message::Applied),
         Some(Effect::Close) => iced::exit(),
         // There is no widget with this name, so none has the focus then.
         Some(Effect::Unfocus) => operation::focus("nothing"),

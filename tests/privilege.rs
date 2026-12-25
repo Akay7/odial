@@ -1,6 +1,8 @@
 //! Runs programs that get a group from their file, as the installed odial does. A user
 //! namespace makes that possible without root.
 
+#![cfg(target_os = "linux")]
+
 use std::env;
 use std::fs::{self, File};
 use std::io;
@@ -9,7 +11,7 @@ use std::process::{Command, Output};
 use nix::errno::Errno;
 use nix::sys::prctl;
 use nix::unistd::{Gid, getgid, getresgid, setresgid};
-use odial::privilege::with_granted_group;
+use odial::linux::privilege::with_granted_group;
 
 /// A group that the namespace takes from the user's subordinate ids.
 const GROUP: u32 = 1;

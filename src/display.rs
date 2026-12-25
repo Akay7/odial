@@ -4,24 +4,18 @@
 //! Every message describes the whole picture, so it does not matter if the display misses
 //! some or starts late, and only the newest state is worth sending.
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixDatagram;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 use tracing::debug;
 
 use crate::config::{Function, Profile};
 use crate::dial::Feedback;
+use crate::platform::link::ToDisplay;
+use crate::platform::output;
 
 /// More pictures than one in this time would not be seen.
 const PACE: Duration = Duration::from_millis(50);
@@ -40,11 +34,9 @@ pub enum Update {
     Feedback(Feedback),
 }
 
-/// Keeps the display at `socket` up to date until the sender is gone. It only counts if it
-/// belongs to `user`.
+/// Keeps the display up to date until the sender is gone.
 pub async fn feed(
-    socket: PathBuf,
-    user: u32,
+    mut display: ToDisplay,
     menu_slices: usize,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
@@ -64,11 +56,11 @@ pub async fn feed(
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
             }
-            let result = match connect(&socket, user) {
-                Ok(display) => display.send(&encode(screen.message().await)).map(drop),
+            let result = match display.reach() {
+                Ok(()) => display.send(&encode(screen.message().await)),
                 // Nobody is listening, which is fine.
                 Err(error) => {
-                    debug!("no on-screen dial at {}: {error}", socket.display());
+                    debug!("no on-screen dial at {error}");
                     Ok(())
                 }
             };
@@ -84,17 +76,6 @@ pub async fn feed(
             }
         }
     }
-}
-
-/// Fails if no program of `user` is listening, even if one has left its socket behind.
-fn connect(socket: &Path, user: u32) -> io::Result<UnixDatagram> {
-    if fs::metadata(socket)?.uid() != user {
-        return Err(io::Error::other("it belongs to another user"));
-    }
-    let display = UnixDatagram::unbound()?;
-    display.set_nonblocking(true)?;
-    display.connect(socket)?;
-    Ok(display)
 }
 
 struct Screen {
@@ -197,32 +178,14 @@ fn shorten(value: &mut Value, length: usize) {
 
 async fn read_value(command: &str) -> Option<String> {
     tokio::time::sleep(SETTLE_TIME).await;
-    let child = Command::new("sh")
-        .args(["-c", command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
-    let child = match child {
-        Ok(child) => child,
-        Err(error) => {
-            debug!("cannot start value command {command:?}: {error}");
-            return None;
-        }
-    };
-    let group = child.id().and_then(|id| i32::try_from(id).ok()).map(Pid::from_raw);
-    let output = match tokio::time::timeout(VALUE_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(result) => {
-            debug!("value command {command:?} failed: {result:?}");
-            return None;
-        }
-        Err(_) => {
+    let output = match output::read(command, VALUE_TIMEOUT).await {
+        Ok(output) if output.status.success() => output,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             debug!("value command {command:?} takes too long");
-            if let Some(group) = group {
-                let _ = killpg(group, Signal::SIGKILL);
-            }
+            return None;
+        }
+        result => {
+            debug!("value command {command:?} failed: {result:?}");
             return None;
         }
     };

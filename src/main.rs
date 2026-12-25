@@ -1,54 +1,33 @@
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::Context;
 use clap::Parser;
-use nix::unistd::getuid;
-use odial::config::{Active, Config, Profile};
-use odial::daemon::{self, Machine};
+use odial::config::{Config, Profile};
+use odial::daemon::{self, Control, Machine, UserError};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
-use odial::kde::{self, PointerHold, Reports};
-use odial::light::Light;
-use odial::log;
-use odial::output::{self, Output};
-use odial::privilege::with_granted_group;
-use odial::session::{self, ActiveUser};
+use odial::platform::desktop::Desktop;
+use odial::platform::devices::{Devices, Light};
+use odial::platform::link::{Link, ToDisplay};
+use odial::platform::output::Output;
+use odial::platform::privilege::with_granted_group;
+use odial::platform::{log, presence};
 use odial::setup::{Setup, Sources, UnknownTouchpad};
-use odial::touchpad::{self, TouchReader, Touchpad};
-use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::timeout;
 use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::util::SubscriberInitExt;
-use zbus::Connection;
-use zbus::connection::Builder;
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
 const EXIT_FAILURE: u8 = 1;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Enough to read a value and send the last message to the display.
 const DISPLAY_TIMEOUT: Duration = Duration::from_secs(1);
-
-#[derive(Debug, thiserror::Error)]
-enum UserError {
-    #[error(
-        "may not open {}. An administrator has to set odial up once for this computer, see \
-         \"Install\" in its README. Then start the installed program, not a copy of it", .0.display()
-    )]
-    NoAccess(PathBuf),
-    #[error("odial is already running")]
-    AlreadyRunning,
-}
 
 /// DialPad driver for ASUS laptops on Linux
 #[derive(Parser)]
@@ -74,8 +53,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let filter = EnvFilter::try_from_env("ODIAL_LOG").unwrap_or_else(|_| "odial=info".into());
-    log::subscriber(filter, granted, io::stderr).init();
+    log::start("odial", granted);
 
     let config = match files::load_config(arguments.config.as_deref()) {
         Ok(config) => config,
@@ -101,37 +79,6 @@ fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<UserError>() || error.is::<UnknownTouchpad>() { EXIT_USER } else { EXIT_FAILURE }
 }
 
-fn cannot_open(path: &Path, error: io::Error, installed: bool) -> anyhow::Error {
-    match error.kind() {
-        io::ErrorKind::PermissionDenied if !installed => UserError::NoAccess(path.into()).into(),
-        // With the group, access may only be late: a device that has just come back first
-        // belongs to root. So this is worth trying again.
-        _ => anyhow!(error).context(format!("cannot open {}", path.display())),
-    }
-}
-
-/// The devices, opened before anything is known about the configuration. Errors wait until it
-/// is clear that they matter.
-struct Devices {
-    touchpad: Touchpad,
-    events: io::Result<File>,
-    uinput: io::Result<File>,
-    light: Option<io::Result<Light>>,
-}
-
-impl Devices {
-    fn open() -> anyhow::Result<Self> {
-        let touchpad = touchpad::find(Path::new(touchpad::SYS_CLASS_INPUT))?
-            .context("no ASUS touchpad found")?;
-        Ok(Self {
-            events: touchpad::open(&touchpad.event),
-            uinput: output::open(),
-            light: touchpad.hidraw.as_deref().map(Light::open),
-            touchpad,
-        })
-    }
-}
-
 /// `config` was read from the file `named`, or from the user's, and is read again on request.
 /// `installed` means that this program can open devices that the user's others cannot.
 #[tokio::main(flavor = "current_thread")]
@@ -141,69 +88,30 @@ async fn run(
     devices: Devices,
     installed: bool,
 ) -> anyhow::Result<()> {
-    // First, so that a signal during the start also ends in a clean stop.
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut hangup = signal(SignalKind::hangup())?;
-    let mut reload = signal(SignalKind::user_defined1())?;
-    let stop = async {
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-            _ = hangup.recv() => {}
-        }
-    };
+    // First, so that a request during the start also ends in a clean stop.
+    let mut link = Link::open()?;
 
-    let Devices { touchpad, events, uinput, light } = devices;
     // Otherwise any program could show odial a dial as large as the touchpad, and learn from
     // the dial's actions where the user touches it.
     let known_first = installed;
-    let id = (touchpad.vendor, touchpad.product);
+    let id = (devices.touchpad.vendor, devices.touchpad.product);
     let setup = Setup::new(config, id, known_first)?;
-    let events = events.map_err(|error| cannot_open(&touchpad.event, error, installed))?;
-    let uinput =
-        uinput.map_err(|error| cannot_open(Path::new(output::UINPUT), error, installed))?;
-    info!("using {} at {}", touchpad.name, touchpad.event.display());
-
-    let user = getuid().as_raw();
-    let presence = async {
-        let login_manager = session::connect(session::system_bus()).await?;
-        ActiveUser::new(&login_manager, user).await
-    };
-    let mut presence = timeout(CONNECT_TIMEOUT, presence)
-        .await
-        .context("the login manager does not answer")?
-        .context("cannot ask the login manager who is at the screen")?;
+    let devices = devices.check(installed)?;
+    let mut presence = presence::connect().await?;
 
     let (config, layout) = (setup.config.clone(), setup.layout);
     let (mut sources, setups) = Sources::new(setup);
-    let desktop = match Desktop::connect(&touchpad.event, setups.clone()).await {
-        Ok(desktop) => Some(desktop),
-        Err(zbus::Error::NameTaken) => bail!(UserError::AlreadyRunning),
-        Err(error) => {
-            warn!(
-                "no KDE, so there are no functions per application, and the pointer moves while the dial turns: {error}"
-            );
-            None
-        }
-    };
-    let (windows, mut previews) = match &desktop {
-        Some(Desktop { reports, .. }) => (reports.windows.clone(), reports.previews.clone()),
-        None => (watch::channel(Active::default()).1, watch::channel(None).1),
-    };
-    let pointer = desktop.as_ref().map(|desktop| desktop.pointer.clone());
+    let desktop = Desktop::connect(&devices.touchpad, setups.clone()).await?;
+    let (windows, pointer) = (desktop.windows.clone(), desktop.pointer.clone());
 
     let result = async {
-        let mut reader = TouchReader::new(events)
-            .with_context(|| format!("cannot read {}", touchpad.event.display()))?;
+        let mut previews = link.previews(&desktop, setups.clone())?;
+        let (mut touches, output, light) = devices.start()?;
         let (display, updates) = mpsc::unbounded_channel();
-        let feed =
-            display::feed(files::display_socket(), user, config.settings.menu_slices, updates);
+        let feed = display::feed(ToDisplay::default(), config.settings.menu_slices, updates);
         let feed = tokio::spawn(feed);
-        let light = usable_light(light);
         let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
-        let output = Output::new(uinput);
         let mut hardware = Hardware { config, output, light, pointer, display };
 
         let gesture = if settings.swipe {
@@ -211,24 +119,25 @@ async fn run(
         } else {
             "hold the corner icon"
         };
-        let dial = Dial::new(settings, layout, reader.far_corner(), profile);
+        let dial = Dial::new(settings, layout, touches.far_corner(), profile);
+        let stop = Notify::new();
         let updating = async {
             loop {
                 tokio::select! {
-                    Some(()) = reload.recv() => {
-                        sources.reload(Setup::load(named, id, known_first));
-                    }
+                    control = link.next() => match control {
+                        Control::Reload => sources.reload(Setup::load(named, id, known_first)),
+                        Control::Stop => stop.notify_one(),
+                    },
                     Ok(()) = previews.changed() => {
                         sources.show(previews.borrow_and_update().clone());
                     }
-                    else => std::future::pending().await,
                 }
             }
         };
         info!("ready; {gesture} to switch the dial on");
         let result = tokio::select! {
             result = daemon::operate(
-                setups, dial, &mut reader, windows, &mut presence, &mut hardware, stop,
+                setups, dial, &mut touches, windows, &mut presence, &mut hardware, stop.notified(),
             ) => result,
             never = updating => never,
         };
@@ -237,77 +146,9 @@ async fn run(
         result.context("the dial had to stop")
     }
     .await;
-    if let Some(desktop) = desktop {
-        desktop.close().await;
-    }
+    desktop.close().await;
+    link.close().await;
     result
-}
-
-fn usable_light(light: Option<io::Result<Light>>) -> Option<Light> {
-    let Some(light) = light else {
-        warn!("the touchpad has no hidraw device, so the dial works without its light");
-        return None;
-    };
-    light
-        .inspect_err(|error| {
-            warn!("cannot open the light (hidraw), so the dial works without it: {error}")
-        })
-        .ok()
-}
-
-/// The connection to KDE and the tasks that use it.
-struct Desktop {
-    connection: Connection,
-    reports: Reports,
-    pointer: watch::Sender<bool>,
-    pointer_task: JoinHandle<()>,
-    script: PathBuf,
-    script_task: JoinHandle<()>,
-}
-
-impl Desktop {
-    async fn connect(event: &Path, setups: watch::Receiver<Arc<Setup>>) -> zbus::Result<Self> {
-        let connecting = async {
-            let (connection, reports) = kde::connect(Builder::session(), setups).await?;
-            kde::claim_name(&connection).await?;
-            zbus::Result::Ok((connection, reports))
-        };
-        let (connection, reports) = timeout(CONNECT_TIMEOUT, connecting)
-            .await
-            .map_err(|_| zbus::Error::Failure("the session bus does not answer".into()))??;
-
-        let state = files::user_directory("XDG_STATE_HOME", ".local/state")
-            .map_err(|error| zbus::Error::Failure(error.to_string()))?;
-        let mut hold = PointerHold::new(&connection, event, state.join("pointer-held")).await?;
-        if let Err(error) = hold.recover().await {
-            warn!("cannot give the touchpad back after an earlier crash: {error}");
-        }
-        let (pointer, wanted) = watch::channel(false);
-        let pointer_task = tokio::spawn(hold.follow(wanted));
-
-        let script = files::runtime_directory().join("odial-active-window.js");
-        let script_task = tokio::spawn({
-            let (connection, script) = (connection.clone(), script.clone());
-            async move {
-                if let Err(error) = kde::keep_script_loaded(&connection, &script).await {
-                    warn!("no longer following the active window: {error}");
-                }
-            }
-        });
-        Ok(Self { connection, reports, pointer, pointer_task, script, script_task })
-    }
-
-    /// Gives the pointer back and removes the script from KWin.
-    async fn close(self) {
-        drop(self.pointer);
-        if let Err(error) = self.pointer_task.await {
-            warn!("holding the pointer failed: {error}");
-        }
-        self.script_task.abort();
-        if let Err(error) = kde::unload_script(&self.connection, &self.script).await {
-            warn!("cannot remove the script from KWin: {error}");
-        }
-    }
 }
 
 struct Hardware {
@@ -380,8 +221,11 @@ impl Machine for Hardware {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use odial::linux::devices::cannot_open;
+    use odial::linux::output;
+
     use super::*;
 
     #[test]

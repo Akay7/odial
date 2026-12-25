@@ -1,11 +1,13 @@
 //! Settings, touchpad layout and per-app functions, read from TOML.
 
 use std::collections::HashSet;
-use std::str::FromStr;
 use std::time::Duration;
 
-use evdev::KeyCode;
 use serde::Deserialize;
+
+pub use key::Key;
+
+mod key;
 
 /// The shipped example, which is also the source of the built-in default profile.
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
@@ -203,7 +205,7 @@ pub struct Function {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawAction")]
 pub enum Action {
-    Keys(Vec<KeyCode>),
+    Keys(Vec<Key>),
     /// Wheel steps; positive scrolls up.
     Scroll(i32),
     Command(String),
@@ -320,10 +322,10 @@ impl TryFrom<RawAction> for Action {
 
 /// Only keys and mouse buttons: others, such as `BTN_TOUCH`, would make the desktop take
 /// the virtual device for a touchpad or joystick.
-fn parse_key(name: &str) -> Result<KeyCode, String> {
-    let key = KeyCode::from_str(name).map_err(|_| format!("unknown key `{name}`"))?;
-    let is_mouse_button = (KeyCode::BTN_LEFT.0..=KeyCode::BTN_TASK.0).contains(&key.0);
-    if is_mouse_button || name.starts_with("KEY_") && key != KeyCode::KEY_RESERVED {
+fn parse_key(name: &str) -> Result<Key, String> {
+    let key: Key = name.parse().map_err(|_| format!("unknown key `{name}`"))?;
+    let is_mouse_button = (Key::BTN_LEFT.code()..=Key::BTN_TASK.code()).contains(&key.code());
+    if is_mouse_button || name.starts_with("KEY_") && key != Key::KEY_RESERVED {
         Ok(key)
     } else {
         Err(format!("`{name}` is not a key or mouse button"))
