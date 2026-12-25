@@ -90,14 +90,30 @@ def active():
     return next((window["name"] for window in first.windows() if window["active"]), None)
 
 
-def click_in_settings(x, y):
-    """At a distance from the top left corner of the window. A negative one is from the other side."""
+def place_in_settings(x, y):
+    """On the screen, for a distance from the top left corner of the window or, if it is negative, from the other side."""
     window = next(window for window in first.windows() if window["name"] == "odial-settings")
     width, height = window["screen"]
     x += window["width"] if x < 0 else 0
     y += window["height"] if y < 0 else 0
-    mouse.click((window["x"] + x) / width, (window["y"] + y) / height)
+    return window["x"] + x, window["y"] + y, width, height
+
+
+def click_in_settings(x, y):
+    x, y, width, height = place_in_settings(x, y)
+    mouse.click(x / width, y / height)
     time.sleep(0.3)
+
+
+def the_dialog_keeps_its_colour():
+    """Each time something in it changes, only that part of the window is drawn again."""
+    beside_the_buttons = place_in_settings(260, 392)[:2]
+    before = pixel(*beside_the_buttons)
+    for x in (481, 577) * 3:
+        x, y, width, height = place_in_settings(x, 392)
+        mouse.move(x / width, y / height)
+        time.sleep(0.2)
+    expect("the colour of the dialog", before, pixel(*beside_the_buttons))
 
 
 # Tests
@@ -263,7 +279,7 @@ def closing_asks_and_takes_the_keys_for_it():
     first.activate("odial-settings")
     click_in_settings(40, 60)  # Apps
     click_in_settings(50, 112)  # All other apps
-    click_in_settings(320, 321)  # Add function, below the offer to add the program
+    click_in_settings(320, 250)  # Add function
     click_in_settings(400, 170)  # the first one in the list
     for _ in range(2):
         first.close("odial-settings")
@@ -286,7 +302,7 @@ def the_dial_goes_after_the_settings_have_closed():
     expect("the light", True, pad.light)
 
 
-def the_program_used_last_gets_a_menu_from_the_offer():
+def the_settings_ask_to_add_the_program_used_last():
     """It is not in the search, because it has no entry in the program menu."""
     first.activate("org.kde.kdialog")
     turn()
@@ -294,8 +310,18 @@ def the_program_used_last_gets_a_menu_from_the_offer():
     mouse.click(0.5, 0.5)
     until("the settings are active", lambda: active() == "odial-settings")
     time.sleep(1)
-    click_in_settings(-85, 183)  # Add this app
-    click_in_settings(290, 214)  # Done, with the title of its window as the name
+    the_dialog_keeps_its_colour()
+    keyboard.press(Keyboard.ESCAPE)
+    time.sleep(0.5)
+    keyboard.press(Keyboard.ENTER)  # There is no question any more.
+    first.close("odial-settings")
+    until("the settings have closed, so nothing was added", lambda: "odial-settings" not in names())
+    first.activate("org.kde.kdialog")
+    hold_centre()
+    until("the settings are active again", lambda: active() == "odial-settings")
+    time.sleep(1)
+    keyboard.press(Keyboard.ENTER)  # Add, with the title of its window as the name
+    time.sleep(0.5)
     click_in_settings(320, 243)  # Add function
     click_in_settings(400, 170)  # the first one in the list
     click_in_settings(-42, -28)  # Save
@@ -414,7 +440,7 @@ TESTS = [
     another_style_applies_to_the_dial_on_the_screen,
     closing_asks_and_takes_the_keys_for_it,
     the_dial_goes_after_the_settings_have_closed,
-    the_program_used_last_gets_a_menu_from_the_offer,
+    the_settings_ask_to_add_the_program_used_last,
     holding_the_centre_opens_the_settings_above_a_full_screen,
     holding_the_centre_opens_the_settings_without_the_picture,
     a_program_can_do_without_the_picture,

@@ -68,8 +68,10 @@ pub enum Message {
     Scrolled(f32),
     /// By its place in the list of installed programs.
     PickApp(usize),
-    /// The app that was used last.
+    /// The answers to whether to add the app that was used last, and its name.
     AddCurrent,
+    NotNow,
+    AppName(String),
     RemoveApp(usize),
     /// Whether the dial appears on the screen for the open app.
     ShowFor(usize, bool),
@@ -132,6 +134,8 @@ pub struct Window {
     drafted: Vec<App>,
     /// The window that was used last.
     current: config::Window,
+    /// While the window asks whether to add that one.
+    adding: Option<Addition>,
     colours: Colours,
 }
 
@@ -159,13 +163,6 @@ enum Page {
     NameGroup {
         original: Option<String>,
         title: String,
-    },
-    /// The name of an app that is not an installed program.
-    NameApp {
-        /// What it will be recognised by.
-        pattern: String,
-        suggested: String,
-        name: String,
     },
     /// The dial on the screen.
     Screen {
@@ -202,6 +199,7 @@ impl Window {
             unread: None,
             drafted: Vec::new(),
             current: config::Window::default(),
+            adding: None,
             colours: Colours::BREEZE_LIGHT,
         }
     }
@@ -218,6 +216,7 @@ impl Window {
         {
             self.menu = Menu::App(index);
         }
+        self.adding = self.addition();
         self
     }
 
@@ -250,6 +249,16 @@ impl Window {
         self.is_asking
     }
 
+    /// Whether the window asks to add the app that was used last.
+    pub fn is_adding(&self) -> bool {
+        self.adding.is_some() && !self.is_asking
+    }
+
+    /// `None` if there is nothing to ask.
+    fn addition(&self) -> Option<Addition> {
+        Addition::of(self.document.as_ref()?, &self.programs, &self.current)
+    }
+
     /// Whether something would be lost by closing the window.
     pub fn is_changed(&self) -> bool {
         self.is_editing() || self.document.as_ref().is_some_and(Document::is_changed)
@@ -260,7 +269,6 @@ impl Window {
         match &self.page {
             Page::Edit(editor) => editor.is_changed(),
             Page::NameGroup { original, title } => title != original.as_deref().unwrap_or_default(),
-            Page::NameApp { suggested, name, .. } => name != suggested,
             Page::Screen { .. } => self.is_time_wrong(),
             _ => false,
         }
@@ -273,7 +281,7 @@ impl Window {
 
     /// Whether the page ends with Done or Cancel.
     fn is_form(&self) -> bool {
-        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. } | Page::NameApp { .. })
+        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. })
     }
 
     /// Whether something else than a time was entered. It is not in the document then.
@@ -289,7 +297,11 @@ impl Window {
     pub fn update(&mut self, message: Message) -> Option<Effect> {
         match message {
             Message::Recalled(Current { menu, window }) => {
+                if self.is_asking {
+                    return None;
+                }
                 self.current = window;
+                let addition = self.addition();
                 let document = self.document.as_ref()?;
                 let apps = document.apps();
                 let place = match menu {
@@ -301,24 +313,28 @@ impl Window {
                 let place = place.or_else(|| document.app_for_window(&self.current));
                 let menu = place.map_or(Menu::Normal, Menu::App);
                 let is_other_menu = menu != self.menu.outer();
-                let is_for_other_app = match &self.page {
-                    Page::NameApp { pattern, .. } => pattern != pattern_for(&self.current),
-                    _ => false,
-                };
                 if self.is_form() {
-                    if is_other_menu || is_for_other_app {
+                    if is_other_menu || addition.is_some() {
                         self.notice = Some(UNFINISHED.into());
                     }
                     return None;
                 }
-                // The offer is on another page than these.
-                let hides_offer = matches!(self.page, Page::AddApp | Page::Screen { .. })
-                    && menu == Menu::Normal
-                    && offer(document, &self.programs, &self.current).is_some();
-                if !is_other_menu && !hides_offer {
+                let before = self.adding.take();
+                let leaves_page =
+                    addition.is_some() && matches!(self.page, Page::AddApp | Page::Screen { .. });
+                if is_other_menu || leaves_page {
+                    self.update(Message::Choose(menu));
+                }
+                if self.is_time_wrong() {
                     return None;
                 }
-                return self.update(Message::Choose(menu));
+                // With the name that was entered, if it is still the same app.
+                let is_same = |before: &Addition| {
+                    before.name != before.suggested
+                        && addition.as_ref().is_some_and(|new| new.pattern == before.pattern)
+                };
+                self.adding = before.filter(is_same).or(addition);
+                return self.adding.is_some().then_some(Effect::Unfocus);
             }
             Message::Applied(result) => {
                 self.applying = self.applying.saturating_sub(1);
@@ -367,6 +383,27 @@ impl Window {
             }
             // Such as keys, which a field behind the dialog still gets.
             _ if self.is_asking => return None,
+            Message::AppName(text) => {
+                if let Some(Addition { name, .. }) = &mut self.adding {
+                    *name = text;
+                }
+                return None;
+            }
+            Message::NotNow => {
+                self.adding = None;
+                return None;
+            }
+            Message::AddCurrent => {
+                let document = self.document.as_mut()?;
+                let addition = self.adding.take_if(|addition| addition.is_complete())?;
+                let app = match addition.program {
+                    Some(index) => add_program(document, self.programs.get(index)?),
+                    None => document.add_named_app(addition.name.trim(), &addition.pattern),
+                };
+                self.open(Menu::App(app));
+                return None;
+            }
+            _ if self.adding.is_some() => return None,
             _ => {}
         }
         if matches!(message, Message::Choose(_) | Message::OpenScreen | Message::AddApp)
@@ -413,16 +450,6 @@ impl Window {
                 add_program(document, program);
                 self.notice = None;
             }
-            Message::AddCurrent => match offer(document, &self.programs, &self.current)? {
-                Offer::Installed(program) => {
-                    let app = add_program(document, program);
-                    self.open(Menu::App(app));
-                }
-                Offer::Other { name, pattern } => {
-                    self.page = Page::NameApp { pattern, suggested: name.clone(), name };
-                    self.notice = None;
-                }
-            },
             Message::RemoveApp(index) => {
                 if self.menu == Menu::App(index) {
                     document.remove_app(index);
@@ -483,13 +510,6 @@ impl Window {
                     }
                     Err(reason) => self.notice = Some(reason.into()),
                 },
-                Page::NameApp { name, .. } if name.trim().is_empty() => {
-                    self.notice = Some("Give the app a name.".into());
-                }
-                Page::NameApp { pattern, name, .. } => {
-                    let app = document.add_named_app(name.trim(), pattern);
-                    self.open(Menu::App(app));
-                }
                 Page::NameGroup { title, .. } if title.trim().is_empty() => {
                     self.notice = Some("Give the group a name.".into());
                 }
@@ -515,7 +535,7 @@ impl Window {
             }
             message => match &mut self.page {
                 Page::Edit(editor) => editor.update(message),
-                Page::NameGroup { title, .. } | Page::NameApp { name: title, .. } => {
+                Page::NameGroup { title, .. } => {
                     if let Message::Title(text) = message {
                         *title = text;
                     }
@@ -535,6 +555,8 @@ impl Window {
     /// Stays open, with a reason, if something is missing or wrong.
     fn save_and_close(&mut self) -> Option<Effect> {
         self.is_asking = false;
+        // The window is about to close, or has a reason to show.
+        self.adding = None;
         if self.is_form() {
             let what = if self.is_editing() { Message::Done } else { Message::Cancel };
             self.update(what);
@@ -682,7 +704,6 @@ impl Window {
             Page::AddApp => self.view_programs(document),
             Page::AddFunction => view_presets(self.colours),
             Page::Edit(editor) => editor.view(self.colours, self.is_asking),
-            Page::NameApp { name, .. } => view_name("What is this app called?", name, self.colours),
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
                 let heading = if original.is_none() { "New group" } else { "Rename group" };
@@ -704,7 +725,11 @@ impl Window {
             self.view_bar(),
         ];
         // Also a stack without the dialog, so that the window keeps its scroll positions.
-        stack![window].push(self.is_asking.then(|| self.view_question())).into()
+        let adding = self.adding.as_ref().filter(|_| self.is_adding());
+        stack![window]
+            .push(self.is_asking.then(|| self.view_question()))
+            .push(adding.map(|addition| self.view_addition(addition)))
+            .into()
     }
 
     /// What is not saved, by name.
@@ -838,18 +863,6 @@ impl Window {
             }
             _ => None,
         };
-        let offer = (self.menu == Menu::Normal)
-            .then(|| offer(document, &self.programs, &self.current))
-            .flatten()
-            .map(|offer| {
-                let add = button(text("Add this app"))
-                    .style(move |_, status| colours.button(status))
-                    .on_press(Message::AddCurrent);
-                let what = format!("“{}” has no menu of its own.", shorten(offer.name()));
-                container(row![text(what).width(Fill), add].spacing(12).align_y(Center))
-                    .padding(12)
-                    .style(move |_| colours.view())
-            });
         let heading = row![text(name).size(20).width(Fill)].push(change).align_y(Center);
         let where_it_is = is_group.then(|| {
             let back = button(text("Back"))
@@ -871,7 +884,6 @@ impl Window {
             .push(where_it_is)
             .push(heading)
             .push(show)
-            .push(offer)
             .push(list)
             .push(add)
             .spacing(16)
@@ -992,27 +1004,61 @@ impl Window {
 
     /// Like the dialogs of KDE, with the same words and the same order.
     fn view_question(&self) -> Element<'_, Message> {
-        let colours = self.colours;
-        let choice = |id: &'static str, name, message| {
-            let is_main = id == "ask-save";
-            let button =
-                button(container(text(name)).center_x(Fill)).width(90).style(move |_, status| {
-                    if is_main { colours.main_button(status) } else { colours.button(status) }
-                });
-            container(button.on_press(message)).id(id)
-        };
+        let choice = |id, name, message| self.choice(id, name, Some(message));
         let choices = row![
             space::horizontal(),
             choice("ask-save", "Save", Message::SaveAndClose),
             choice("ask-discard", "Discard", Message::CloseWithoutSaving),
             choice("ask-cancel", "Cancel", Message::KeepEditing),
         ];
-        let dialog = column![
+        self.view_dialog(column![
             text("Unsaved changes").size(20),
             text("Do you want to save your changes or discard them?"),
             choices.spacing(6),
+        ])
+    }
+
+    fn view_addition<'a>(&'a self, addition: &'a Addition) -> Element<'a, Message> {
+        let colours = self.colours;
+        let app: Element<_> = if addition.program.is_some() {
+            text(format!("{} has no menu of its own yet.", addition.name)).into()
+        } else {
+            let name = text_input("Name", &addition.name).id("app-name");
+            let name = name.on_input(Message::AppName);
+            name.style(move |_, status| colours.field(status)).into()
+        };
+        let choices = row![
+            space::horizontal(),
+            self.choice("add-add", "Add", addition.is_complete().then_some(Message::AddCurrent)),
+            self.choice("add-not-now", "Not now", Some(Message::NotNow)),
         ];
-        let dialog = container(dialog.spacing(18)).padding(18).width(420);
+        self.view_dialog(column![
+            text("Add a menu for this app?").size(20),
+            app,
+            choices.spacing(6),
+        ])
+    }
+
+    /// A button of a dialog.
+    fn choice<'a>(
+        &self,
+        id: &'static str,
+        name: &'a str,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        let colours = self.colours;
+        let is_main = matches!(id, "ask-save" | "add-add");
+        let button =
+            button(container(text(name)).center_x(Fill)).width(90).style(move |_, status| {
+                if is_main { colours.main_button(status) } else { colours.button(status) }
+            });
+        container(button.on_press_maybe(message)).id(id).into()
+    }
+
+    /// Above the page, which does not react meanwhile.
+    fn view_dialog<'a>(&self, content: Column<'a, Message>) -> Element<'a, Message> {
+        let colours = self.colours;
+        let dialog = container(content.spacing(18)).padding(18).width(420);
         let dialog = dialog.style(move |_| colours.dialog());
         opaque(container(dialog).center(Fill).style(move |_| colours.shade()))
     }
@@ -1081,46 +1127,46 @@ fn whole_seconds(entered: &str) -> Option<u32> {
     entered.trim().parse().ok().filter(|seconds| *seconds > 0)
 }
 
-/// How to add the window that was used last.
-enum Offer<'a> {
-    Installed(&'a Application),
-    Other { name: String, pattern: String },
+/// The classes of what KDE shows besides the apps, such as the desktop.
+const DESKTOP: [&str; 2] = ["plasmashell", "org.kde.plasmashell"];
+
+/// An app that the user may want to add.
+struct Addition {
+    /// What it will be recognised by.
+    pattern: String,
+    /// As it is entered.
+    name: String,
+    suggested: String,
+    /// Its place in the list of installed programs, which have their own name.
+    program: Option<usize>,
 }
 
-impl Offer<'_> {
-    fn name(&self) -> &str {
-        match self {
-            Self::Installed(program) => &program.name,
-            Self::Other { name, .. } => name,
+impl Addition {
+    /// `None` if the window has a menu already, or if nothing is known to recognise it by.
+    fn of(document: &Document, programs: &[Application], window: &config::Window) -> Option<Self> {
+        let [class, executable, title] =
+            [&window.class, &window.executable, &window.title].map(|text| text.trim());
+        // The class, because it is always the same.
+        let pattern = if class.is_empty() { executable } else { class };
+        let is_known = document.app_for_window(window).is_some();
+        if pattern.is_empty() || DESKTOP.contains(&class) || is_known {
+            return None;
         }
+        // Only a whole class: a game can have a name that begins like that of a program.
+        let is_same = |other: &String| other.to_lowercase() == class.to_lowercase();
+        let program = programs.iter().position(|program| program.classes.iter().any(is_same));
+        let file = pattern.rsplit('/').next().unwrap_or(pattern);
+        let name = match program {
+            Some(index) => &programs[index].name,
+            None if title.is_empty() => file,
+            None => title,
+        };
+        Some(Self { pattern: pattern.into(), name: name.into(), suggested: name.into(), program })
     }
-}
 
-/// The class, because it is always the same, or else the executable.
-fn pattern_for(window: &config::Window) -> &str {
-    let class = window.class.trim();
-    if class.is_empty() { window.executable.trim() } else { class }
-}
-
-/// `None` if the window has a menu already, or if nothing is known to recognise it by.
-fn offer<'a>(
-    document: &Document,
-    programs: &'a [Application],
-    window: &config::Window,
-) -> Option<Offer<'a>> {
-    let (class, title) = (window.class.trim(), window.title.trim());
-    let pattern = pattern_for(window);
-    if pattern.is_empty() || document.app_for_window(window).is_some() {
-        return None;
+    fn is_complete(&self) -> bool {
+        !self.name.trim().is_empty()
     }
-    // Only a whole class: a game can have a name that begins like that of a program.
-    let is_same = |other: &String| other.to_lowercase() == class.to_lowercase();
-    if let Some(program) = programs.iter().find(|program| program.classes.iter().any(is_same)) {
-        return Some(Offer::Installed(program));
-    }
-    let file = pattern.rsplit('/').next().unwrap_or(pattern);
-    let name = if title.is_empty() { file } else { title };
-    Some(Offer::Other { name: name.into(), pattern: pattern.into() })
 }
 
 /// With its functions, if it is a known one. Returns its place.
@@ -1130,15 +1176,6 @@ fn add_program(document: &mut Document, program: &Application) -> usize {
         document.add_function(Menu::App(app), &function);
     }
     app
-}
-
-/// The title of a window can be as long as a program likes.
-fn shorten(name: &str) -> String {
-    const LONGEST: usize = 60;
-    match name.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", name[..end].trim_end()),
-        None => name.into(),
-    }
 }
 
 fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {

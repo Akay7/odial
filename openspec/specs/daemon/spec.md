@@ -179,7 +179,7 @@ Holding the centre SHALL do the same as a click on the dial on the screen, also 
 
 #### Scenario: Game in full screen
 - **WHEN** a game without a menu of its own fills the screen, and the user holds the centre
-- **THEN** the settings window is in front of the game and active, and offers to add it
+- **THEN** the settings window is in front of the game and active, and asks whether to add it
 
 #### Scenario: Already open
 - **WHEN** a settings window is open behind the game and the user holds the centre

@@ -141,11 +141,26 @@ fn update(window: &mut Window, message: Message) -> Task<Message> {
 fn subscription(window: &Window) -> Subscription<Message> {
     let closing = window::close_requests().map(|_| Message::CloseRequested);
     if window.is_asking() {
-        // As in every dialog.
+        // As in every dialog. A key that is held must not also answer the next one.
         let answers = event::listen_with(|event, _, _| match event {
-            Event::Keyboard(KeyEvent::KeyPressed { key: Key::Named(key), .. }) => match key {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
                 Named::Enter => Some(Message::SaveAndClose),
                 Named::Escape => Some(Message::KeepEditing),
+                _ => None,
+            },
+            _ => None,
+        });
+        return Subscription::batch([closing, answers]);
+    }
+    if window.is_adding() {
+        let answers = event::listen_with(|event, _, _| match event {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
+                Named::Enter => Some(Message::AddCurrent),
+                Named::Escape => Some(Message::NotNow),
                 _ => None,
             },
             _ => None,

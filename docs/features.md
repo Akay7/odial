@@ -38,6 +38,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 30 | No picture for an app | The dial can stay off the screen for a single app, such as a game that shows itself what is chosen, and works as before | done |
 | 31 | Adding the app in use | The settings window offers to add the app that was used last if it has no menu, such as a game that is not in the search | done |
 | 32 | Holding the centre | Holding the centre of the dial for a second opens the settings, also in a game that has the mouse, and the dial stays above full-screen windows | done |
+| 33 | Asking to add an app | The settings window asks in a dialog whether to add the app that was used last if it has no menu, with its name filled in | done |
 
 ## Later
 
