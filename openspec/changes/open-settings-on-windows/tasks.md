@@ -1,0 +1,60 @@
+# Tasks
+
+Implement after `show-dial-on-windows`. "On the laptop" means the PX13 with Windows, "on Linux" a computer or GitHub with Linux.
+
+## 1. Window and look
+
+- [ ] 1.1 Let `odial-settings` open its window on Windows, with the file, the menu of the last app and the preview from `link::send`, and an empty list of programs. All tests in `settings/tests` that are not about Linux run on Windows and pass; on the laptop, a changed menu shows on the dial before it is saved
+- [ ] 1.2 Write failing tests in `settings/tests/colours.rs`, on both systems, for `Colours::windows`: the colours of the table in design.md for each state in light and dark mode, 4.5 to 1 on the main button for a grid of accent colours, and a contrast theme with visible lines and its own colours for the chosen entry. Then add it; they pass, and those for Breeze pass unchanged
+- [ ] 1.3 Write a failing test that a button is 32 high and a switch 40 by 20 with the sizes for Windows, and as today with those for Breeze. Then replace the numbers in `window.rs` by `Colours::sizes`; it passes, and a picture of each page on Linux is the same before and after
+- [ ] 1.4 Set font, text size, drag and drop, and the icon. A failing test reads both sizes of the icon of `C:\Windows\explorer.exe` and none from a program without one, then passes. On the laptop, headings are semibold in Segoe UI and the title bar is dark in dark mode
+- [ ] 1.5 Write failing tests that a new `Scheme` keeps everything that was entered, and that an unchanged one is not sent. Then listen to `ColorValuesChanged`; they pass. On the laptop, mode, accent colour and a contrast theme change an open window within a second, and the title bar with it. Write into design.md whether the second reading is needed. Afterwards the settings of Windows are as before
+- [ ] 1.6 On the laptop in dark mode, look whether the window flashes white when it opens, at 100 and 150 %. If so, keep it cloaked until its first frame, as design.md describes. Write the result there
+
+## 2. Words
+
+- [ ] 2.1 Write failing tests for the words of Windows: "Win + Tab", "PrtScn", the three choices and their question, "Start menu" and the example of a command; those of Linux stay as they are. Then add the two files `words.rs`; they pass on their system
+- [ ] 2.2 Write failing tests for the page of the dial on Windows: "Windows colours" is selected for a file without a style and for `style = "kde"`, a click on it changes nothing, and "KDE colours" is not there. Then add its text; they pass, and so do those for Linux
+- [ ] 2.3 Write a failing test that a close request with changes restores a minimised window on Windows; then add it. On the laptop, closing the minimised window in the taskbar shows the question
+
+## 3. Programs
+
+- [ ] 3.1 Write failing tests, on both systems, for the function that makes an `Application` of an entry: Firefox with its id, a package, the File Explorer, `blender-launcher.exe`, `gimp-3.0.exe`, `obs64.exe`, LibreOffice Writer, Squirrel, `cmd.exe` with a script, `explorer.exe` with a website, a website, a document, an uninstaller, and each kind of id that does not count. One takes the class that `describe` from `follow-windows-desktop` gives for Firefox and finds the menu with `match = ["firefox"]`. Then add the function; they pass
+- [ ] 3.2 Read the Start menu on its own thread. On the laptop, an ignored test prints entries and time: each program of the Start menu is there once, no website, document or uninstaller is, and an entry of the Microsoft Store has its name. Write the time after a restart of the computer into design.md. Do not put the list of programs into the repository
+- [ ] 3.3 Write failing tests that the window opens without programs after 500 ms, and that a list which comes later gives the menus their names, while the search and all changes stay. Then add `Message::Programs`; they pass
+- [ ] 3.4 Check every shortcut in `layouts` for Windows against the documentation or the source of its program, and write the source beside each that differs. Write failing tests with a table for Windows beside the one in `settings/tests/layouts.rs`: `chrome` has the menu of Chrome, "Undo and redo" is Ctrl + Y, and Krita, Kdenlive and Blender keep Ctrl + Shift + Z. Then change `layouts` and `presets`; they pass, and the table for Linux is unchanged
+- [ ] 3.5 On the laptop, add Firefox, a program from the Microsoft Store, the File Explorer and two programs with a ready-made menu. Each menu applies while its program is active, and each of its functions does what it says. Name the programs that were tried only in the review, not in the repository
+- [ ] 3.6 Extend "Windows (in development)" in the README: how to find the right name for `match` when a menu does not apply; the steps work as written
+
+## 4. Recording keys
+
+- [ ] 4.1 Write failing tests for keys without a name on Windows: `0xE05F` is `KEY_SLEEP`, an unknown code is refused with the text as today; on Linux the numbers of Xkb go on working. Then ask the platform in `keys::name`; they pass
+- [ ] 4.2 Write failing tests for Windows: Win and then a lost focus, Win + Shift released without another key, Win + F13 with all keys seen, and Ctrl + C with a lost focus. The first two keep the old shortcut and show the hint, the third is recorded, the fourth ends as today. Then add the rule; they pass, and Linux is unchanged
+- [ ] 4.3 On the laptop, record Ctrl + Shift + Z, AltGr + E, a volume key, Win + Tab, Win + D and Win + Shift + S. The first three are right and the others show the hint. Add to the README how to write such a shortcut into the file, and that PrtScn needs it, too; a copied example works
+
+## 5. One window, and the dial
+
+- [ ] 5.1 Let `display/tests/settings.rs` run on Windows with a small `.cmd` file that ends by itself after ten seconds, and write failing tests: the program is found with its `.exe`, the settings count as open from the click until that program ends, and a second click starts it with `--raise`. Then add the thread that keeps the lock, and unlock in `is_settings_open`; they pass on both systems
+- [ ] 5.2 Write failing tests for `odial::windows::settings`: `find` finds a window only if it is visible, has no owner and belongs to the right file, with other case too, and also if it is minimised; `raise` restores it and keeps it maximised. They use a window of the test itself, and skip the part about being active where Windows does not allow it. Then add both; they pass
+- [ ] 5.3 Let a click on the dial open and raise the window. On the laptop, with another program active: a click opens it in front; a click raises it when it is minimised, and when it is covered, with everything that was entered and the menu of the current app; the dial stays on the screen while the window opens. Write into design.md whether `AllowSetForegroundWindow` was enough
+- [ ] 5.4 Write failing tests with `odial-settings` itself and `ODIAL_PIPES`, each with a time limit: `--raise` without a window ends with status 1 and a line in the log, a second start ends and leaves one window, two starts at once leave one window, a start while the first is closing opens a new one, and `--config` opens a second one. Then add the mutex and `--raise`; they pass on the laptop
+- [ ] 5.5 Write failing tests for the function that chooses the place in the order: focused, another window active, none active, and a topmost one active. Then use it in the settings window; they pass
+- [ ] 5.6 Write a failing test in `display/tests/window.rs`: the dial appears while a stand-in for the settings window is active, and is below it, while both are topmost. Then put the window on top again in the display; it passes on the laptop
+- [ ] 5.7 On the laptop, go through all scenarios of `active-window` and `on-screen-dial` in this change, also with Alt + Tab, the taskbar, a second screen and a second virtual desktop. All are as the specs say
+
+## 6. Saving, and the dial of ASUS
+
+- [ ] 6.1 Write failing tests for `service::apply` on Windows, with own pipes and a stand-in for starting odial: both reached, only odial reached, nobody reached and then started, and nobody reached in time (with a short limit). Then add it; they pass, and the last one names the log folder
+- [ ] 6.2 On the laptop: saving changes the dial that is on without switching it off; after `odial --stop`, saving starts odial and the display; with `odial.exe` renamed, the window says that the changes are saved but not used. The name is as before afterwards
+- [ ] 6.3 Write failing tests for the bar about ASUS: on both pages and in the search, with the service running, with a refused answer, gone after a new answer without any, and still there after saving. Then add it and ask at the start and with every `Focused`; they pass
+- [ ] 6.4 On the laptop, with the owner, because it needs an administrator: the bar is there while the services run, menus can be edited, and it goes away after stopping them in **Services** as the text says and coming back. Afterwards the services are as the owner wants them
+
+## 7. Look and documentation
+
+- [ ] 7.1 Show the owner pictures of the window in light and dark mode: the menu, the page for the dial, the search for apps, the dialog, the bar about ASUS and a contrast theme, at 100 and 150 %, and one with a very light accent colour. Change what they do not like, and write it into design.md
+- [ ] 7.2 Describe the settings window in "Windows (in development)" in the README, and what differs from Linux; every sentence was tried on the laptop. Set the stage to done in docs/features.md; the table names what the user gets
+
+## 8. Checks and review
+
+- [ ] 8.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
+- [ ] 8.2 Independent review by a subagent done and findings resolved
