@@ -78,7 +78,7 @@ With several functions, or a single one that has only a press action, the dial S
 - **THEN** no function is selected
 
 ### Requirement: Centre press
-A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
+A touch that starts and ends on the centre button within a second SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
 
 #### Scenario: Open and close
 - **WHEN** a function is selected and the centre is pressed
@@ -231,3 +231,26 @@ While a settings window of the user is open, however it was opened, the system S
 #### Scenario: Dial not on the screen
 - **WHEN** the settings are opened from the program menu while the dial is closed or off
 - **THEN** the dial stays closed or off
+
+### Requirement: Holding the centre
+While the dial is on, a touch that started on the centre button and has stayed on it for a second SHALL open the settings, without waiting for the lift. It SHALL NOT be a press, and SHALL leave the dial, its selection and an open function as they are. The rest of that touch SHALL do nothing, and the pointer SHALL be held until it ends.
+
+#### Scenario: Hold
+- **WHEN** a finger rests on the centre for a second without any further touchpad event
+- **THEN** the settings open once, and nothing happens when the finger lifts
+
+#### Scenario: Function selected
+- **WHEN** a function with a press action is selected in the menu, and the finger holds the centre
+- **THEN** the settings open, the action does not run, and the function is still selected
+
+#### Scenario: Closed dial
+- **WHEN** the dial is on but closed, and the finger holds the centre
+- **THEN** the settings open, and the dial stays closed
+
+#### Scenario: Not a hold
+- **WHEN** the finger clearly leaves the centre within the second, slides onto it from the ring, or is joined by another finger
+- **THEN** the settings do not open
+
+#### Scenario: Dial off
+- **WHEN** the dial is off and a finger holds the place of the centre
+- **THEN** nothing happens

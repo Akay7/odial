@@ -19,6 +19,14 @@ impl View {
     }
 }
 
+/// Everything that odial tells at once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub view: View,
+    /// Whether another window than the settings is active. Not every desktop tells it.
+    pub other_active: Option<bool>,
+}
+
 /// One part of the menu's ring.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Slice {
@@ -50,15 +58,16 @@ enum Content {
 #[derive(Deserialize)]
 struct Envelope {
     enabled: bool,
+    other_active: Option<bool>,
 }
 
 /// `None` if the message cannot be understood.
-pub fn parse(text: &[u8]) -> Option<View> {
-    let Envelope { enabled } = serde_json::from_slice(text).ok()?;
+pub fn parse(text: &[u8]) -> Option<Message> {
+    let Envelope { enabled, other_active } = serde_json::from_slice(text).ok()?;
     if !enabled {
-        return Some(View::Off);
+        return Some(Message { view: View::Off, other_active });
     }
-    Some(match serde_json::from_slice(text).ok()? {
+    let view = match serde_json::from_slice(text).ok()? {
         Content::Menu { titles, icons, selected } => {
             let icons = icons.into_iter().chain(std::iter::repeat(None));
             let slices = titles.into_iter().zip(icons);
@@ -67,5 +76,6 @@ pub fn parse(text: &[u8]) -> Option<View> {
         }
         Content::Pressed { title, .. } => View::Pressed { title },
         Content::Function { title, value, unit } => View::Function { title, value, unit },
-    })
+    };
+    Some(Message { view, other_active })
 }

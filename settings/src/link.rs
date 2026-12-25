@@ -21,7 +21,7 @@ pub struct Link {
     pub drafts: watch::Sender<Option<Draft>>,
     /// For the app that was used last, if odial told it in time.
     pub opened: Option<Current>,
-    /// What to change to, once for every click on the dial.
+    /// What to change to, once for every click on the dial or hold of its centre.
     pub recalled: later::UnboundedReceiver<Current>,
 }
 

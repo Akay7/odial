@@ -134,6 +134,9 @@ class Session:
     def minimise(self, name):
         self._ask_kwin(f"({self._window(name)}.minimized = true) && []")
 
+    def fill_screen(self, name, fill):
+        self._ask_kwin(f"[{self._window(name)}.fullScreen = {str(fill).lower()}] && []")
+
     def move(self, name, distance):
         """To the right, or to the left if it is negative."""
         window = self._window(name)

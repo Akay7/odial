@@ -44,7 +44,7 @@ fn main() -> ExitCode {
         None => files::user_directory("XDG_CONFIG_HOME", ".config")
             .map(|folder| folder.join("config.toml")),
     };
-    // So that a click on the dial does not open a second window, and the dial stays on the
+    // So that the dial does not open a second window, and the dial stays on the
     // screen. Without the lock it still works.
     let lock = File::create(files::settings_lock()).ok();
     // This may have to wait for a moment while odial or the display look at the lock.

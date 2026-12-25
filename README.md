@@ -103,7 +103,7 @@ Your other programs can still start odial or change your odial configuration, as
 
 1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
 2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
-3. Press the centre to open the highlighted function, then turn. A function that has only a `press` action, such as starting a program, runs instead, and nothing is highlighted any more.
+3. Press the centre briefly to open the highlighted function, then turn. Holding it for a second opens [the settings](#configure) instead. A function that has only a `press` action, such as starting a program, runs instead, and nothing is highlighted any more.
 4. With a function open, press the centre to go back to the menu. With nothing highlighted there, one more press closes the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
 With a single function that can be turned there is no menu: turning uses it right away, and the centre runs its `press` action, if it has one, and closes the dial. A single function that has only a `press` action is a menu like any other: highlight it on the ring, then press the centre.
@@ -116,11 +116,11 @@ Do step 1 again to switch the dial off. It also switches off after two minutes w
 
 ## Configure
 
-Click on the dial on the screen, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and click on the dial: the settings then offer to add it. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
+Click on the dial on the screen, hold its centre on the touchpad for a second, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then offer to add it. This also works while the game has the mouse. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
 
 The window opens on the menu of the app that you used last. While you work in it, the dial has the menu that you have chosen there, with every change before you save it, so you can try it. If you change to another app, the dial has the menu for that one, also with your changes. A dot marks the apps whose menu is not saved, and the window names them beside **Save**. **Save** keeps the changes; if you close the window without saving, the dial goes back to the saved menus. A new group is on the dial as soon as it has a function.
 
-The dial stays on the screen while the settings window is open. If that window is minimised or behind others, a click on the dial brings it back, with the menu of the app that you are in now (on KDE Plasma).
+The dial stays on the screen while the settings window is open. If that window is minimised or behind others, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now (on KDE Plasma).
 
 There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 

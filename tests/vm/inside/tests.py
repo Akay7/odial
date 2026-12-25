@@ -53,6 +53,11 @@ def turn():
                 for angle in range(0, 105, 3)])
 
 
+def hold_centre():
+    # The kernel lifts a finger that is not reported for a tenth of a second.
+    pad.stroke([(586, 573)] * 65, seconds=1.3)
+
+
 def expect(what, expected, actual):
     assert expected == actual, f"{what}: expected {expected}, got {actual}"
 
@@ -303,11 +308,43 @@ def the_program_used_last_gets_a_menu_from_the_offer():
     until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
 
 
+def holding_the_centre_opens_the_settings_above_a_full_screen():
+    first.activate("org.kde.kdialog")
+    first.fill_screen("org.kde.kdialog", True)
+    turn()
+    until("the dial is above the program", lambda: names()[-1] == "odial-display")
+    hold_centre()
+    until("the settings are active", lambda: active() == "odial-settings")
+    until("the settings are above the program and the dial", lambda: names()[-1] == "odial-settings")
+    process = run("pgrep", "--exact", "odial-settings")
+    first.activate("org.kde.kdialog")
+    until("the dial is above the program again", lambda: names()[-1] == "odial-display")
+    hold_centre()
+    until("the same settings are active again", lambda: active() == "odial-settings")
+    until("only that window is left", lambda: run("pgrep", "--exact", "odial-settings") == process)
+    first.close("odial-settings")
+    until("the settings have closed", lambda: "odial-settings" not in names())
+
+
+def holding_the_centre_opens_the_settings_without_the_picture():
+    text = first.config.read_text()
+    first.configure(text.replace("name = ", "show = false\nname = "))
+    first.reload()
+    until("odial has read it", lambda: reads() == 9)
+    first.activate("org.kde.kdialog")
+    until("the dial has left the screen", lambda: not is_shown())
+    hold_centre()
+    until("the settings are active", lambda: active() == "odial-settings")
+    first.close("odial-settings")
+    until("the settings have closed", lambda: "odial-settings" not in names())
+    first.fill_screen("org.kde.kdialog", False)
+
+
 def a_program_can_do_without_the_picture():
     first.activate("org.kde.kdialog")
     first.configure(CONFIG.replace("[[app]]\n", "[[app]]\nshow = false\n"))
     first.reload()
-    until("odial has read it", lambda: reads() == 9)
+    until("odial has read it", lambda: reads() == 10)
     turning_sends(F14, F14, F14)
     expect("the dial is on the screen", False, is_shown())
     first.activate_none()
@@ -320,7 +357,7 @@ def a_program_can_do_without_the_picture():
 def a_dial_can_stay():
     first.configure(STAYING)
     first.reload()
-    until("odial has read it", lambda: reads() == 10)
+    until("odial has read it", lambda: reads() == 11)
     turn()
     until("the dial is on the screen", is_shown)
     time.sleep(HIDE_AFTER + 2)
@@ -340,7 +377,7 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     expect("the settings are open", False, "odial-settings" in names())
     first.configure(CONFIG)
     first.reload()
-    until("odial has read it again", lambda: reads() == 12)
+    until("odial has read it again", lambda: reads() == 13)
 
 
 def another_user_at_the_screen_gets_nothing():
@@ -378,6 +415,8 @@ TESTS = [
     closing_asks_and_takes_the_keys_for_it,
     the_dial_goes_after_the_settings_have_closed,
     the_program_used_last_gets_a_menu_from_the_offer,
+    holding_the_centre_opens_the_settings_above_a_full_screen,
+    holding_the_centre_opens_the_settings_without_the_picture,
     a_program_can_do_without_the_picture,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,

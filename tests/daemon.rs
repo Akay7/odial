@@ -37,6 +37,7 @@ const LAYOUT: Layout = Layout {
 
 const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
 const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
+const CENTRE: Touch = Touch::Down(Point { x: 500.0, y: 500.0 });
 /// 45 degrees clockwise from `TOP`.
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
 
@@ -80,6 +81,7 @@ struct Recorder {
     log: Arc<Mutex<Vec<String>>>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
+    fronts: Arc<Mutex<Vec<bool>>>,
     broken: bool,
 }
 
@@ -112,9 +114,14 @@ impl Machine for Recorder {
             Effect::Run(Action::Scroll(_)) if self.broken => return Err(io::Error::other("gone")),
             Effect::Run(Action::Scroll(steps)) => log.push(format!("scroll {steps}")),
             Effect::Feedback(Feedback::Closed) => log.push("closed".into()),
+            Effect::OpenSettings => log.push("settings".into()),
             _ => {}
         }
         Ok(())
+    }
+
+    fn use_front(&mut self, is_settings: bool) {
+        self.fronts.lock().unwrap().push(is_settings);
     }
 
     fn is_settings_open(&mut self) -> bool {
@@ -130,6 +137,7 @@ struct Rig {
     news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
+    fronts: Arc<Mutex<Vec<bool>>>,
     stop: oneshot::Sender<()>,
     log: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<io::Result<()>>,
@@ -141,11 +149,15 @@ impl Rig {
     }
 
     fn start_at(broken: bool, at_the_screen: bool) -> Self {
+        Self::start_in(Active::default(), broken, at_the_screen)
+    }
+
+    fn start_in(active: Active, broken: bool, at_the_screen: bool) -> Self {
         let setup = setup(CONFIG);
         let config = setup.config.clone();
         let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
-        let (windows, active) = watch::channel(Active::default());
+        let (windows, active) = watch::channel(active);
         let present = Arc::new(AtomicBool::new(at_the_screen));
         let (news, receiver) = mpsc::unbounded_channel();
         let mut seat = Seat { present: present.clone(), news: receiver };
@@ -153,6 +165,7 @@ impl Rig {
         let mut machine = Recorder { broken, ..Default::default() };
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let settings_open = machine.settings_open.clone();
+        let fronts = machine.fronts.clone();
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
             let dial =
@@ -161,7 +174,19 @@ impl Rig {
             daemon::operate(setup, dial, &mut Script(script), active, &mut seat, &mut machine, stop)
                 .await
         });
-        Self { touches, windows, setups, present, news, arrivals, settings_open, stop, log, task }
+        Self {
+            touches,
+            windows,
+            setups,
+            present,
+            news,
+            arrivals,
+            settings_open,
+            fronts,
+            stop,
+            log,
+            task,
+        }
     }
 
     /// Another user, or ours again. The news follows with `announce`.
@@ -218,6 +243,50 @@ async fn time_alone_switches_the_dial() {
     assert!(rig.take_log().is_empty());
     rig.wait(1.1).await;
     assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_alone_opens_the_settings_for_a_held_centre() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[CENTRE]).await;
+    rig.wait(0.9).await;
+    assert_eq!(rig.take_log(), ["hold true"]);
+    rig.wait(0.1).await;
+    assert_eq!(rig.take_log(), ["settings"]);
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_settings_of_an_absent_user_do_not_open() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[CENTRE]).await;
+    rig.at_the_screen(false);
+    rig.wait(2.0).await;
+    assert!(!rig.take_log().contains(&"settings".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_only_told_when_the_settings_come_to_the_front_or_leave_it() {
+    let rig = Rig::start(false);
+    rig.wait(0.01).await;
+    assert!(rig.fronts.lock().unwrap().is_empty(), "the desktop has not told anything");
+    for active in [
+        window("kate", false),
+        window("firefox", false),
+        window("firefox", true),
+        window("firefox", false),
+    ] {
+        rig.windows.send_replace(active);
+        rig.wait(0.01).await;
+    }
+    assert_eq!(*rig.fronts.lock().unwrap(), [false, true, false]);
+
+    let rig = Rig::start_in(window("kate", false), false, true);
+    rig.wait(0.01).await;
+    assert_eq!(*rig.fronts.lock().unwrap(), [false], "it was known before the start");
 }
 
 #[tokio::test(start_paused = true)]
