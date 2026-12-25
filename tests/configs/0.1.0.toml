@@ -1,0 +1,41 @@
+# Every setting of 0.1.0 and 0.2.0, which have the same ones. Never change this file.
+
+[settings]
+activation_time = 0.5
+idle_timeout = 60
+threshold = 45
+menu_slices = 6
+swipe = false
+
+[layout]
+icon_width = 200
+icon_height = 210
+center_x = 500
+center_y = 510
+diameter = 900
+button_diameter = 300
+
+[display]
+position = "bottom-right"
+margin = 8
+
+[[default.function]]
+title = "Undo"
+icon = "/usr/share/icons/undo.svg"
+threshold = 30
+clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"] }
+counterclockwise = { scroll = -2 }
+value = "echo 7"
+unit = "%"
+
+[[default.function]]
+title = "Terminal"
+press = { command = "konsole" }
+
+[[app]]
+match = ["Kate", "code"]
+title = ["Notes"]
+
+[[app.function]]
+title = "Zoom"
+clockwise = { scroll = 1 }

@@ -39,6 +39,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 31 | Adding the app in use | The settings window offers to add the app that was used last if it has no menu, such as a game that is not in the search | done |
 | 32 | Holding the centre | Holding the centre of the dial for a second opens the settings, also in a game that has the mouse, and the dial stays above full-screen windows | done |
 | 33 | Asking to add an app | The settings window asks in a dialog whether to add the app that was used last if it has no menu, with its name filled in | done |
+| 34 | Files of other versions | A setting that odial does not know is skipped and named instead of stopping it, so that going back to an earlier version works | done |
 
 ## Later
 

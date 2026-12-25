@@ -15,5 +15,6 @@ pub mod privilege;
 pub mod scheme;
 pub mod session;
 pub mod setup;
+mod skip;
 pub mod touch;
 pub mod touchpad;

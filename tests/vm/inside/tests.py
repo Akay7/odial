@@ -151,9 +151,9 @@ def a_reload_uses_a_new_key_and_leaves_the_dial_on():
 
 
 def a_mistake_in_the_file_changes_nothing():
-    first.configure(CONFIG + "\n[setings]\n")
+    first.configure(CONFIG.replace(f"hide_after = {HIDE_AFTER}", "hide_after = -1"))
     first.reload()
-    until("the log names the mistake", lambda: "setings" in first.log("odial"))
+    until("the log names the mistake", lambda: "`hide_after`" in first.log("odial"))
     turning_sends(F15, F15, F15)
     first.configure(CONFIG)
     first.reload()
@@ -406,6 +406,22 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     until("odial has read it again", lambda: reads() == 13)
 
 
+def a_file_of_a_later_version_works_without_what_is_new():
+    """Such as after going back to this version."""
+    later = CONFIG.replace("F14", "F15") + '\n[display]\nstyle = "neon"\nopacity = 0.5\n'
+    before = reads()
+    line = later.splitlines().index("opacity = 0.5") + 1
+    first.configure(later)
+    first.reload()
+    until("the file is used", lambda: reads() == before + 1)
+    turning_sends(F15, F15, F15)
+    for program in ("odial", "odial-display"):
+        expect(f"{program} names the setting", True, f"line {line}: `opacity`" in first.log(program))
+    first.configure(CONFIG)
+    first.reload()
+    until("the old file is used", lambda: reads() == before + 2)
+
+
 def another_user_at_the_screen_gets_nothing():
     second.start()
     until("the light is off", lambda: not pad.light)
@@ -446,6 +462,7 @@ TESTS = [
     a_program_can_do_without_the_picture,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,
+    a_file_of_a_later_version_works_without_what_is_new,
     another_user_at_the_screen_gets_nothing,
 ]
 

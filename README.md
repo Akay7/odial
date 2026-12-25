@@ -162,7 +162,7 @@ Check the file and apply it:
 odial --check && systemctl --user reload odial odial-display
 ```
 
-The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. The dial on the screen gets a new style at once, but a new `position` or `margin` counts from the next time it appears.
+The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. A setting that this version does not know, such as one of a later version or a misspelled one, is skipped; the log and the settings window name it. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. The dial on the screen gets a new style at once, but a new `position` or `margin` counts from the next time it appears.
 
 ## On-screen dial
 

@@ -85,6 +85,7 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USER);
         }
     };
+    config.warn_of_ignored();
     let Some(devices) = devices else {
         println!("The configuration is valid.");
         return ExitCode::SUCCESS;

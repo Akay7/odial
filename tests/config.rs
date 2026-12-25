@@ -153,7 +153,6 @@ fn a_known_layout_can_take_precedence() {
 
 #[test]
 fn impossible_settings_are_rejected() {
-    assert!(rejection("[settings]\nactivation_tme = 1").contains("activation_tme"));
     for setting in [
         "threshold = 0",
         "threshold = nan",
@@ -243,21 +242,6 @@ fn default_rotation_matches_the_python_driver() {
 }
 
 #[test]
-fn unknown_fields_are_rejected_everywhere() {
-    let function = "title = \"T\"\npress = { scroll = 1 }\n";
-    for text in [
-        "oops = 1\n".to_string(),
-        format!("{PROART}oops = 1\n"),
-        format!("[default]\noops = 1\n[[default.function]]\n{function}"),
-        format!("[[default.function]]\n{function}oops = 1\n"),
-        "[[default.function]]\ntitle = \"T\"\npress = { scroll = 1, oops = 1 }\n".to_string(),
-        format!("[[app]]\nmatch = [\"a\"]\noops = 1\n[[app.function]]\n{function}"),
-    ] {
-        assert!(rejection(&text).contains("oops"), "{text}");
-    }
-}
-
-#[test]
 fn every_layout_value_is_checked() {
     for line in PROART.lines().skip(1) {
         let name = line.split(" = ").next().unwrap();
@@ -322,8 +306,9 @@ fn the_dial_on_the_screen_has_a_style() {
     assert_eq!(names.map(style), Style::ALL);
     assert_eq!(names, Style::ALL.map(Style::name));
     assert_eq!(parse("[display]\nmargin = 8").display.style, Style::Classic);
-    let error = rejection("[display]\nstyle = \"asus\"");
-    assert!(error.contains("style") && error.contains("dusk"), "{error}");
+    let unknown = parse("[display]\nstyle = \"asus\"");
+    assert_eq!(unknown.display.style, Style::Classic);
+    assert!(unknown.ignored[0].contains("line 2") && unknown.ignored[0].contains("asus"));
 }
 
 #[test]
@@ -331,8 +316,9 @@ fn the_dial_on_the_screen_has_a_size() {
     let size = |name: &str| parse(&format!("[display]\nsize = \"{name}\"")).display.size;
     assert_eq!(Size::ALL.map(Size::name).map(size), [Size::Normal, Size::Compact]);
     assert_eq!(parse("[display]\nstyle = \"dusk\"").display.size, Size::Normal);
-    let error = rejection("[display]\nsize = \"tiny\"");
-    assert!(error.contains("size") && error.contains("compact"), "{error}");
+    let unknown = parse("[display]\nsize = \"tiny\"");
+    assert_eq!(unknown.display.size, Size::Normal);
+    assert!(unknown.ignored[0].contains("line 2") && unknown.ignored[0].contains("tiny"));
 }
 
 #[test]
@@ -363,7 +349,10 @@ fn the_display_can_be_placed() {
     ] {
         assert_eq!(parse(&format!("[display]\nposition = \"{name}\"")).display.position, position);
     }
-    for bad in ["position = \"middle\"", "margin = -1", "margin = 1001", "size = 3"] {
+    let unknown = parse("[display]\nposition = \"middle\"");
+    assert_eq!(unknown.display.position, Position::Center);
+    assert!(unknown.ignored[0].contains("line 2") && unknown.ignored[0].contains("middle"));
+    for bad in ["position = 1", "margin = -1", "margin = 1001", "size = 3"] {
         let error = Config::parse(&format!("[display]\n{bad}")).unwrap_err().to_string();
         assert!(error.contains(bad.split(' ').next().unwrap()), "{error}");
     }
@@ -535,10 +524,11 @@ fn the_picture_can_be_off_for_one_app() {
         assert_eq!(config(show).apps[0].profile.show, expected, "{show}");
         assert!(config(show).default.show);
     }
-    let error = rejection(
+    // `show` in `[display]` is for all of them.
+    let config = parse(
         "[default]\nshow = false\n[[default.function]]\ntitle = \"T\"\npress = { command = \"x\" }\n",
     );
-    assert!(error.contains("show"), "{error}");
+    assert!(config.default.show && config.ignored[0].contains("show"));
 }
 
 const T: &str = "[[app.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\n";

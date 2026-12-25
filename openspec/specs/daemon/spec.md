@@ -137,7 +137,7 @@ On the user signal 1 (`SIGUSR1`) the system SHALL read its configuration again, 
 If the configuration cannot be used when reloading, the system SHALL keep using the old one completely and SHALL log the file and the problem.
 
 #### Scenario: Mistake in the file
-- **WHEN** the file has a misspelled setting and odial is reloaded
+- **WHEN** the file has a setting with an impossible value and odial is reloaded
 - **THEN** the dial works as before, and the log names the file and the setting
 
 #### Scenario: Layout missing
@@ -192,3 +192,14 @@ Holding the centre SHALL do the same as a click on the dial on the screen, also 
 #### Scenario: Someone else at the screen
 - **WHEN** another user is at the screen and holds the centre
 - **THEN** no settings of the first user open
+
+### Requirement: Reporting skipped settings
+When the system starts, is reloaded or checks the configuration, it SHALL name everything in the file that it skips, with the line.
+
+#### Scenario: File of a later version
+- **WHEN** odial is reloaded with a file that has a new key for a function and a setting of a later version
+- **THEN** the new key is sent, and the log names the unknown setting and its line
+
+#### Scenario: Checking
+- **WHEN** the user checks a file with a misspelled setting with `--check`
+- **THEN** the program names the setting and its line, and ends with status 0

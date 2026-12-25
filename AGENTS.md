@@ -59,4 +59,5 @@ GitHub runs the same command.
 - The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks `session` before every effect; do not rely on an earlier answer.
 - Only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
 - The on-screen dial is a program of its own (`display/`), without extra rights. The settings window (`settings/`) is another one. Nothing that draws, or reads fonts or icons, belongs into `odial`.
+- Earlier versions skip settings that they do not know. So add settings to the configuration, but never give an existing one another type or meaning. A new one also belongs into `tests/configs/current.toml`; with a release, a copy of that file is kept under its number.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

@@ -628,6 +628,17 @@ fn check_accepts_defaults_and_the_users_file() {
 }
 
 #[test]
+fn check_names_what_is_skipped() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("my.toml");
+    std::fs::write(&file, "[settings]\nthreshhold = 30").unwrap();
+    let output = odial(home.path(), &["--check", "--config", file.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{message}");
+    assert!(message.contains("line 2") && message.contains("threshhold"), "{message}");
+}
+
+#[test]
 fn check_rejects_a_missing_named_file() {
     let home = tempfile::tempdir().unwrap();
     let output = odial(home.path(), &["--check", "--config", "/nonexistent/my.toml"]);

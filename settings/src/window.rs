@@ -650,7 +650,11 @@ impl Window {
     fn empty_menu(&self, document: &Document) -> Option<String> {
         let of_group = |menu, owner: &str| {
             let functions = document.functions(menu);
-            let group = functions.iter().find(|f| f.functions.as_ref().is_some_and(Vec::is_empty));
+            let is_empty = |function: &&Function| {
+                function.functions.as_ref().is_some_and(Vec::is_empty)
+                    && !document.is_saved(menu, function)
+            };
+            let group = functions.iter().find(is_empty);
             let title = &group?.title;
             Some(format!(
                 "the group {title} in the menu for {owner} has no functions. Add one, or delete \
@@ -661,7 +665,7 @@ impl Window {
         let of_app = apps.iter().enumerate().find_map(|(index, app)| {
             let menu = Menu::App(index);
             let name = self.app_name(app);
-            if document.functions(menu).is_empty() {
+            if document.functions(menu).is_empty() && !document.was_empty(index) {
                 return Some(format!("{name} has no functions. Add one, or remove the app."));
             }
             of_group(menu, &name)
@@ -691,6 +695,10 @@ impl Window {
             }
         }
         names.extend(app.titles.iter().map(String::as_str));
+        if names.is_empty() {
+            // Recognised by something that only a later version knows.
+            return "Unknown app".into();
+        }
         names.join(", ")
     }
 
@@ -720,6 +728,7 @@ impl Window {
         let window = column![
             self.view_tabs(document, is_screen),
             line(),
+            view_ignored(document.ignored(), colours),
             Row::new().push(apps).push(content.width(Fill)).height(Fill),
             line(),
             self.view_bar(),
@@ -1089,6 +1098,21 @@ impl Window {
         // As high with a button as without.
         container(bar.spacing(12).height(31).align_y(Center)).padding(12).into()
     }
+}
+
+/// What odial skips in the file.
+fn view_ignored<'a>(notes: &[String], colours: Colours) -> Element<'a, Message> {
+    if notes.is_empty() {
+        return Column::new().into();
+    }
+    let more = notes.len().saturating_sub(NAMES);
+    let more = (more > 0).then(|| format!("and {more} more"));
+    let shown = notes.iter().take(NAMES).cloned().chain(more);
+    let small = |note: String| text(note).size(13).color(colours.quiet_text).into();
+    let title = text("Not known to this version of odial, so without effect").size(13);
+    let list = column![title].extend(shown.map(small)).spacing(2);
+    column![container(list).padding([8, 24]), rule::horizontal(1).style(move |_| colours.rule())]
+        .into()
 }
 
 /// The name of a style, and how it looks.

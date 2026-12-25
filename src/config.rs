@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use evdev::KeyCode;
 use serde::Deserialize;
+use toml::de::DeTable;
+use tracing::warn;
+
+use crate::skip;
 
 /// The shipped example, which is also the source of the built-in default profile.
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
@@ -52,6 +56,8 @@ pub struct Config {
     pub apps: Vec<App>,
     /// Used when no app matches the active window.
     pub default: Profile,
+    /// What odial does not know in the file and does without, with its line.
+    pub ignored: Vec<String>,
 }
 
 /// The dial on the screen.
@@ -237,7 +243,7 @@ pub enum Menu {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawConfig {
+pub(crate) struct RawConfig {
     #[serde(default)]
     settings: RawSettings,
     layout: Option<Layout>,
@@ -250,7 +256,7 @@ struct RawConfig {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct RawSettings {
+pub(crate) struct RawSettings {
     activation_time: f64,
     idle_timeout: f64,
     hide_after: f64,
@@ -274,7 +280,7 @@ impl Default for RawSettings {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawApp {
+pub(crate) struct RawApp {
     /// For people. It is only checked here.
     name: Option<String>,
     #[serde(default, rename = "match")]
@@ -288,14 +294,14 @@ struct RawApp {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawProfile {
+pub(crate) struct RawProfile {
     #[serde(default, rename = "function")]
     functions: Vec<Function>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawAction {
+pub(crate) struct RawAction {
     keys: Option<Vec<String>>,
     scroll: Option<i32>,
     command: Option<String>,
@@ -370,7 +376,14 @@ impl Window {
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(text)?;
+        let mut table = DeTable::parse(text)?;
+        let skipped = skip::skip(text, table.get_mut());
+        let raw =
+            RawConfig::deserialize(toml::Deserializer::from(table)).map_err(|mut error| {
+                // For the line in the message.
+                error.set_input(Some(text));
+                error
+            })?;
         let default = match raw.default {
             Some(profile) => profile,
             None => toml::from_str::<RawConfig>(DEFAULT_CONFIG)?
@@ -383,13 +396,27 @@ impl Config {
         if raw.display.margin > MAX_MARGIN {
             return invalid(format!("`margin` must be at most {MAX_MARGIN}"));
         }
+        let default = Profile::new(default.functions, true, "the default profile")?;
+        let mut apps: Vec<_> = raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?;
+        // The settings window names an application by its place in the file. One that is left out
+        // is for no window, and has the functions of all others.
+        for place in skipped.apps {
+            let nothing = App { patterns: vec![], titles: vec![], profile: default.clone() };
+            apps.insert(place, nothing);
+        }
         Ok(Self {
             settings: raw.settings.try_into()?,
             layout: raw.layout,
             display: raw.display,
-            apps: raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?,
-            default: Profile::new(default.functions, true, "the default profile")?,
+            apps,
+            default,
+            ignored: skipped.notes,
         })
+    }
+
+    /// Logs what odial does without.
+    pub fn warn_of_ignored(&self) {
+        self.ignored.iter().for_each(|note| warn!("ignoring a part of the configuration, {note}"));
     }
 
     pub fn menu_for(&self, window: &Window) -> Menu {

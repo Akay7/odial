@@ -1613,3 +1613,92 @@ fn the_page_behind_the_question_gets_no_keys() {
     rig.click("Add app");
     assert_eq!(rig.window.update(Message::Recalled(game())), Some(Effect::Unfocus));
 }
+
+#[test]
+fn settings_of_a_later_version_are_named() {
+    let mut rig = Rig::new("[display]\nstyle = \"neon\"\n");
+    let note = "Not known to this version of odial, so without effect";
+    assert!(rig.shows(note) && rig.shows("line 2: the style `neon` is not known"));
+    rig.click("Dial on the screen");
+    assert!(rig.shows(note));
+    rig.click("Light");
+    assert_eq!(rig.file().unwrap(), "[display]\nstyle = \"light\"\n");
+    assert!(!rig.shows(note));
+    assert!(!Rig::new(KATE).shows(note));
+
+    let many: String = (1..6).map(|number| format!("new{number} = 1\n")).collect();
+    let rig = Rig::new(&many);
+    assert!(rig.shows("line 3: `new3` is not known") && !rig.shows("line 4: `new4` is not known"));
+    assert!(rig.shows("and 2 more"));
+}
+
+#[test]
+fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
+    let later = include_str!("../../tests/configs/later.toml");
+    // An application and a group can have something else than functions there.
+    let file = format!(
+        "{later}\n[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nwheel = 1\n"
+    );
+    let mut rig = Rig::new(&file);
+    rig.click_id("delete-0".into());
+    rig.click("Save");
+    assert_eq!(rig.window.notice(), Some("Saved."), "{:?}", rig.window.notice());
+    assert!(rig.window.draft().is_none_or(|draft| draft.text.is_some()));
+    let saved = rig.file().unwrap();
+    assert!(
+        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("wheel = 1")
+    );
+
+    // One that becomes empty here is still a mistake.
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    while rig.shows("Delete") {
+        rig.click_id("delete-0".into());
+    }
+    rig.click("Save");
+    assert!(rig.window.notice().unwrap().contains("no functions"));
+}
+
+#[test]
+fn an_app_without_functions_of_a_later_version_does_not_shift_the_others() {
+    let function =
+        |title| format!("[[app.function]]\ntitle = \"{title}\"\npress = {{ scroll = 1 }}\n");
+    let file = format!(
+        "[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
+        function("One"),
+        function("Two")
+    );
+    // What odial shows for a draft
+    let shown = |rig: &mut Rig| {
+        let draft = rig.window.draft().unwrap();
+        let text = draft.text.unwrap_or_else(|| rig.file().unwrap());
+        let config = odial::config::Config::parse(&text).unwrap();
+        (draft.menu, config.profile(draft.menu).functions[0].title.clone())
+    };
+    let mut rig = Rig::new(&file);
+    rig.click("two");
+    assert_eq!(shown(&mut rig), (config::Menu::App(2), "Two".into()));
+    rig.click_id("delete-0".into());
+    rig.click("Add function");
+    rig.click("one");
+    assert_eq!(shown(&mut rig).1, "One");
+    let mut rig = Rig::new(&file);
+    rig.window.draft();
+    let current = Current { menu: config::Menu::App(1), window: Default::default() };
+    rig.window.update(Message::Recalled(current));
+    assert!(rig.shows("The menu for one"));
+    // Also with a change, and after saving it
+    rig.click_id("change-0".into());
+    rig.window.update(Message::Title("Other".into()));
+    rig.click("Done");
+    assert_eq!(shown(&mut rig), (config::Menu::App(1), "Other".into()));
+    rig.click("Save");
+    assert_eq!(rig.window.notice(), Some("Saved."));
+    assert_eq!(shown(&mut rig), (config::Menu::App(1), "Other".into()));
+}
+
+#[test]
+fn an_app_without_any_name_is_called_something() {
+    let rig = Rig::new("[[app]]\nnew = 1\n");
+    assert!(rig.shows("Unknown app"));
+}
