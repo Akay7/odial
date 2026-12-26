@@ -93,11 +93,7 @@ fn views() -> Vec<View> {
     vec![
         View::Menu { slices: slices(), selected: None },
         View::Menu { slices: slices(), selected: Some(1) },
-        View::Function {
-            title: "Volume".into(),
-            value: Some("40".into()),
-            unit: Some("%".into()),
-        },
+        View::Function { title: "Volume".into(), value: Some("40".into()), unit: Some("%".into()) },
         View::Pressed { title: Some("Volume".into()) },
     ]
 }
@@ -159,8 +155,7 @@ fn main() -> anyhow::Result<()> {
     for (name, scheme) in [("lines-dark", dark(BLUE)), ("lines-light", light(BLUE))] {
         // The strength grows from left to right.
         let pictures = [0.06, 0.12, 0.18, 0.25].map(|line| {
-            let mut pictures =
-                paint(Scheme { line, ..scheme }, Size::Normal, 1.5, &views()[1..=1]);
+            let mut pictures = paint(Scheme { line, ..scheme }, Size::Normal, 1.5, &views()[1..=1]);
             pictures.remove(0)
         });
         save(name, &pictures, 4)?;
