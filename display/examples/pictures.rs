@@ -1,11 +1,13 @@
 //! Draws the dial in the colours of Windows into files, to look at them without a touchpad and
 //! without changing the settings of Windows.
 //!
-//! `cargo run --example pictures -- FOLDER`
+//! `cargo run --release -p odial-display --example pictures -- FOLDER`. It also says how long a
+//! picture takes.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::Context;
 use odial::config::{Size, Style};
@@ -88,9 +90,9 @@ fn part(index: usize) -> Slice {
 }
 
 /// A menu, a selected part, a value and a pressed centre.
-fn views() -> Vec<View> {
+fn views() -> [View; 4] {
     let slices = || vec![part(0), part(1), part(2), Slice::default()];
-    vec![
+    [
         View::Menu { slices: slices(), selected: None },
         View::Menu { slices: slices(), selected: Some(1) },
         View::Function { title: "Volume".into(), value: Some("40".into()), unit: Some("%".into()) },
@@ -159,6 +161,20 @@ fn main() -> anyhow::Result<()> {
             pictures.remove(0)
         });
         save(name, &pictures, 4)?;
+    }
+    let look = Look::of(Style::DESKTOP, Size::Normal, || Some(own));
+    for scale in [1.0, 2.0, 2.5] {
+        // The usual time of each view. Other programs disturb single pictures.
+        let times = views().map(|view| {
+            let mut times = [(); 51].map(|()| {
+                let start = Instant::now();
+                painter.paint(&view, &look, scale);
+                start.elapsed()
+            });
+            times.sort();
+            format!("{:.1} ms", times[25].as_secs_f64() * 1000.0)
+        });
+        println!("{} %: {}", scale * 100.0, times.join(", "));
     }
     Ok(())
 }

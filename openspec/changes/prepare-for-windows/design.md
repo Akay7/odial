@@ -103,6 +103,7 @@ The other two programs have parts of their own, in `display/src` and `settings/s
 |---|---|---|---|
 | `odial-display` | `run`, `Requests`, `OwnArguments`, `is_for_the_user` | The dial on the screen, requests to read the configuration again, options that only one system has, and which errors only the user can fix | 5, and 4 for receiving |
 | | `fonts` | `find`, the font for a letter. Without an answer, all fonts are read, which is slow | 5 |
+| | `icons` | `open`, the content of an icon that the configuration names | 5 |
 | `odial-settings` | `window_settings` | What is special about the window. It fails on Windows, so the window does not open | 6 |
 | | `applications` | `installed`, the programs to choose from. Merging and recognising them is shared | 6 |
 | | `link`, `service` | `connect`, `raise` and `apply` | 6 |
