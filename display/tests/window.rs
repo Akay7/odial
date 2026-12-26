@@ -6,6 +6,7 @@
 
 #![cfg(target_os = "windows")]
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use odial::config::{Config, Size, Style};
+use odial::files;
 use odial::windows::pipe::{self, Connection, Names, Program};
 use odial::windows::presence::{Station, why_away};
 use odial::windows::requests::{self, Request};
@@ -23,14 +25,16 @@ use odial_display::message::{Slice, View};
 use odial_display::picture::{Painter, side_at};
 use odial_display::place::Place;
 use odial_display::platform::{self, OwnArguments};
+use odial_display::windows::layers::Layers;
 use odial_display::windows::monitor::Monitor;
 use odial_display::windows::receiver::Receiver;
+use odial_display::windows::started::settings_program;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::sync::{Mutex, MutexGuard, Notify};
 use tokio::time::sleep;
-use windows::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK, SetThreadDesktop,
@@ -39,12 +43,13 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUITHREADINFO, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, WINDOW_EX_STYLE,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WindowFromPoint,
+    CreateWindowExW, EnumWindows, FindWindowExW, GUITHREADINFO, GWL_EXSTYLE, GetClassNameW,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WINDOW_EX_STYLE, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
-use windows::core::{BOOL, HSTRING};
+use windows::core::{BOOL, HSTRING, w};
 
 const LIMIT: Duration = Duration::from_secs(20);
 /// Of the dial from its middle, as a part of the width of the picture.
@@ -381,6 +386,76 @@ async fn it_leaves_the_screen_with_odial_and_ends_when_asked() {
     thread.join().unwrap().unwrap();
     assert_eq!(windows(), []);
     assert_eq!(place(shown.disc), RECT::default(), "the window is gone");
+}
+
+/// Those of the test itself: nobody clicks here. The mouse can be moved meanwhile, and then it was
+/// no click, so this tries again.
+#[tokio::test]
+async fn a_click_opens_the_settings() {
+    // It is missing, so no window opens, but the lock for it comes first.
+    assert!(!settings_program().exists(), "a real window would open");
+    let Some(mut dial) = Dial::hidden("").await else { return };
+    let lock = files::settings_lock();
+    assert!(lock.starts_with(folder()));
+    let _ = fs::remove_file(&lock);
+    dial.open().await;
+    let shown = dial.appears().await;
+    let tries = Cell::new(0);
+    until("the settings are opened", || {
+        if tries.replace(tries.get() + 1) % 100 == 0 {
+            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+                // SAFETY: it only takes numbers.
+                unsafe { PostMessageW(Some(shown.disc), message, WPARAM(0), LPARAM(0)) }.unwrap();
+            }
+        }
+        lock.exists().then_some(())
+    })
+    .await;
+    assert_eq!(dial.shown(), Some(shown), "it goes on");
+    until("the lock is free again", || (!files::is_settings_open(&lock)).then_some(())).await;
+}
+
+#[test]
+fn settings_that_are_used_stay_above_a_dial_that_appears() {
+    let Some(desktop) = own_desktop() else { return };
+    let _turn = TURN.blocking_lock();
+    let check = move || {
+        move_to(Some(desktop));
+        let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+        let kind = WS_POPUP | WS_VISIBLE;
+        let name = w!("the settings");
+        // SAFETY: the texts live for ever. The window ends with its thread.
+        let settings = unsafe {
+            CreateWindowExW(style, w!("STATIC"), name, kind, 0, 0, 9, 9, None, None, None, None)
+        }
+        .unwrap();
+        let mut layers = Layers::new().unwrap();
+        let view = View::Function { title: "a".into(), value: None, unit: None };
+        let look = Look::of(Style::Light, Size::Compact, || None);
+        let picture = Painter::new().paint(&view, &look, 1.0);
+        for active in [None, Some(settings), None] {
+            layers.show(&picture, (0, 0), || active).unwrap();
+            let [above, disc] = windows()[..] else { panic!("no dial") };
+            let place = |window| {
+                let mut at = HWND::default();
+                let mut place = 0;
+                // SAFETY: always allowed. It fails behind the last one.
+                while let Ok(next) = unsafe { FindWindowExW(None, Some(at), None, None) } {
+                    if next == window {
+                        return place;
+                    }
+                    (at, place) = (next, place + 1);
+                }
+                panic!("it is gone")
+            };
+            let is_settings_first = place(settings) < place(above) && place(above) < place(disc);
+            assert_eq!(is_settings_first, active.is_some());
+            assert!(style_of(settings).contains(WS_EX_TOPMOST), "both are");
+            assert!(style_of(disc).contains(WS_EX_TOPMOST), "both are");
+            layers.hide();
+        }
+    };
+    thread::spawn(check).join().unwrap();
 }
 
 /// What can be seen there, also from other programs.

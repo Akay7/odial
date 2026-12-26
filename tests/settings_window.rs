@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use odial::windows::settings::{find_of, is_active, raise};
+use odial::windows::settings::{active_of, find_of, is_active, raise};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, IsIconic,
@@ -107,6 +107,7 @@ fn the_window_of_a_program_is_found_and_raised() {
     assert_eq!(find_of(&program.to_uppercase()), Some(window.0));
     assert_eq!(find_of(&format!("{program}x")), None);
     assert_eq!(find_of(""), None);
+    assert_eq!(active_of(&program), None, "it is only shown");
 
     let owned = TestWindow::new(Some(window.0), WINDOW_EX_STYLE(0));
     owned.show(SW_SHOWNOACTIVATE);
@@ -138,4 +139,5 @@ fn the_window_of_a_program_is_found_and_raised() {
     // Windows decides about that. It allows it if the test was just started by hand.
     let is_active = window.wait(|| is_active(window.0));
     println!("active: {is_active}");
+    assert_eq!(active_of(&program), is_active.then_some(window.0));
 }

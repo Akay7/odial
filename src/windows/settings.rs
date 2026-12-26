@@ -43,11 +43,28 @@ extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
                 && style & WS_EX_TOOLWINDOW.0 == 0
         }
     };
-    let path = || path_of(*program_of(window)?);
-    if is_there() && path().is_some_and(|path| path.to_lowercase() == search.program) {
+    if is_there() && belongs_to(window, &search.program) {
         search.found = Some(window);
     }
     search.found.is_none().into()
+}
+
+/// The settings window, if the user is working with it.
+pub fn active() -> Option<HWND> {
+    active_of(&settings_program()?)
+}
+
+/// The same for the program with this path.
+pub fn active_of(program: &str) -> Option<HWND> {
+    // SAFETY: always allowed.
+    let window = unsafe { GetForegroundWindow() };
+    belongs_to(window, &program.to_lowercase()).then_some(window)
+}
+
+/// `program` is its path in lower case.
+fn belongs_to(window: HWND, program: &str) -> bool {
+    let path = program_of(window).and_then(|program| path_of(*program));
+    path.is_some_and(|path| path.to_lowercase() == program)
 }
 
 /// Whether the user is working with this window.

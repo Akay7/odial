@@ -21,12 +21,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessagePos, HWND_TOPMOST, IDC_HAND,
-    LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, ULW_ALPHA,
-    UpdateLayeredWindow, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SW_HIDE, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    ULW_ALPHA, UpdateLayeredWindow, WINDOW_EX_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -138,8 +138,13 @@ impl Layers {
     }
 
     /// Puts the picture on the screen, above all other windows if it was not there. The corner is
-    /// in pixels of all screens.
-    pub fn show(&mut self, picture: &Pixmap, corner: (i32, i32)) -> io::Result<()> {
+    /// in pixels of all screens. `settings` finds the settings window if the user works with it.
+    pub fn show(
+        &mut self,
+        picture: &Pixmap,
+        corner: (i32, i32),
+        settings: impl FnOnce() -> Option<HWND>,
+    ) -> io::Result<()> {
         // With everything in one call each, nothing can be seen at an old place.
         self.disc.draw(&mouse_area(picture.width()), corner)?;
         self.picture.draw(picture, corner)?;
@@ -148,6 +153,13 @@ impl Layers {
             for window in [&self.disc, &self.picture] {
                 // SAFETY: the window belongs to this thread.
                 unsafe { SetWindowPos(window.0, Some(HWND_TOPMOST), 0, 0, 0, 0, how) }?;
+            }
+            if let Some(settings) = settings() {
+                // They are above all others, too, and otherwise the dial would now cover them.
+                // Their program may be busy, so nobody waits for it.
+                let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                // SAFETY: always allowed. It fails if the window is gone.
+                let _ = unsafe { SetWindowPos(settings, Some(HWND_TOPMOST), 0, 0, 0, 0, how) };
             }
             self.is_shown = true;
         }

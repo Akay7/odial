@@ -1,11 +1,12 @@
-//! Puts the dial on the screen, above everything else. The mouse can drag it.
+//! Puts the dial on the screen, above everything else. The mouse can drag it, and a click opens
+//! the settings.
 
 use std::io;
 
 use anyhow::Context;
 use odial::config::{Config, Display};
 use odial::files;
-use odial::windows::{log, scheme};
+use odial::windows::{log, scheme, settings};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -21,6 +22,7 @@ use crate::message::View;
 use crate::picture::{Painter, side_at};
 use crate::place::{Place, room};
 use crate::reload;
+use crate::settings::Opener;
 
 const PROGRAM: &str = "odial-display";
 
@@ -85,6 +87,7 @@ struct Overlay {
     place: Option<Place>,
     /// While the left button is down.
     drag: Option<Drag>,
+    settings: Opener,
     view: View,
     /// Exists while the dial is on the screen.
     shown: Option<Shown>,
@@ -116,6 +119,7 @@ impl Overlay {
             configured,
             place: files::display_place().ok().and_then(|path| Place::load(&path)),
             drag: None,
+            settings: Opener::default(),
             view: View::Off,
             shown: None,
             has_failed: false,
@@ -197,7 +201,7 @@ impl Overlay {
         let (Some(shown), Some(place)) = (&self.shown, self.place()) else { return };
         let picture = self.painter.paint(&self.view, &self.look, shown.screen.scale);
         let corner = shown.screen.corner(place, picture.width());
-        let result = self.layers.show(&picture, corner);
+        let result = self.layers.show(&picture, corner, settings::active);
         if let (Err(error), false) = (&result, self.has_failed) {
             log::problem(PROGRAM, format_args!("cannot draw the dial: {error}"));
         }
@@ -221,15 +225,21 @@ impl Overlay {
             Event::Moved(mouse) => self.follow(mouse),
             Event::Released(mouse) => {
                 self.follow(mouse);
-                // It tells whether it was only a click. `open-settings-on-windows` opens the
-                // settings then. Until that, a click does nothing.
-                self.end_drag();
+                if self.end_drag() {
+                    self.open_settings();
+                }
             }
             Event::Lost => {
                 self.end_drag();
             }
             Event::Changed => self.refresh(),
             Event::Arrived => unreachable!("`run` handles it"),
+        }
+    }
+
+    fn open_settings(&mut self) {
+        if let Err(error) = self.settings.open() {
+            log::problem(PROGRAM, error);
         }
     }
 
