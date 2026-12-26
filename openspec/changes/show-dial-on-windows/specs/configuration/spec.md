@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Icons on Windows
-On Windows, an icon that is only a file name SHALL be looked for among the icons that come with odial, and nowhere else. The built-in functions, the ready-made ones and the ready-made menus SHALL use these.
+On Windows, an icon that is only a file name SHALL be looked for among the icons that come with odial, and nowhere else. An icon on another computer or a network drive SHALL NOT be opened. The built-in functions, the ready-made ones and the ready-made menus SHALL use these.
 
 #### Scenario: Built-in function
 - **WHEN** the dial opens without a configuration file
@@ -16,6 +16,10 @@ On Windows, an icon that is only a file name SHALL be looked for among the icons
 #### Scenario: Unknown name
 - **WHEN** an icon is a file name that odial has no icon for
 - **THEN** the dial shows the title of that function instead, also if a file with that name is in the current folder
+
+#### Scenario: Icon on another computer
+- **WHEN** an icon is a path to a computer in the network, and that does not answer
+- **THEN** the dial shows the title of that function instead, without waiting for it
 
 ### Requirement: Same file on both systems
 A configuration that one system accepts SHALL be accepted by the other. The styles `kde` and `windows` SHALL both mean the colours of the desktop that odial runs on.

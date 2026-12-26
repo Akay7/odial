@@ -7,14 +7,17 @@
 #![cfg(target_os = "windows")]
 
 use std::cell::Cell;
+use std::panic::resume_unwind;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use odial::config::{Config, Size, Style};
+use odial::config::{Config, Display, Size, Style};
 use odial::files;
+use odial::scheme::Scheme;
 use odial::windows::pipe::{self, Connection, Names, Program};
 use odial::windows::presence::{Station, why_away};
 use odial::windows::requests::{self, Request};
@@ -25,10 +28,13 @@ use odial_display::message::{Slice, View};
 use odial_display::picture::{Painter, side_at};
 use odial_display::place::Place;
 use odial_display::platform::{self, OwnArguments};
-use odial_display::windows::layers::Layers;
+use odial_display::windows::layers::{Event, Layers, events};
 use odial_display::windows::monitor::Monitor;
+use odial_display::windows::overlay::{Overlay, Surroundings};
 use odial_display::windows::receiver::Receiver;
+use odial_display::windows::screen::Screen;
 use odial_display::windows::started::settings_program;
+use resvg::tiny_skia::Pixmap;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::windows::named_pipe::NamedPipeClient;
@@ -39,17 +45,23 @@ use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK, SetThreadDesktop,
 };
+use windows::Win32::System::SystemServices::MK_LBUTTON;
+use windows::Win32::System::Threading::{
+    GetThreadPriority, OpenThread, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, EnumWindows, FindWindowExW, GUITHREADINFO, GWL_EXSTYLE, GetClassNameW,
-    GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WINDOW_EX_STYLE, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, GUITHREADINFO, GWL_EXSTYLE,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SWP_NOACTIVATE, SWP_NOSIZE,
+    SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING, Owned, w};
 
 const LIMIT: Duration = Duration::from_secs(20);
 /// Of the dial from its middle, as a part of the width of the picture.
@@ -221,6 +233,23 @@ fn move_to(desktop: Option<isize>) {
     }
 }
 
+/// Calls `check` on a thread of the desktop that nobody sees, without another dial there.
+fn on_own_desktop(check: impl FnOnce() + Send + 'static) {
+    let Some(desktop) = own_desktop() else {
+        eprintln!("skipped: no desktop");
+        return;
+    };
+    let _turn = TURN.blocking_lock();
+    let _ = fs::remove_file(folder().join("odial/display-place"));
+    let run = move || {
+        move_to(Some(desktop));
+        check();
+    };
+    if let Err(panic) = thread::spawn(run).join() {
+        resume_unwind(panic);
+    }
+}
+
 /// Those of the dial that can be seen on this desktop, from front to back.
 fn windows() -> Vec<HWND> {
     extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
@@ -251,14 +280,14 @@ fn owner(window: HWND) -> (u32, u32) {
     (process, thread)
 }
 
-/// The active window of the thread that has this one. The one of the whole desktop is only known
-/// while that is on the screen.
-fn active_beside(window: HWND) -> HWND {
+/// What the thread that has this window knows, such as its active window. The one of the whole
+/// desktop is only known while that is on the screen.
+fn beside(window: HWND) -> GUITHREADINFO {
     let size = size_of::<GUITHREADINFO>() as u32;
     let mut info = GUITHREADINFO { cbSize: size, ..Default::default() };
     // SAFETY: only `info` is written to, which has its size.
     unsafe { GetGUIThreadInfo(owner(window).1, &mut info) }.unwrap();
-    info.hwndActive
+    info
 }
 
 fn place(window: HWND) -> RECT {
@@ -288,7 +317,7 @@ async fn only_the_circle_takes_clicks_and_never_the_focus() {
             dial.reload(&configuration(style, size)).await;
             dial.open().await;
             let shown = dial.appears().await;
-            assert_eq!(active_beside(shown.disc), HWND::default(), "{name} is active");
+            assert_eq!(beside(shown.disc).hwndActive, HWND::default(), "{name} is active");
 
             let screen = Monitor::of(Some(shown.disc)).screen().unwrap();
             let RECT { left, top, right, bottom } = shown.at;
@@ -417,10 +446,7 @@ async fn a_click_opens_the_settings() {
 
 #[test]
 fn settings_that_are_used_stay_above_a_dial_that_appears() {
-    let Some(desktop) = own_desktop() else { return };
-    let _turn = TURN.blocking_lock();
-    let check = move || {
-        move_to(Some(desktop));
+    on_own_desktop(|| {
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
         let kind = WS_POPUP | WS_VISIBLE;
         let name = w!("the settings");
@@ -454,8 +480,228 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
             assert!(style_of(disc).contains(WS_EX_TOPMOST), "both are");
             layers.hide();
         }
+    });
+}
+
+/// With a title, so that it is not only the same as another one.
+fn function() -> View {
+    View::Function { title: "a".into(), value: None, unit: None }
+}
+
+/// The windows of the only dial on this desktop, if it is there.
+fn on_screen() -> Option<Shown> {
+    match windows()[..] {
+        [] => None,
+        [picture, disc] => {
+            assert_eq!(place(picture), place(disc));
+            Some(Shown { picture, disc, at: place(disc) })
+        }
+        _ => panic!("only one of the two windows is there"),
+    }
+}
+
+/// Sends a message, and lets the dial act on it as its program does. Windows never puts these
+/// into the queue, so it cannot be posted.
+fn tell(overlay: &mut Overlay, window: HWND, id: u32) {
+    // What the test has led to before.
+    drop(events());
+    // SAFETY: the window belongs to this thread, and does not use the numbers.
+    unsafe { SendMessageW(window, id, None, None) };
+    let events = events();
+    assert_eq!(events, [Event::Changed]);
+    events.into_iter().for_each(|event| overlay.handle(event));
+}
+
+const CHANGES: [u32; 5] = [
+    WM_DISPLAYCHANGE,
+    WM_DPICHANGED,
+    WM_SETTINGCHANGE,
+    WM_DWMCOLORIZATIONCOLORCHANGED,
+    WM_SYSCOLORCHANGE,
+];
+
+/// The mouse of the user stays where it is: the dial is only told about another one.
+#[test]
+fn the_dial_follows_the_mouse_while_the_button_is_down() {
+    on_own_desktop(|| {
+        let screen = Screen { free: [10, 20, 1210, 920], scale: 1.5 };
+        let start = || {
+            let surroundings =
+                Surroundings { screen: Box::new(move |_| Some(screen)), ..Default::default() };
+            let mut overlay = Overlay::new(Display::default(), surroundings).unwrap();
+            overlay.show(function());
+            overlay
+        };
+        let mut overlay = start();
+        let first = on_screen().unwrap();
+        let mouse = (first.at.left + 90, first.at.top + 200);
+        overlay.handle(Event::Moved((mouse.0 + 50, mouse.1)));
+        assert_eq!(on_screen(), Some(first), "nobody has pressed");
+
+        overlay.handle(Event::Pressed(mouse));
+        assert_eq!(beside(first.disc).hwndCapture, first.disc, "it has the mouse");
+        overlay.handle(Event::Moved((mouse.0 + 3, mouse.1 - 3)));
+        assert_eq!(on_screen(), Some(first), "it may still be a click");
+        overlay.handle(Event::Moved((mouse.0 + 60, mouse.1 - 90)));
+        let moved = on_screen().unwrap();
+        let way = (moved.at.left - first.at.left, moved.at.top - first.at.top);
+        assert_eq!(way, (60, -90), "both are whole points");
+        overlay.handle(Event::Released((mouse.0 + 5000, mouse.1)));
+        let end = on_screen().unwrap();
+        assert_eq!((end.at.right, end.at.top), (screen.free[2], first.at.top), "at the edge");
+        assert_eq!(beside(first.disc).hwndCapture, HWND::default());
+        overlay.handle(Event::Moved(mouse));
+        assert_eq!(on_screen(), Some(end), "the button is up again");
+
+        drop(overlay);
+        assert_eq!(on_screen(), None);
+        let _overlay = start();
+        assert_eq!(on_screen().unwrap().at, end.at, "at the next start");
+    });
+}
+
+#[test]
+fn a_dial_that_is_shown_follows_its_screen() {
+    on_own_desktop(|| {
+        let first = Screen { free: [0, 0, 1000, 700], scale: 1.0 };
+        let screen = Rc::new(Cell::new(Some(first)));
+        let now = screen.clone();
+        let surroundings =
+            Surroundings { screen: Box::new(move |_| now.get()), ..Default::default() };
+        let mut overlay = Overlay::new(Display::default(), surroundings).unwrap();
+        overlay.show(function());
+        let shown = on_screen().unwrap();
+        for (step, message) in (1..).zip(CHANGES) {
+            overlay.handle(Event::Pressed((500, 350)));
+            assert_eq!(beside(shown.disc).hwndCapture, shown.disc);
+            let scale = 1.0 + f64::from(step) / 4.0;
+            screen.set(Some(Screen { free: [0, 0, 1000, 700 - step], scale }));
+            tell(&mut overlay, shown.disc, message);
+            let RECT { left, top, right, bottom } = on_screen().unwrap().at;
+            let side = side_at(236, scale) as i32;
+            assert_eq!((right - left, bottom - top), (side, side), "{message:#x}");
+            // In the middle, apart from the rounding to points.
+            let off = (left + right - 1000, top + bottom - 700 + step);
+            assert!(off.0.abs() <= 4 && off.1.abs() <= 4, "{off:?} at {scale}");
+            assert_eq!(beside(shown.disc).hwndCapture, HWND::default(), "it was another place");
+        }
+
+        // For a moment, there may be no screen at all.
+        screen.set(None);
+        tell(&mut overlay, shown.disc, WM_DISPLAYCHANGE);
+        assert_eq!(on_screen(), None, "without a screen, there is no place for it");
+        screen.set(Some(first));
+        tell(&mut overlay, shown.disc, WM_DISPLAYCHANGE);
+        assert_eq!(on_screen(), Some(shown), "it is back");
+        overlay.show(View::Off);
+        tell(&mut overlay, shown.disc, WM_DISPLAYCHANGE);
+        assert_eq!(on_screen(), None, "it stays off");
+    });
+}
+
+#[test]
+fn a_dial_that_is_shown_follows_the_colours() {
+    on_own_desktop(|| {
+        let scheme = Rc::new(Cell::new(Scheme::BREEZE_DARK));
+        let now = scheme.clone();
+        let surroundings =
+            Surroundings { scheme: Box::new(move || Some(now.get())), ..Default::default() };
+        let display = Display { style: Style::DESKTOP, ..Default::default() };
+        let mut overlay = Overlay::new(display, surroundings).unwrap();
+        overlay.show(function());
+        let shown = on_screen().unwrap();
+        let mut is_drawn_after = |message| {
+            // Nobody can read the picture here, but a new one is always put at the right place.
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetWindowPos(shown.picture, None, 1, 1, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) }
+                .unwrap();
+            tell(&mut overlay, shown.disc, message);
+            place(shown.picture) == shown.at
+        };
+        for message in CHANGES {
+            assert!(!is_drawn_after(message), "nothing has changed");
+            for next in [Scheme::BREEZE_LIGHT, Scheme::BREEZE_DARK] {
+                scheme.set(next);
+                assert!(is_drawn_after(message), "{message:#x}");
+                assert!(!is_drawn_after(message), "it has these colours already");
+            }
+        }
+    });
+}
+
+/// Otherwise the dial would follow the mouse until the next click, and take that.
+#[tokio::test]
+async fn it_only_has_the_mouse_while_the_button_is_down() {
+    let Some(mut dial) = Dial::hidden("").await else { return };
+    dial.open().await;
+    let disc = dial.appears().await.disc;
+    let post = |id, buttons| {
+        // SAFETY: it only takes numbers.
+        unsafe { PostMessageW(Some(disc), id, WPARAM(buttons), LPARAM(0)) }.unwrap();
     };
-    thread::spawn(check).join().unwrap();
+    let has_mouse = || beside(disc).hwndCapture == disc;
+    let press = || async {
+        // With the button in both messages, as Windows does it.
+        post(WM_LBUTTONDOWN, MK_LBUTTON.0 as usize);
+        post(WM_MOUSEMOVE, MK_LBUTTON.0 as usize);
+        until("the dial has the mouse", || has_mouse().then_some(())).await;
+        sleep(Duration::from_millis(50)).await;
+        assert!(has_mouse(), "the button is still down");
+    };
+    let is_free = || until("the mouse is free", || (!has_mouse()).then_some(()));
+
+    press().await;
+    // The button went up while another window had the mouse.
+    post(WM_MOUSEMOVE, 0);
+    is_free().await;
+    press().await;
+    // This one is only sent, so the program has to notice it without a message in the queue.
+    // SAFETY: the window does not use the numbers.
+    unsafe { SendMessageW(disc, WM_CAPTURECHANGED, None, None) };
+    is_free().await;
+    press().await;
+    dial.close().await;
+    is_free().await;
+}
+
+/// Others may use all processors, and the dial would be late then.
+#[tokio::test]
+async fn it_does_not_wait_behind_busy_programs() {
+    let Some(mut dial) = Dial::hidden("").await else { return };
+    dial.open().await;
+    let thread = owner(dial.appears().await.disc).1;
+    // SAFETY: the number is of a thread that runs. The handle is closed at the end.
+    let priority = unsafe {
+        let thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, thread).unwrap();
+        GetThreadPriority(*Owned::new(thread))
+    };
+    assert_eq!(priority, THREAD_PRIORITY_ABOVE_NORMAL.0);
+}
+
+#[test]
+fn every_picture_is_drawn_with_its_disc_or_not_at_all() {
+    on_own_desktop(|| {
+        let mut layers = Layers::new().unwrap();
+        let picture = |side| Pixmap::new(side, side).unwrap();
+        for (side, x, y) in [(200, 0, 0), (200, 300, 40), (260, 300, 40), (260, 10, 5)] {
+            layers.show(&picture(side), (x, y), || None).unwrap();
+            let shown = on_screen().unwrap();
+            let end = (x + side as i32, y + side as i32);
+            assert_eq!(shown.at, RECT { left: x, top: y, right: end.0, bottom: end.1 });
+            let radius = f64::from(side) * RADIUS;
+            let at = |part: f64| {
+                let middle = f64::from(side) / 2.0;
+                below(f64::from(x) + middle + radius * part, f64::from(y) + middle)
+            };
+            assert_eq!([at(0.0), at(0.97), at(-0.97)], [shown.disc; 3]);
+            assert_ne!(at(1.04), shown.disc);
+        }
+        // Without its window, the next picture cannot be drawn.
+        // SAFETY: it belongs to this thread.
+        unsafe { DestroyWindow(on_screen().unwrap().picture) }.unwrap();
+        assert!(layers.show(&picture(260), (0, 0), || None).is_err());
+        assert_eq!(windows(), [], "a disc without a picture takes clicks");
+    });
 }
 
 /// What can be seen there, also from other programs.

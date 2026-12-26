@@ -33,6 +33,7 @@ From the earlier stages this one needs:
 | Memory of `odial-display` alone, before the first picture and while the dial is shown at 250 % | 2 MB of its own. With the fonts and libraries that are only read, 15 and 20 MB |
 | Usual time for a picture at 200 %: menu, selected part, value, pressed centre | 9, 9, 6 and 3 ms, while other programs were compiled |
 | The same at 250 %, as the built-in screen has it | 13, 13, 9 and 5 ms |
+| The same at 250 % while all processors are busy: usual and longest time | 11 and 87 ms. With a priority above normal, 8 and 13 ms |
 | `odial-display.exe` | 6 MB |
 
 ### Not known yet
@@ -61,13 +62,15 @@ Both windows are `WS_POPUP` with `WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWIND
 
 They are made once and then shown and hidden, because a hidden disc still gets the messages about screens and colours, which Windows only sends to top-level windows without an owner. A message-only window would not get them.
 
-To show the dial: `UpdateLayeredWindow` for both, with position, size and picture in one call, so that nothing flashes at the old place; then `SetWindowPos` with `HWND_TOPMOST` and `SWP_NOACTIVATE | SWP_SHOWWINDOW`, which also puts it above other topmost windows. The pixels are a 32-bit DIB section (top-down, premultiplied, blue first). `copy` in the Linux overlay already makes that order and becomes shared.
+To show the dial: `UpdateLayeredWindow` for both, with position, size and picture in one call, so that nothing flashes at the old place; then `SetWindowPos` with `HWND_TOPMOST` and `SWP_NOACTIVATE | SWP_SHOWWINDOW`, which also puts it above other topmost windows. The disc is only drawn when the dial appears or has another size, and is only moved otherwise: drawing it takes a third of the time for a picture. The pixels are a 32-bit DIB section (top-down, premultiplied, blue first). `copy` in the Linux overlay already makes that order and becomes shared.
 
 One thread has the windows and a `GetMessageW` loop. Views, reload and stop from stage 4 arrive as a message posted to the disc. The window procedure only notes what happened, and the loop acts after `DispatchMessageW`: `SetWindowPos` and others call the procedure again while they run, which must not find the state in use. Messages about screens and colours are sent and not posted, so they never end a `GetMessageW`. The procedure therefore posts a message of its own when it has noted something.
 
 Other programs can send `WM_CLOSE` and `WM_QUIT`. Both are ignored: ending the display is the task of `odial --stop`.
 
-If a picture cannot be drawn, that is logged and the next message tries again. Only if the windows cannot be made, the program ends.
+If a picture cannot be drawn, that is logged, both windows are hidden, and the next message tries again. A disc without a picture would take clicks although nobody sees it. Only if the windows cannot be made, the program ends.
+
+The thread has a priority above normal. The display is never the active program, so while others use all processors, single pictures took up to 87 ms. It waits most of the time, so it takes nothing from others.
 
 ### 2. Points and pixels
 
@@ -87,11 +90,11 @@ So `Place`, `Drag` and the file `display-place` stay in points, as on Linux.
 
 Chosen each time the dial appears: `MonitorFromWindow` of `GetForegroundWindow`, with `MONITOR_DEFAULTTOPRIMARY`. The desktop itself (`GetShellWindow`, or the class `WorkerW`) covers all screens, so it counts as no window. The display asks Windows itself, so it does not need stage 3.
 
-While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and every `WM_SETTINGCHANGE` it reads that screen again, and places and draws the dial anew if something changed. If `GetMonitorInfoW` fails, the screen is gone, and another one is chosen. The rectangle that `WM_DPICHANGED` suggests is ignored.
+While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and every `WM_SETTINGCHANGE` it reads that screen again, and places and draws the dial anew if something changed. If `GetMonitorInfoW` fails, the screen is gone, and another one is chosen. If there is none at that moment, the dial is hidden and appears again with the next of these messages. The rectangle that `WM_DPICHANGED` suggests is ignored.
 
 ### 4. Dragging
 
-`WM_LBUTTONDOWN` starts a `Drag` and calls `SetCapture`; `WM_MOUSEMOVE` moves both windows; `WM_LBUTTONUP` ends it, and so does `WM_CAPTURECHANGED`. If it was a click, nothing happens yet. Hiding the dial ends a drag, too.
+`WM_LBUTTONDOWN` starts a `Drag` and calls `SetCapture`; `WM_MOUSEMOVE` moves both windows; `WM_LBUTTONUP` ends it, and so does `WM_CAPTURECHANGED`. A `WM_MOUSEMOVE` without a pressed button ends it, too: if the button goes up before the disc has the mouse, `WM_LBUTTONUP` goes to another window, and the dial would follow the mouse until the next click. If it was a click, nothing happens yet. Hiding the dial ends a drag, too.
 
 The mouse comes from `GetMessagePos`, in pixels of the screen. The coordinates in the message count from the disc, which moves. Both halves are signed: a screen on the left has negative ones.
 
@@ -117,7 +120,7 @@ These are the values of WinUI, with its half-transparent ones mixed with the bac
 
 `selected_text` is whichever of black and white has the higher contrast. That is at least 4.58 to 1 on every colour. For the standard blue it gives the same as Windows. Windows always takes white in light mode, which is hard to read on yellow.
 
-`line` is new in `Scheme`: how strong the lines between surfaces are. KDE keeps 0.25, so its pictures stay the same. Windows uses 0.06 to 0.08 for such lines, which is too weak between the parts of the ring: in the light mode, one hardly sees it. 0.12 is clearly visible in both modes and still thinner than KDE's. This was judged by pictures of 0.06, 0.12, 0.18 and 0.25; the owner has not seen them yet.
+`line` is new in `Scheme`: how strong the lines between surfaces are. KDE keeps 0.25, so its pictures stay the same. Windows uses 0.06 to 0.08 for such lines, which is too weak between the parts of the ring: in the light mode, one hardly sees it. 0.12 is clearly visible in both modes and still thinner than KDE's. This was judged by pictures of 0.06, 0.12, 0.18 and 0.25. The owner has seen the look with 0.12 and decided to keep it.
 
 With a contrast theme (`SPI_GETHIGHCONTRAST`), the scheme comes from `GetSysColor` instead: `COLOR_WINDOW`, `COLOR_WINDOWTEXT`, `COLOR_BTNFACE`, `COLOR_BTNTEXT`, `COLOR_GRAYTEXT`, `COLOR_HIGHLIGHT` and `COLOR_HIGHLIGHTTEXT`, with `line` 1.
 
@@ -176,7 +179,7 @@ These are all 25 names in `config/default.toml`, `presets` and `layouts`. All fi
 
 **Built into the program.** `odial-display` for Windows contains them with `include_str!`, 27 kB. The first plan was a folder beside the programs. Built in, there is nothing to install or to protect, `cargo run` and tests have them, and a name cannot lead out of a folder.
 
-In a configuration the icon is a file name such as `zoom-in.svg`. `Painter::icon` asks the platform for the content. On Windows, a text with only one normal path component is a name and is only looked up in the set. Anything else is a path. There, the opened file must be of the type `FILE_TYPE_DISK` (`GetFileType`) before it is read, because the check on Linux, `is_file()`, lets a pipe through, and reading that may never end. The limit of 64 KiB stays.
+In a configuration the icon is a file name such as `zoom-in.svg`. `Painter::icon` asks the platform for the content. On Windows, a text with only one normal path component is a name and is only looked up in the set. Anything else is a path, and has to be on a drive of this computer. Paths to other computers and network drives (`GetDriveTypeW`) are not opened: Windows tries for 21 seconds to reach a computer that does not answer, and the dial would stay on the screen meanwhile, take clicks, and not even react to "off". The opened file must also be of the type `FILE_TYPE_DISK` (`GetFileType`) before it is read, because the check on Linux, `is_file()`, lets a pipe through, and reading that may never end. The limit of 64 KiB stays.
 
 `presets::shortcuts` and `presets::group` write the short name on Windows and the path of Breeze on Linux.
 
@@ -186,7 +189,9 @@ The licence stays beside the icons and not in `LICENSES`. All files there go int
 
 On both systems: scale, colours, styles and names of the icons. On Windows also places in pixels, fonts and icons, and `display/tests/window.rs` with the real windows. It asks Windows with `WindowFromPoint`, `GetForegroundWindow` and `GetWindowLongPtrW`, so it needs no mouse.
 
-These windows are on a desktop of their own, which nobody sees (`CreateDesktopW` and `SetThreadDesktop`). On the visible one, the tests failed as soon as the computer was locked, and they would disturb whoever uses it. Only the last test shows the dial on the visible desktop for a moment, and says that it was skipped if nobody is there. Whether GitHub's Windows computers can make a desktop is not known. If not, the test says that it was skipped and runs on the laptop.
+These windows are on a desktop of their own, which nobody sees (`CreateDesktopW` and `SetThreadDesktop`). On the visible one, the tests failed as soon as the computer was locked, and they would disturb whoever uses it. The mouse of the user is never moved, and nothing is pressed. Some tests post messages to their own disc, which is enough to see who has the mouse. Others give the events to `Overlay` directly, with places of a mouse that does not exist. `Surroundings` is what `Overlay` asks Windows about: the colours, the active screen, and the size of a screen. The tests change these and send the messages that Windows would send.
+
+Only the last test shows the dial on the visible desktop for a moment, and says that it was skipped if nobody is there. Whether GitHub's Windows computers can make a desktop is not known. If not, the test says that it was skipped and runs on the laptop.
 
 `display/examples/views.rs` shows a menu, a selected part, a value and a pressed centre one after the other. It is for trying the mouse, without a touchpad. `display/examples/pictures.rs` writes the look into files, also in the modes that Windows does not have at the moment.
 
@@ -195,5 +200,6 @@ These windows are on a desktop of their own, which nobody sees (`CreateDesktopW`
 - [Something is above the dial: the Start menu, a program that has the whole screen for itself (exclusive mode), or another topmost window that appears later] → Windows does not allow more for an ordinary program. The dial goes on top each time it appears.
 - [The dial is missing on another virtual desktop] → Windows without an entry in the taskbar should be on all of them. Task 5.6 checks that.
 - [While the pointer is on the dial, scrolling reaches the dial and not the window below] → As on Linux today. Changing it is a change of its own for both systems.
+- [An icon is on this computer and still slow: a link to another computer, or a file that is only in the cloud] → The dial waits for it, as on Linux with a network folder. It only affects who has chosen such an icon.
 - [`UISettings` and DirectWrite need much memory] → They do not, see "Measured there".
 - [An icon of Fluent does not say what the Breeze icon says] → The owner sees all of them in a picture.
