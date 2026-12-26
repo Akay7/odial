@@ -87,32 +87,32 @@ fn change(from: u8, steps: &[i32]) -> Vec<u8> {
 }
 
 #[test]
-fn a_step_is_five_percent() {
-    assert_eq!(change(50, &[1]), [55]);
-    assert_eq!(change(50, &[-1]), [45]);
-    assert_eq!(change(47, &[1]), [52]);
+fn a_step_is_two_percent_like_one_of_the_volume() {
+    assert_eq!(change(50, &[1]), [52]);
+    assert_eq!(change(50, &[-1]), [48]);
+    assert_eq!(change(47, &[1]), [49]);
 }
 
 #[test]
 fn it_stays_between_nothing_and_all() {
-    assert_eq!(change(98, &[1]), [100]);
-    assert_eq!(change(3, &[-1]), [0]);
+    assert_eq!(change(99, &[1]), [100]);
+    assert_eq!(change(1, &[-1]), [0]);
     assert_eq!(change(100, &[1]), NOTHING, "there is nothing to change");
     assert_eq!(change(0, &[-1]), NOTHING);
-    assert_eq!(change(95, &[1, 1, 1, -1]), NOTHING, "back where it was");
-    assert_eq!(change(90, &[1, 1, 1, -1]), [95], "turning back works at once at the end");
+    assert_eq!(change(98, &[1, 1, 1, -1]), NOTHING, "back where it was");
+    assert_eq!(change(97, &[1, 1, 1, -1]), [98], "turning back works at once at the end");
 }
 
 #[test]
 fn steps_that_wait_are_one_change() {
-    assert_eq!(change(20, &[1; 10]), [70]);
+    assert_eq!(change(20, &[1; 10]), [40]);
 }
 
 /// The screen may still be on its way.
 #[test]
 fn it_goes_on_from_its_own_value_during_a_rotation() {
     let (mut screen, mut level, start) = (Simulated::at(50), Level::default(), Instant::now());
-    for (step, expected) in [55, 60, 65].into_iter().enumerate() {
+    for (step, expected) in [52, 54, 56].into_iter().enumerate() {
         let now = start + Duration::from_millis(900) * step as u32;
         level.change(&[1], now, &mut screen).unwrap();
         assert_eq!(screen.sets().last(), Some(&expected));
@@ -127,7 +127,7 @@ fn after_a_pause_it_asks_again() {
     // By the user, for example
     screen.0.lock().unwrap().percent = 20;
     level.change(&[1], start + Duration::from_secs(1), &mut screen).unwrap();
-    assert_eq!(screen.sets(), [55, 25]);
+    assert_eq!(screen.sets(), [52, 22]);
 }
 
 #[test]
@@ -136,9 +136,9 @@ fn after_a_failure_it_asks_again() {
     level.change(&[1], now, &mut screen).unwrap();
     screen.0.lock().unwrap().failures = 1;
     assert!(level.change(&[1], now, &mut screen).is_err());
-    screen.0.lock().unwrap().percent = 55;
+    screen.0.lock().unwrap().percent = 52;
     level.change(&[1], now, &mut screen).unwrap();
-    assert_eq!(screen.sets(), [55, 60]);
+    assert_eq!(screen.sets(), [52, 54]);
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn many_quick_steps_end_at_the_right_value_without_waiting_for_the_screen() {
     });
     run(move || follow(steps, move || Ok(connected.clone())));
     let sets = screen.sets();
-    assert_eq!(sets.last(), Some(&75));
+    assert_eq!(sets.last(), Some(&30));
     assert!(sets.len() < 10, "{sets:?}");
 }
 
@@ -193,7 +193,7 @@ fn without_a_screen_the_log_says_why_once_and_it_is_tried_again() {
     run(move || tracing::subscriber::with_default(subscriber, || follow(steps, connect)));
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert_eq!(log.matches("no such screen").count(), 1, "{log}");
-    assert_eq!(screen.sets(), [55]);
+    assert_eq!(screen.sets(), [52]);
 }
 
 /// Windows itself has no texts for them.

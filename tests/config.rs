@@ -52,13 +52,17 @@ fn the_shipped_file_equals_the_built_in_defaults() {
 }
 
 #[test]
-fn the_defaults_of_both_systems_only_differ_in_commands_and_looks() {
+fn the_defaults_of_both_systems_only_differ_in_commands_looks_and_the_size_of_steps() {
     let common = |text| {
         let mut config = parse(text);
         config.display.style = Style::DESKTOP;
         for function in &mut config.default.functions {
             function.icon = None;
-            function.value = function.value.take().map(|_| "a command".into());
+            if function.value.take().is_some() {
+                function.value = Some("a command".into());
+                // A step of the volume is 5 % in KDE, but 2 % in Windows.
+                function.threshold = None;
+            }
         }
         config
     };

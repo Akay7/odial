@@ -21,8 +21,8 @@ use windows::core::{BSTR, HRESULT, IUnknown, PCWSTR, Param, w};
 
 use super::com::Com;
 
-/// In percentage points
-const STEP: i32 = 5;
+/// In percentage points, the same as Windows has for the volume.
+const STEP: i32 = 2;
 /// After this time without steps, somebody else may have changed the brightness.
 const PAUSE: Duration = Duration::from_secs(1);
 /// Far more than an answer takes, in milliseconds.

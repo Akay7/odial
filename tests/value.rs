@@ -34,6 +34,29 @@ fn a_value_is_a_number_or_there_is_a_reason() {
     }
 }
 
+/// Such a command needs no other program: odial answers it itself, which is much faster.
+#[cfg(target_os = "windows")]
+#[test]
+fn odial_knows_the_commands_that_ask_for_its_own_values() {
+    use odial::windows::value::Quantity::{self, Brightness, Volume};
+
+    let asked = Quantity::asked_by;
+    assert_eq!(asked("odial --value volume"), Some(Volume));
+    assert_eq!(asked("  odial  --value\tbrightness "), Some(Brightness));
+    for other in [
+        "",
+        "odial",
+        "odial --value",
+        "odial --value temperature",
+        "odial --value volume & echo 1",
+        "odial --value volume --check",
+        "echo odial --value volume",
+        r"C:\odial.exe --value volume",
+    ] {
+        assert_eq!(asked(other), None, "{other}");
+    }
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn an_unknown_value_is_a_mistake_of_the_user() {

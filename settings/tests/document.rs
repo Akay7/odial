@@ -172,7 +172,7 @@ fn changing_the_normal_menu_starts_from_the_built_in_one() {
     let built_in = &Config::parse("").unwrap().default.functions[2];
     assert!(brightness.value.is_some());
     assert_eq!((&brightness.value, &brightness.icon), (&built_in.value, &built_in.icon));
-    assert_eq!(brightness.threshold, Some(45.0));
+    assert_eq!(brightness.threshold, built_in.threshold);
 }
 
 #[test]

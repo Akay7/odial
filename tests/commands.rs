@@ -198,6 +198,7 @@ mod windows_only {
     use std::sync::mpsc;
 
     use odial::windows::output::{shell, shell_beside};
+    use odial::windows::value::Quantity;
     use tempfile::TempDir;
     use tokio::runtime::Builder;
     use tokio::task::spawn_blocking;
@@ -229,6 +230,26 @@ mod windows_only {
         let path = output(shell_beside(Some(&folder), "echo %PATH%")).await;
         assert!(path.ends_with(&env::var("PATH").unwrap()), "{path}");
         assert!(output(shell("echo %PATH%")).await.contains(&env::var("PATH").unwrap()));
+    }
+
+    /// There is no odial beside this test, so `cmd` would not find one.
+    #[tokio::test]
+    async fn own_values_are_read_without_another_program() {
+        for (command, quantity) in [
+            ("odial --value volume", Quantity::Volume),
+            ("odial --value brightness", Quantity::Brightness),
+        ] {
+            let expected = quantity.read().map(|percent| percent.to_string());
+            match (read(command, PATIENCE).await, expected) {
+                // The user may be changing it.
+                (Ok(output), Ok(percent)) if text(&output.stdout) != percent => {
+                    assert!(text(&output.stdout).parse::<u8>().is_ok_and(|percent| percent <= 100));
+                }
+                (Ok(output), Ok(_)) => assert!(output.status.success()),
+                // A computer of GitHub has neither.
+                (result, expected) => assert!(result.is_err() && expected.is_err(), "{result:?}"),
+            }
+        }
     }
 
     /// `cmd` looks for programs first where it was started.

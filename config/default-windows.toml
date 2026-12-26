@@ -53,7 +53,7 @@ counterclockwise = { scroll = -1 } # down
 [[default.function]]
 title = "Volume"
 icon = "audio-volume-medium-symbolic.svg"
-threshold = 30
+threshold = 10
 clockwise = { keys = ["KEY_VOLUMEUP"] }
 counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
 value = "odial --value volume"
@@ -62,7 +62,7 @@ unit = "%"
 [[default.function]]
 title = "Brightness"
 icon = "brightness-high.svg"
-threshold = 45
+threshold = 10
 clockwise = { keys = ["KEY_BRIGHTNESSUP"] }     # of the built-in screen
 counterclockwise = { keys = ["KEY_BRIGHTNESSDOWN"] }
 value = "odial --value brightness"

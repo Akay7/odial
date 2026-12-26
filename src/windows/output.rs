@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use std::{env, io, process};
 
@@ -29,6 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 
 use super::brightness::Brightness;
 use super::keys;
+use super::value::Quantity;
 use crate::config::{Action, Config, Key};
 use crate::output::{keys_used, run_command};
 
@@ -167,6 +168,11 @@ pub fn text(written: &[u8]) -> String {
 /// Runs a shell command and waits for its end, but not longer than `limit`: then it is ended
 /// with everything that it has started, and the error is `TimedOut`.
 pub async fn read(command: &str, limit: Duration) -> io::Result<process::Output> {
+    if let Some(quantity) = Quantity::asked_by(command) {
+        let percent = timeout(limit, spawn_blocking(move || quantity.read())).await???;
+        let stdout = percent.to_string().into();
+        return Ok(process::Output { status: ExitStatus::default(), stdout, stderr: Vec::new() });
+    }
     let command = command.to_owned();
     // The dial has only one thread, and would stand still for most of the time that this takes.
     let (child, mut job) = spawn_blocking(move || start(&command)).await??;

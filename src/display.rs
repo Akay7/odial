@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep_until};
 use tracing::debug;
 
 use crate::config::{Function, Profile};
@@ -53,6 +54,7 @@ pub async fn feed(
     while let Some(update) = updates.recv().await {
         screen.apply(update);
         loop {
+            let start = Instant::now();
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
             }
@@ -64,7 +66,8 @@ pub async fn feed(
                     Ok(())
                 }
             };
-            tokio::time::sleep(PACE).await;
+            // Reading a value counts, too.
+            sleep_until(start + PACE).await;
             match result {
                 // The display is behind. Try again, with what is true by then.
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
