@@ -36,13 +36,16 @@ Only looked at, nothing was changed.
 - Uninstalling never closes programs. Its status comes shortly before the last file is gone.
 - Setup asks Windows' Restart Manager to close programs. That does not work for programs in the session of another account.
 
+### Seen on GitHub
+
+- GitHub's computers (`windows-2025`, on 26 December 2026) have no prompt for an administrator: everything there runs with these rights, in a session with a desktop. Programs with a window start there, also as another user, so the display and the settings window are part of the check. odial refusing an administrator's rights cannot be seen there, only on a laptop.
+- `odial.iss` did everything there that the parts of decision 8 check. Seven Setups that lacked one thing each were noticed by the part for it.
+
 ### Not known yet
 
 | Question | What it decides | Found out by |
 |---|---|---|
 | Does `AsusDial.exe` still react to the dial without its service? Do both programs come back when it starts, or only at the next sign-in? | What uninstalling says. The README says "sign out and in again" for the second case | Task 4.1 |
-| Does everything in `odial.iss` work? It compiles without a warning, and nothing of it has ever run | Decisions 5 and 6 | Tasks 3.3 to 3.7, 4.2 and 4.3 |
-| Can GitHub's computers start programs with a window as another user? Do they elevate with the prompt, or have none? | Decision 8: whether the display is part of the check, and whether it sees odial refuse an administrator's rights | Task 3.3 |
 | Does the settings window ask its question when `taskkill` closes it, also if it is minimised? | Decision 5 | Task 3.6 |
 | Under what name do the startup apps show odial, and does Windows ask an administrator before switching it off? | The README | Task 3.8 |
 
