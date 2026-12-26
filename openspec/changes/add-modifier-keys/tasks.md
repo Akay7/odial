@@ -1,0 +1,40 @@
+# Tasks
+
+Each group begins with tests that fail.
+
+## 1. Configuration
+
+- [ ] 1.1 Tests in `tests/config.rs`: `modifier` with its three words, in a group, refused at a group, without rotation, twice in one menu and its groups, accepted in two menus; no built-in function has one; `quick` of an application with and without the key
+- [ ] 1.2 Tests in `tests/versions.rs`: an unknown word is skipped and named, and the function stays. `tests/configs/current.toml` has the setting, the files of earlier versions stay as they are
+- [ ] 1.3 `Modifier`, `Function::modifier` and `Profile::quick` in `src/config.rs`, and the word in `src/skip.rs`
+
+## 2. The dial
+
+- [ ] 2.1 Tests in `tests/dial.rs` for each scenario of `dial-gestures` in this change, and for: hiding while the key is held, another profile while the key is in use, another finger, switching off, holding the centre
+- [ ] 2.2 The held key in `src/dial.rs`, without I/O
+- [ ] 2.3 Tests in `tests/display.rs`: a function for a key is shown like an open one, also from the default profile, with its value; then the menu again. Then `src/display.rs`
+
+## 3. Held keys
+
+- [ ] 3.1 Tests for what both systems share: exactly one key, and a change that has to last
+- [ ] 3.2 Tests in `tests/daemon.rs`: the keys are asked for before touches, not at all without a function for them, again after a reload, and a release without a touch brings the menu back. Then `src/daemon.rs`
+- [ ] 3.3 Linux: `src/linux/modifiers.rs`, with a test against a small Wayland server of its own (version 5, version 1, no such protocol, server gone and back). Add the crates, and check `packaging` for licences and requirements
+- [ ] 3.4 Windows: `src/windows/modifiers.rs`, with tests that press no keys
+- [ ] 3.5 `Output` on Windows leaves out keys that are held, tested with the events that it would send
+
+## 4. Settings window
+
+- [ ] 4.1 Tests in `settings/tests/document.rs` for each scenario of `settings-window` in this change, and in `settings/tests/window.rs` for the row, the list and the refusal
+- [ ] 4.2 The row in the dialog, the key in the list, and `Document`, in the looks of both systems. Look at the pages that `cargo run -p odial-settings --example pages` draws
+
+## 5. Documentation and the virtual machine
+
+- [ ] 5.1 README, `config/default.toml` and `config/default-windows.toml` (as a comment), and docs/features.md: row 47, and the line about modifier keys under "Later" goes
+- [ ] 5.2 A test in `tests/vm/inside/tests.py`: with a simulated keyboard, Shift and turning use the function for Shift, and letting go brings the menu back
+
+## 6. Checks and review
+
+- [ ] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
+- [ ] 6.2 The same on Linux, and `tests/vm/run.sh`
+- [ ] 6.3 On the PX13 with Windows, with the owner: Shift and turning from the menu, from an open function and with the dial closed; Ctrl with undo; typing capital letters shows nothing
+- [ ] 6.4 Independent review done and findings resolved
