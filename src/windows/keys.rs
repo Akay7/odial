@@ -174,18 +174,21 @@ pub struct Shortcut {
     pub presses: Vec<INPUT>,
     /// Releases them in reverse.
     pub releases: Vec<INPUT>,
-    /// Steps of the brightness, up or down.
+    /// Steps of the brightness, up or down. If a key means one, no key at all is pressed: without
+    /// it, Win and Alt would open a menu.
     pub brightness: i32,
 }
 
 /// Nothing if Windows does not have one of the keys. Then none of them may be pressed.
 pub fn shortcut(keys: &[Key]) -> Option<Shortcut> {
     let matches: Vec<_> = keys.iter().map(|key| Match::of(*key)).collect::<Option<_>>()?;
-    let steps = |step: &Match| if let Match::Brightness(steps) = step { *steps } else { 0 };
+    let step = |key: &Match| if let Match::Brightness(step) = key { Some(*step) } else { None };
+    let steps: Vec<_> = matches.iter().filter_map(step).collect();
+    let pressed = if steps.is_empty() { &matches[..] } else { &[] };
     Some(Shortcut {
-        presses: matches.iter().filter_map(|key| key.input(true)).collect(),
-        releases: matches.iter().rev().filter_map(|key| key.input(false)).collect(),
-        brightness: matches.iter().map(steps).sum(),
+        presses: pressed.iter().filter_map(|key| key.input(true)).collect(),
+        releases: pressed.iter().rev().filter_map(|key| key.input(false)).collect(),
+        brightness: steps.iter().sum(),
     })
 }
 

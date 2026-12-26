@@ -1,15 +1,27 @@
 //! Commands of the user, which run in the shell of the system: `sh` or `cmd`.
 
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use std::{env, fs};
 
 use odial::output::run_command;
-use odial::platform::output::read;
+use odial::platform::output::{read, text};
+use tokio::process::Command;
 
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Tells tests that another one starts where to write. Without it they do nothing.
+const REPORT: &str = "ODIAL_TEST_REPORT";
+
+/// This program with one of these tests, and with `REPORT`. It ends with what this returns.
+fn test(name: &str, report: &Path) -> Command {
+    let mut test = Command::new(env::current_exe().unwrap());
+    test.args(["--exact", name]).env(REPORT, report).stdout(Stdio::null()).kill_on_drop(true);
+    test
+}
 
 /// The one for this system.
 fn either<T>(linux: T, windows: T) -> T {
@@ -94,13 +106,21 @@ async fn commands_that_fail_or_cannot_start_are_logged() {
 async fn commands_cannot_read_the_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("end");
+    // An input that stays open, like that of a terminal. The one of this test may be empty.
+    let _test = test("with_an_open_input", &file).stdin(Stdio::piped()).spawn().unwrap();
+    wait_for(&file, "end").await;
+}
+
+#[tokio::test]
+async fn with_an_open_input() {
+    let Some(file) = env::var_os(REPORT) else { return };
     // Both read until the end of their input.
-    let end = file.display();
+    let end = Path::new(&file).display();
     run_command(&either(
         format!("cat; echo end > '{end}'"),
         format!("findstr x & echo end> \"{end}\""),
     ));
-    wait_for(&file, "end").await;
+    wait_for(Path::new(&file), "end").await;
 }
 
 // Values
@@ -118,6 +138,31 @@ async fn a_failure_is_no_error_but_has_its_status() {
     let output = read(command, PATIENCE).await.unwrap();
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "45", "without the errors");
+}
+
+#[tokio::test]
+async fn more_than_plain_letters_are_understood() {
+    let output = read("echo 20 °C", PATIENCE).await.unwrap();
+    assert_eq!(text(&output.stdout).trim(), "20 °C");
+    assert_eq!(text("20 °C, ж".as_bytes()), "20 °C, ж", "many programs write UTF-8 everywhere");
+}
+
+/// Such as a program that a value command starts if it does not run yet.
+#[tokio::test]
+async fn what_a_command_leaves_behind_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = slow_script(dir.path());
+    // It must not keep the output open, or it counts as the command itself. On Windows `start`
+    // passes it on, even with `>nul`.
+    let hidden = "powershell -NoProfile -Command Start-Process -WindowStyle Hidden";
+    let command = either(
+        format!("{script} > /dev/null & echo 45"),
+        format!("{hidden} '{}'& echo 45", script.trim_matches('"')),
+    );
+    let output = read(&command, PATIENCE).await.unwrap();
+    assert_eq!(text(&output.stdout).trim(), "45");
+    assert!(!dir.path().join("late").exists(), "it was waited for");
+    wait_for(&dir.path().join("late"), "late").await;
 }
 
 #[tokio::test]
@@ -150,21 +195,19 @@ async fn a_slow_command_is_stopped_with_everything_that_it_started() {
 /// What only `cmd` does.
 #[cfg(target_os = "windows")]
 mod windows_only {
-    use std::env;
     use std::path::PathBuf;
-    use std::process::Stdio;
+    use std::sync::mpsc;
 
     use odial::windows::output::{shell, shell_beside};
     use tempfile::TempDir;
+    use tokio::runtime::Builder;
+    use tokio::task::spawn_blocking;
     use windows::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 
     use super::*;
 
-    /// Tells `inside_a_command` where to write.
-    const REPORT: &str = "ODIAL_TEST_REPORT";
-
-    async fn output(mut command: tokio::process::Command) -> String {
+    async fn output(mut command: Command) -> String {
         let output = command.stdin(Stdio::null()).output().await.unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -187,6 +230,27 @@ mod windows_only {
         let path = output(shell_beside(Some(&folder), "echo %PATH%")).await;
         assert!(path.ends_with(&env::var("PATH").unwrap()), "{path}");
         assert!(output(shell("echo %PATH%")).await.contains(&env::var("PATH").unwrap()));
+    }
+
+    /// `cmd` looks for programs first where it was started.
+    #[tokio::test]
+    async fn a_program_in_the_folder_of_the_user_does_not_take_its_place() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join("odial.cmd"), "@echo the wrong one\r\n").unwrap();
+        let report = home.path().join("report");
+        let mut test = test("windows_only::with_another_odial", &report);
+        // Some terminals have this variable, which would hide a mistake.
+        test.env("USERPROFILE", home.path()).env_remove("NoDefaultCurrentDirectoryInExePath");
+        assert!(test.status().await.unwrap().success());
+        let expected = concat!("odial ", env!("CARGO_PKG_VERSION"));
+        assert_eq!(fs::read_to_string(report).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn with_another_odial() {
+        let Some(report) = env::var_os(REPORT) else { return };
+        let (_directory, folder) = installed();
+        fs::write(report, output(shell_beside(Some(&folder), "odial --version")).await).unwrap();
     }
 
     #[tokio::test]
@@ -221,7 +285,27 @@ mod windows_only {
         wait_for(&report, "its own console, not visible").await;
     }
 
-    /// Does nothing unless started by `no_console_is_shown`.
+    /// It takes too long for the only thread of the dial.
+    #[test]
+    fn a_value_command_is_started_on_another_thread() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("started");
+        let command = format!("echo 45& echo started> \"{}\"", file.display());
+        let runtime = Builder::new_current_thread().enable_all().max_blocking_threads(1).build();
+        runtime.unwrap().block_on(async {
+            let (free, waiting) = mpsc::channel::<()>();
+            // The only thread for what takes long is busy.
+            spawn_blocking(move || waiting.recv());
+            let mut reading = std::pin::pin!(read(&command, PATIENCE));
+            let moment = Duration::from_millis(500);
+            assert!(tokio::time::timeout(moment, &mut reading).await.is_err());
+            assert!(!file.exists(), "the thread of the dial has started it");
+            drop(free);
+            assert_eq!(text(&reading.await.unwrap().stdout).trim(), "45");
+        });
+        assert!(file.exists());
+    }
+
     #[test]
     fn inside_a_command() {
         let Some(report) = env::var_os(REPORT) else { return };
