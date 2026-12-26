@@ -181,11 +181,12 @@ mod windows {
         let ask = async |request| requests::ask(&names, Program::Display, &request).await.unwrap();
         assert_eq!(ask(Request::Reload).await, Answer::Done);
         let start = Instant::now();
-        while !log(&home).contains("margin") {
+        // The last of its messages. The mistake alone is there a moment before.
+        while !log(&home).contains("keeping the old configuration") {
             assert!(start.elapsed() < LIMIT, "{}", log(&home));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(log(&home).contains("keeping the old configuration"), "{}", log(&home));
+        assert!(log(&home).contains("margin"), "{}", log(&home));
         assert_eq!(ask(Request::Stop).await, Answer::Done);
         let output = running.output();
         assert_eq!(output.status.code(), Some(0), "{output:?}");
