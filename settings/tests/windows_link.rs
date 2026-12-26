@@ -4,19 +4,22 @@
 #![cfg(target_os = "windows")]
 
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
-use odial::config::Menu;
+use odial::config::{Active, Config, Menu};
 use odial::preview::Draft;
+use odial::setup::Setup;
+use odial::windows::link::Link;
 use odial::windows::pipe::{Connection, Listener, Names, Program};
 use odial::windows::requests::{Answer, MAX_LENGTH, Request};
 use odial_settings::windows::link::connect_to;
 use odial_settings::windows::service::apply_with;
 use tokio::runtime::Builder;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 const LIMIT: Duration = Duration::from_secs(10);
 /// How long the programs have for the start in the tests that wait for its end.
@@ -168,4 +171,48 @@ fn without_odial_the_window_does_not_wait_for_long() {
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     // A draft is no problem. It may get to an odial that starts later.
     link.drafts.send_replace(Some(Draft { text: None, menu: Menu::Others }));
+}
+
+/// The dial has a change before it is saved. Here, odial itself is at the other end.
+#[test]
+fn odial_previews_a_draft() {
+    let menu = |title: &str| {
+        format!(
+            "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"{title}\"\n\
+             clockwise = {{ scroll = 1 }}\n"
+        )
+    };
+    let setup = Setup::new(Config::parse(&menu("Saved")).unwrap(), (0x2808, 0x0357), true);
+    let (_setups, setups) = watch::channel(Arc::new(setup.unwrap()));
+    let (_windows, windows) = watch::channel(Active::default());
+    let names = names();
+    let (serve, serving) = channel();
+    let (_end, ended) = oneshot::channel::<()>();
+    let served = names.clone();
+    thread::spawn(move || {
+        let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let mut odial = Link::listen(&served).unwrap();
+            serve.send(odial.serve(setups, windows)).unwrap();
+            let _ = ended.await;
+        });
+    });
+    let previews = serving.recv_timeout(LIMIT).unwrap();
+
+    let link = connect_to(names);
+    assert_eq!(link.opened, Some(Menu::Others), "no app was used");
+    let draft = Draft { text: Some(menu("New")), menu: Menu::App(0) };
+    link.drafts.send(Some(draft)).unwrap();
+    let start = Instant::now();
+    loop {
+        let shown = previews.borrow().as_ref().and_then(|preview| {
+            let apps = &preview.config.as_ref()?.apps;
+            Some((preview.menu, apps[0].profile.functions[0].title.clone()))
+        });
+        if shown == Some((Menu::App(0), "New".into())) {
+            break;
+        }
+        assert!(start.elapsed() < LIMIT, "{shown:?}");
+        sleep(Duration::from_millis(5));
+    }
 }

@@ -57,7 +57,7 @@ Shared already: `window` (what the window shows and does), `document`, `file`, `
 
 ### 1. A second set of controls beside Breeze
 
-`Colours` gets a private field with the toolkit, `Breeze` or `Windows`. `Colours::of(scheme)` stays Breeze, `Colours::windows(scheme, line)` is new, where `line` says how strong lines are, see stage 5. Every style function, such as `button` or `switch`, chooses by it; those for Windows are in `settings/src/colours/windows.rs`. `Colours::sizes()` gives what `window.rs` has as numbers today. Both sets compile on both systems.
+`Colours` gets a private field with the toolkit, `Breeze` or `Windows`. `Colours::of(scheme)` stays Breeze, `Colours::windows(scheme)` is new. Every style function, such as `button` or `switch`, chooses by it; those for Windows are in `settings/src/colours/windows.rs`. `Colours::sizes()` gives what `window.rs` has as numbers today. Both sets compile on both systems.
 
 | Size | Breeze, as today | Windows |
 |---|---|---|
@@ -119,7 +119,6 @@ Constants with the same names in `settings/src/linux/words.rs` and `settings/src
 | Where the window is found | in the program menu | in the Start menu |
 | Example of a command | konsole | notepad |
 | Style of the desktop | KDE colours | Windows colours |
-| Default file in `--help` | `~/.config/odial/config.toml` | `%APPDATA%\odial\config.toml` |
 
 The page for the dial already lists `Style::LOOKS` and marks `document.style().look()`. A click on the style that is marked changes nothing, so `kde` stays in a file that is also used on Linux.
 
@@ -177,7 +176,7 @@ In both cases the recording ends, the old shortcut stays, and the bar says: "Win
 
 PrtScn cannot be recorded either: Windows only reports its release, and opens its Snipping Tool.
 
-A low-level keyboard hook during the recording would get all of these keys. It is left out, because virus scanners distrust it, and the owner should decide about that.
+A low-level keyboard hook during the recording would get all of these keys, but virus scanners distrust it. The owner has decided against it: it works as in the app of ASUS, which only records what it sees. The window says what to do instead, and has no button for it.
 
 ### 8. The order of the windows
 
@@ -188,7 +187,7 @@ The settings window sets its place in the order through `window::run` and `SetWi
 
 iced's own `set_level` is not enough: `HWND_NOTOPMOST` puts the window above all ordinary ones, also above the one that the user has just activated.
 
-The dial makes itself topmost each time it appears, and would then cover an active settings window. So after that, if `GetForegroundWindow()` is the settings window, the display puts that one on top again with `HWND_TOPMOST` and `SWP_ASYNCWINDOWPOS`.
+The dial makes itself topmost each time it appears, and would then cover an active settings window. So after that, if `GetForegroundWindow()` is the settings window, the display puts that one on top again with `HWND_TOPMOST` and `SWP_ASYNCWINDOWPOS`. If the user changes to another window in the same moment, the settings can stay on top until they are used the next time.
 
 `odial::windows::settings` finds the window, for the display and for raising: `find()` goes through `EnumWindows` from front to back and takes the first that is visible, has no owner, and whose program (`QueryFullProcessImageNameW`) is `odial-settings.exe` beside the own program, without case. A minimised window is visible for Windows. A helper window of winit is visible, too, but a tool window, so these are left out. It draws nothing, so it may be in `odial`.
 
@@ -196,10 +195,10 @@ The dial makes itself topmost each time it appears, and would then cover an acti
 
 `Opener` in the display opens the window or starts `odial-settings --raise`, as on Linux. Two things differ on Windows:
 
-- **The lock.** On Linux, the new window gets the locked file as its input and so counts as open at once. On Windows that does not work, see above: odial would let the dial hide while the window is still starting. So the display keeps its lock until the window ends. A thread waits for that and then drops the lock. `is_open` asks whether the thread has finished, and then the file as before.
-- **The right to come to the front.** Windows only gives it to the program that got the last input, which is the display with its click. It passes it on to the program it has started with `AllowSetForegroundWindow`. Task 5.3 finds out whether the display has it, because its window takes no focus. If not, `keybd_event` with an unused key is tried, and otherwise the button in the taskbar flashes, which is what Windows does by itself.
+- **The lock.** On Linux, the new window gets the locked file as its input and so counts as open at once. On Windows that does not work, see above: odial would let the dial hide while the window is still starting. So the display keeps its lock until the window ends. A thread waits for that and then drops the lock. `is_open` asks whether the thread has finished, and then the file as before. Both ways are in `platform::started`.
+- **The right to come to the front.** Windows only gives it to the program that got the last input, which is the display with its click. It passes it on with `AllowSetForegroundWindow` before it starts the program, and to all programs until the next click or key (`ASFW_ANY`): for the new program alone, Windows answers "The parameter is incorrect", because that has no window yet. Task 5.3 finds out whether the display has it, because its window takes no focus. If not, `keybd_event` with an unused key is tried, and otherwise the button in the taskbar flashes, which is what Windows does by itself.
 
-The file name gets `env::consts::EXE_SUFFIX`; without it the program beside the display is never found.
+The program is `odial-settings.exe` beside the display. It is not looked for in `PATH`, as on Linux: all programs of odial are in one folder here.
 
 `File::create` of a locked file works, and shared locks by several programs too. `is_settings_open` unlocks before it closes: Windows gives a lock back some time after closing, not at once.
 
@@ -255,7 +254,6 @@ Asking each time the window becomes active needs no timer, and that is when the 
 
 ## Open Questions
 
-For the owner. Neither changes the tasks:
+For the owner. It does not change the tasks:
 
-- Shall shortcuts with the Windows key be recorded with a keyboard hook? That would be a change of its own.
 - Shall Microsoft Edge get a ready-made menu, as Chrome has? It is on every Windows. The spec `settings-window` lists the programs, so it would be a change of its own, too.

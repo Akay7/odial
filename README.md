@@ -222,7 +222,7 @@ A version for Windows 11 on the ProArt PX13 is being built; [docs/features.md](d
   ```
 
   Leave the service `AsusDialPadService` on. It belongs to the touchpad driver, which switches the dial and the light.
-- **Settings:** `odial-settings.exe` opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The file is `%APPDATA%\odial\config.toml`. After changing it yourself, run `odial --reload`. While the dial of ASUS on the screen is on, the window tells you so.
+- **Settings:** a click on the dial on the screen or `odial-settings.exe` opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The file is `%APPDATA%\odial\config.toml`. After changing it yourself, run `odial --reload`. While the dial of ASUS on the screen is on, the window tells you so.
 - **If a menu does not apply:** the window of a few programs belongs to another file than their entry in the Start menu, as with Git Bash. Open the program and type this in PowerShell, which lists the names of all programs with a window:
 
   ```powershell
