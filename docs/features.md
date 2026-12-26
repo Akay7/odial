@@ -48,14 +48,14 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 
 ## Windows 11 on the ProArt PX13
 
-Each stage is a change in `openspec/changes`. 37 to 39 only need 36, so they can be made at the same time.
+Each stage is a change in `openspec/changes`, or in its folder `archive` once it is done. "Done" means built, tested and reviewed. What nobody has tried by hand yet is in [windows-trials.md](windows-trials.md).
 
 | Stage | Feature | What it gives the user | Needs | Status |
 |---|---|---|---|---|
-| 36 | Preparing (`prepare-for-windows`) | Nothing yet: the programs compile on Windows, and `odial --check` works | | in progress |
-| 37 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness. `odial` itself uses them from the next stage on, which knows who is at the screen | 36 | in progress |
-| 38 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 36 | in progress |
-| 39 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, but nothing is drawn yet | 36 | in progress |
+| 36 | Preparing (`prepare-for-windows`) | Nothing by itself: the programs compile on Windows, and `odial --check` works | | done |
+| 37 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness. `odial` itself uses them from the next stage on, which knows who is at the screen | 36 | done |
+| 38 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 36 | done |
+| 39 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, and draws it from the next stage on | 36 | done |
 | 40 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, by default in the colours and with the font of Windows, sharp on every screen, and with icons for the built-in and ready-made functions | 39 | in progress |
 | 41 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu. They open with `odial-settings` or a click on the dial | 38, 39, 40 | in progress |
 | 42 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | in progress |
