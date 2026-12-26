@@ -104,7 +104,7 @@ fn keys_stay_inside_the_centre() {
 }
 
 #[test]
-fn each_key_has_its_title_beside_it() {
+fn each_key_is_after_its_title() {
     let painter = Painter::new();
     let keys = [("Shift", "Volume"), ("Ctrl", "Vertical scrolling"), ("Alt", "V")];
     for (name, look) in looks() {
@@ -122,11 +122,12 @@ fn each_key_has_its_title_beside_it() {
             }
             assert_eq!(lines.len(), count, "{name}");
             for line in &lines {
-                let (key, title) = (&line[0], &line[1]);
+                let (key, title) = (&line[line.len() - 1], &line[0]);
+                let first = &lines[0];
                 assert!((36.0..41.0).contains(&(key.end - key.start)), "{name}: {key:?}");
-                assert!(title.start - key.end < 9.0, "{name}: {title:?} beside {key:?}");
-                assert!((key.start - lines[0][0].start).abs() < 0.5, "{name}: {key:?}");
-                assert!((title.start - lines[0][1].start).abs() < 1.5, "{name}: {title:?}");
+                assert!(title.end < key.start, "{name}: {title:?} before {key:?}");
+                assert!((key.start - first[first.len() - 1].start).abs() < 0.5, "{name}: {key:?}");
+                assert!((title.start - first[0].start).abs() < 1.5, "{name}: {title:?}");
             }
         }
     }
@@ -145,9 +146,28 @@ fn a_key_does_not_move_the_title() {
         };
         let below = change(&menu(Some(1), &[], Some("Alt")), &menu(Some(1), &[], None));
         assert!(below.start > 12.0, "{name}: {below:?} below the title");
-        for (value, title) in [(None, 0.0), (Some("40"), -14.0)] {
-            let above = change(&function(value, Some("Alt")), &function(value, None));
-            assert!(above.end < title - 8.0, "{name}: {above:?} above the title");
+        for (value, end) in [(None, 9.0), (Some("40"), 20.0)] {
+            let below = change(&function(value, Some("Alt")), &function(value, None));
+            assert!(below.start > end, "{name}: {below:?} below the last text");
+        }
+    }
+}
+
+#[test]
+fn a_value_is_in_the_middle_of_the_dial() {
+    let painter = Painter::new();
+    for (name, look) in looks() {
+        let look = without_label(&look);
+        for key in [None, Some("Shift")] {
+            let paint = |value| painter.paint(&function(Some(value), key), &look, 2.0);
+            let places = differences(&paint("40"), &paint(""));
+            let (x, y): (Vec<f64>, Vec<f64>) =
+                places.into_iter().filter(|(x, y)| x.hypot(*y) < 60.0).unzip();
+            for places in [x, y] {
+                let part = &parts(places.into_iter(), 100.0)[0];
+                let off = (part.start + part.end) / 2.0;
+                assert!(off.abs() < 1.0, "{name} with {key:?}: {off} from the middle, {part:?}");
+            }
         }
     }
 }
@@ -193,7 +213,7 @@ fn keys_and_words_can_be_read() {
         // The lowest one, because the centre of some styles gets lighter there.
         let [(words, _), _, _, (row, columns)] = &lines[..] else { panic!("{name}: {lines:?}") };
         check("words above", &picture, -40.0..40.0, words.start - 1.0..words.end);
-        let (key, title) = (&columns[0], &columns[1]);
+        let (title, key) = (&columns[0], &columns[columns.len() - 1]);
         let inside = row.start + 3.0..row.end - 3.0;
         check("a key in the list", &picture, key.start + 4.0..key.end - 4.0, inside.clone());
         check("a title in the list", &picture, title.start - 1.0..title.end, inside);
@@ -202,7 +222,7 @@ fn keys_and_words_can_be_read() {
         check("words below", &picture, -40.0..-4.0, 20.0..32.0);
         check("the key of a selection", &picture, 8.0..34.0, 21.0..30.0);
         let picture = paint(&function(None, Some("HHH")));
-        check("the key that is held", &picture, -14.0..14.0, -26.0..-19.0);
+        check("the key that is held", &picture, -14.0..14.0, 21.0..30.0);
     }
 }
 

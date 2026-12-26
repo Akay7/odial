@@ -1,6 +1,6 @@
 //! The keys in the centre of the dial. They say how to use a function without opening it.
 
-use super::{CENTRE_RADIUS, Ink, Labels, MIDDLE, SIZE, add, hex, shown};
+use super::{CENTRE_RADIUS, Ink, Labels, MIDDLE, SIZE, TITLE_ABOVE, add, hex, shown};
 use crate::look::Look;
 
 // Sizes for a style with a `text_scale` of 1
@@ -21,9 +21,8 @@ const SPACE: f64 = 6.0;
 /// From one line of the list to the next, and from "Hold and turn" to the first one.
 const LINE: f64 = 22.0;
 const HEADING: f64 = 25.0;
-/// From the title to the middle of its key, below a selected function and above a used one.
+/// From the title of a function to the middle of its key below, if there is no value.
 const BELOW: f64 = 25.0;
-const ABOVE: f64 = 21.0;
 
 /// As much as this can be larger in a style with larger texts. More would reach the mark of `dusk`.
 const LARGEST: f64 = 1.15;
@@ -80,12 +79,13 @@ impl<'l> Keys<'l> {
         let widest = 2.0 * (FURTHEST * FURTHEST - half * half).sqrt();
         let beside = (KEY.0 + SPACE) * scale;
         let titles = Titles::fit(&list, keys, widest - beside, smallest, text_width);
-        let left = MIDDLE - (beside + titles.width) / 2.0;
+        let left = MIDDLE - (titles.width + beside) / 2.0;
+        // All keys are one below the other, as in the menus of programs.
+        let key_x = left + titles.width + beside - KEY.0 * scale / 2.0;
         for (index, ((key, _), title)) in keys.iter().zip(&titles.texts).enumerate() {
             let y = first + LINE * scale * index as f64;
-            list.key(svg, key, (left + KEY.0 * scale / 2.0, y));
-            let ink = Titles::ink(&list, titles.size);
-            list.labels().write(svg, title, (left + beside, y), ink);
+            list.labels().write(svg, title, (left, y), Titles::ink(&list, titles.size));
+            list.key(svg, key, (key_x, y));
         }
         (half, half)
     }
@@ -100,11 +100,14 @@ impl<'l> Keys<'l> {
         (0.0, y + KEY.1 * self.scale / 2.0)
     }
 
-    /// Above the title of a function that a held key uses.
-    pub fn held(&self, svg: &mut String, key: &str, title_y: f64) -> (f64, f64) {
-        let y = title_y - ABOVE * self.scale;
-        self.key(svg, key, (MIDDLE, y));
-        (MIDDLE - y + KEY.1 * self.scale / 2.0, 0.0)
+    /// Below the title of a function that a held key uses, and below its value.
+    pub fn held(&self, svg: &mut String, key: &str, has_value: bool) -> (f64, f64) {
+        let half = KEY.1 * self.scale / 2.0;
+        // As far below the value as the title is above it.
+        let end_of_title = TITLE_ABOVE - super::TITLE * self.look.text_scale * 0.35;
+        let y = if has_value { end_of_title + half } else { BELOW * self.scale };
+        self.key(svg, key, (MIDDLE, MIDDLE + y));
+        (0.0, y + half)
     }
 
     /// Like on a keyboard, with its middle there.
@@ -167,7 +170,8 @@ impl Titles {
         let size = (largest * most / widest).clamp(smallest, largest);
         for (title, width) in &mut titles {
             *width *= size / largest;
-            while *width > most && title.len() > 1 {
+            // Not for what is only a rounding error, after they got just as small as needed.
+            while *width > most + 0.1 && title.len() > 1 {
                 let fitting = (title.len() as f64 * most / *width) as usize;
                 let fitting = fitting.clamp(1, title.len() - 1);
                 *title = cut(std::mem::take(title), fitting);
@@ -282,13 +286,14 @@ mod tests {
     fn a_menu_lists_the_keys_in_their_order() {
         for (_, svg) in menu(r#"[["Shift","Volume"],["Alt","A & B"]]"#) {
             let texts = texts(&svg);
-            let expected = ["Hold and turn", "Shift", "Volume", "Alt", "A &amp; B"];
+            let expected = ["Hold and turn", "Volume", "Shift", "A &amp; B", "Alt"];
             assert_eq!(words(&texts), expected);
-            let [above, shift, volume, alt, undo] = &texts[..] else { unreachable!() };
+            let [above, volume, shift, other, alt] = &texts[..] else { unreachable!() };
             assert!(above.y < shift.y && shift.y < alt.y, "{texts:?}");
-            for (key, title) in [(shift, volume), (alt, undo)] {
-                assert!((key.y - title.y).abs() < 0.1 && key.x < title.x, "{texts:?}");
+            for (title, key) in [(volume, shift), (other, alt)] {
+                assert!((key.y - title.y).abs() < 0.1 && title.x < key.x, "{texts:?}");
                 assert_eq!((title.x, title.size), (volume.x, volume.size));
+                assert_eq!((key.x, key.size), (shift.x, shift.size), "one below the other");
             }
         }
     }
@@ -305,11 +310,29 @@ mod tests {
     }
 
     #[test]
-    fn a_function_has_the_key_that_is_held_above() {
-        for (_, svg) in pictures(r#""title":"Volume","value":"40","unit":"%","key":"Alt""#) {
-            let texts = texts(&svg);
-            assert_eq!(words(&texts), ["Volume", "Alt", "40%"]);
-            assert!(texts[1].y + 15.0 < texts[0].y, "{texts:?}");
+    fn a_function_has_the_key_that_is_held_at_the_bottom() {
+        for value in ["", r#""value":"40","unit":"%","#] {
+            for (_, svg) in pictures(&format!(r#""title":"Volume",{value}"key":"Alt""#)) {
+                let mut texts = texts(&svg);
+                texts.sort_by(|one, other| one.y.total_cmp(&other.y));
+                let expected = if value.is_empty() {
+                    vec!["Volume", "Alt"]
+                } else {
+                    vec!["Volume", "40%", "Alt"]
+                };
+                assert_eq!(words(&texts), expected);
+                let [.., last, key] = &texts[..] else { unreachable!() };
+                let height: f64 =
+                    attribute(elements(&svg, "<rect").last().unwrap(), "height").parse().unwrap();
+                let free = key.y - height / 2.0 - (last.y + last.size * 0.35);
+                assert!((9.0..17.0).contains(&free), "{free} between {last:?} and {key:?}");
+                if let [title, value, _] = &texts[..] {
+                    let above = value.y - title.y - (value.size + title.size) * 0.35;
+                    assert!((above - free).abs() < 0.1, "{above} above and {free} below");
+                }
+                let corner = (KEY.0 / 2.0).hypot(key.y + height / 2.0 - MIDDLE);
+                assert!(corner < CENTRE_RADIUS - 6.0, "{corner}");
+            }
         }
     }
 
@@ -324,8 +347,8 @@ mod tests {
             if has_heading {
                 texts.remove(0);
             }
-            assert_eq!([&texts[0], &texts[2], &texts[4]].map(|key| &key.text), KEYS);
-            let titles = [&texts[1], &texts[3], &texts[5]];
+            assert_eq!([&texts[1], &texts[3], &texts[5]].map(|key| &key.text), KEYS);
+            let titles = [&texts[0], &texts[2], &texts[4]];
             assert!(titles[0].text.starts_with("Move to"), "{titles:?}");
             assert!(titles[2].text.starts_with("xxxxxxx"), "{titles:?}");
             assert_eq!(titles[1].text, "Undo");
@@ -358,8 +381,8 @@ mod tests {
     fn titles_get_smaller_before_they_are_shortened() {
         let size = |title: &str| {
             let texts = texts(&menu(&format!(r#"[["Shift","{title}"]]"#))[0].1);
-            assert_eq!(texts[2].text, title);
-            texts[2].size
+            assert_eq!(texts[1].text, title);
+            texts[1].size
         };
         assert!((size("Volume") - TITLE).abs() < 0.1);
         assert!((SMALLEST_TITLE..TITLE - 1.0).contains(&size("Vertical scroll")));
@@ -390,18 +413,23 @@ mod tests {
     fn a_label_behind_keys_has_its_round_corners_in_the_centre() {
         let mut widest = 0.0_f64;
         for letters in 1..30 {
-            for count in 1..=3 {
-                let title = "x".repeat(letters);
+            let title = "x".repeat(letters);
+            let list = |count| {
                 let keys = vec![format!(r#"["Alt","{title}"]"#); count].join(",");
-                for (_, svg) in menu(&format!("[{keys}]")) {
-                    let is_label = |rect: &&str| attribute(rect, "rx") == "13";
-                    let Some(label) = elements(&svg, "<rect").find(is_label) else { continue };
-                    let [x, y] = ["x", "y"].map(|name| {
-                        let start: f64 = attribute(label, name).parse().unwrap();
-                        MIDDLE - start - 13.0
-                    });
-                    widest = widest.max(x.hypot(y) + 13.0);
-                }
+                menu(&format!("[{keys}]"))
+            };
+            let used =
+                |value| pictures(&format!(r#""title":"{title}",{value}"unit":"%","key":"Alt""#));
+            let value = r#""value":"40","#;
+            let no_key = pictures(&format!(r#""title":"{title}",{value}"unit":"%""#));
+            let all = [list(1), list(2), list(3), used(""), used(value), no_key];
+            for (_, svg) in all.into_iter().flatten() {
+                let is_label = |rect: &&str| !rect.split_once('>').unwrap().0.contains("stroke=");
+                let Some(label) = elements(&svg, "<rect").find(is_label) else { continue };
+                let [x, y, height, round] = ["x", "y", "height", "rx"]
+                    .map(|name| attribute(label, name).parse::<f64>().unwrap());
+                let (left, top, bottom) = (MIDDLE - x, MIDDLE - y, y + height - MIDDLE);
+                widest = widest.max((left - round).hypot(top.max(bottom) - round) + round);
             }
         }
         assert!((60.0..CENTRE_RADIUS + 0.5).contains(&widest), "{widest}");
@@ -431,6 +459,6 @@ mod tests {
             r#"{"enabled":true,"titles":[],"icons":[],"selected":null,"keys":[["Alt","x"]]}"#;
         let view = parse(view.as_bytes()).unwrap().view;
         let look = Look::of(Style::Minimal, Size::Normal, || None);
-        assert_eq!(words(&texts(&svg(&view, &look, &[], |_| None))), ["Hold and turn", "Alt", "x"]);
+        assert_eq!(words(&texts(&svg(&view, &look, &[], |_| None))), ["Hold and turn", "x", "Alt"]);
     }
 }

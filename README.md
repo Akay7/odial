@@ -183,7 +183,7 @@ counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
 modifier = "shift"  # or "ctrl" or "alt"
 ```
 
-You need not remember the keys. When the menu opens, the centre of the dial on the screen lists them: "Hold and turn", and for example the key Shift beside Volume. If you go to a function in the menu that has a key, the centre says "or hold" and which one, and while you use a function by its key, that key is above its name.
+You need not remember the keys. When the menu opens, the centre of the dial on the screen lists them: "Hold and turn", and for example Volume with the key Shift. If you go to a function in the menu that has a key, the centre says "or hold" and which one, and while you use a function by its key, that key is at the bottom, below the name and the value.
 
 A key in the menu for all other apps also works in apps with a menu of their own, unless a function there has the same key. While you hold two of the keys, the dial works as without them, and AltGr does not count.
 

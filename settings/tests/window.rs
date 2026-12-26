@@ -2318,7 +2318,7 @@ const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that yo
 
 fn explained(key: &str, title: &str) -> String {
     format!(
-        "Hold {key} and turn to use {title} for a moment. Let {key} go to return to what was open.{}",
+        "To use {title} for a moment, hold {key} and turn. Let {key} go to return to what was open.{}",
         words::KEYS_NEED
     )
 }

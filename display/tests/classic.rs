@@ -1,5 +1,5 @@
 //! The style `classic` is the picture that odial had before there were styles. The files in
-//! `classic/` are what version 0.3.0 made of these views.
+//! `classic/` are what version 0.3.0 made of these views, only that a value is in the middle now.
 
 use std::fs;
 use std::path::Path;

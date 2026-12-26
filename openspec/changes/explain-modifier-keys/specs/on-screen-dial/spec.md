@@ -2,12 +2,19 @@
 
 ## ADDED Requirements
 
+### Requirement: Value in the middle
+The value of an open function SHALL be exactly in the middle of the dial, in every style and size, and the title above it. Nothing else in the centre SHALL move either of them.
+
+#### Scenario: With and without a key
+- **WHEN** the volume is 42 %, once by the menu and once by a held key
+- **THEN** "42%" is in the middle of the dial both times
+
 ### Requirement: Keys in the centre
-The centre of a menu with nothing selected SHALL list the keys that the message names, each with the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key, and above the title of a function that a held key uses SHALL be this key. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre and be readable in every style and size.
+The centre of a menu with nothing selected SHALL list the keys that the message names, each after the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key. While a held key uses a function, this key SHALL be below its title and value. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre and be readable in every style and size.
 
 #### Scenario: One key
 - **WHEN** the menu opens and only Volume has a key, Shift
-- **THEN** the centre shows "Hold and turn" and below it the key Shift beside Volume
+- **THEN** the centre shows "Hold and turn" and below it Volume and after it the key Shift
 
 #### Scenario: A title of two or three words
 - **WHEN** Ctrl has a function with a title that is a little too wide for the centre
@@ -24,6 +31,10 @@ The centre of a menu with nothing selected SHALL list the keys that the message 
 #### Scenario: Selected
 - **WHEN** Volume is selected in the menu and has the key Shift
 - **THEN** the centre shows Volume, and below it "or hold" and the key Shift
+
+#### Scenario: Held
+- **WHEN** Shift is held and changes the volume to 42 %
+- **THEN** the centre shows, from the top to the bottom, Volume, 42% and the key Shift
 
 #### Scenario: No keys
 - **WHEN** a message names no key, such as one of an earlier version of odial
