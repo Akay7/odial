@@ -1,177 +1,297 @@
-#![cfg(target_os = "linux")]
+//! Following one finger. Both trackers have the same rules: the one for the events of the kernel
+//! of Linux, and the one for reports with all contacts.
 
-use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, SynchronizationCode};
-use odial::linux::touch::{PadState, TouchTracker};
+use odial::contacts::{Contact, ContactTracker};
 use odial::touch::{Point, Touch};
 
-const TOUCH: KeyCode = KeyCode::BTN_TOUCH;
-const ONE: KeyCode = KeyCode::BTN_TOOL_FINGER;
-const TWO: KeyCode = KeyCode::BTN_TOOL_DOUBLETAP;
-
-fn key(code: KeyCode, value: i32) -> InputEvent {
-    InputEvent::new(EventType::KEY.0, code.0, value)
-}
-
-fn x(value: i32) -> InputEvent {
-    InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_X.0, value)
-}
-
-fn y(value: i32) -> InputEvent {
-    InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_Y.0, value)
-}
-
-fn finger(id: i32) -> InputEvent {
-    InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_MT_TRACKING_ID.0, id)
-}
+/// Its number and its position. The number stays the same until the finger lifts.
+type Finger = (i32, i32, i32);
 
 fn point(x: i32, y: i32) -> Point {
     Point { x: x.into(), y: y.into() }
 }
 
-struct Pad(TouchTracker);
+fn down(x: i32, y: i32) -> Touch {
+    Touch::Down(point(x, y))
+}
 
-impl Pad {
+/// A touchpad with the tracker that follows it.
+trait Pad: Sized {
+    /// Nobody touches it.
+    fn new() -> Self;
+
+    /// The tracker starts while these fingers are down.
+    fn touched(fingers: &[Finger]) -> Self;
+
+    /// All fingers that are down now.
+    fn frame(&mut self, fingers: &[Finger]) -> Vec<Touch>;
+
+    /// Something is missing, and meanwhile the fingers have become these.
+    fn lose(&mut self, fingers: &[Finger]) -> Vec<Touch>;
+}
+
+struct Contacts(ContactTracker);
+
+impl Pad for Contacts {
     fn new() -> Self {
-        Self(TouchTracker::new(PadState { touched: false, position: point(7, 8) }))
+        let mut pad = Self::touched(&[]);
+        assert_eq!(pad.frame(&[]), []);
+        pad
     }
 
-    fn touched() -> Self {
-        Self(TouchTracker::new(PadState { touched: true, position: point(7, 8) }))
+    fn touched(_fingers: &[Finger]) -> Self {
+        Self(ContactTracker::new())
     }
 
-    fn lose_events(&mut self) -> Option<Touch> {
-        self.0.handle(InputEvent::new(
-            EventType::SYNCHRONIZATION.0,
-            SynchronizationCode::SYN_DROPPED.0,
-            0,
-        ))
+    fn frame(&mut self, fingers: &[Finger]) -> Vec<Touch> {
+        let contact =
+            |&(id, x, y): &Finger| Contact { id: id as u32, position: point(x, y), is_down: true };
+        let contacts: Vec<_> = fingers.iter().map(contact).collect();
+        self.0.follow(&contacts).into_iter().collect()
     }
 
-    fn resync(&mut self, touched: bool, position: Point) {
-        self.0.resync(PadState { touched, position });
-    }
-
-    /// Sends the events followed by the end of the frame.
-    fn frame(&mut self, events: &[InputEvent]) -> Vec<Touch> {
-        let end =
-            InputEvent::new(EventType::SYNCHRONIZATION.0, SynchronizationCode::SYN_REPORT.0, 0);
-        events.iter().chain([&end]).filter_map(|event| self.0.handle(*event)).collect()
-    }
-
-    fn down(&mut self, px: i32, py: i32) -> Vec<Touch> {
-        self.frame(&[finger(1), key(TOUCH, 1), key(ONE, 1), x(px), y(py)])
-    }
-
-    fn lift(&mut self) -> Vec<Touch> {
-        self.frame(&[finger(-1), key(TOUCH, 0), key(ONE, 0)])
+    fn lose(&mut self, _fingers: &[Finger]) -> Vec<Touch> {
+        self.0.lose().into_iter().collect()
     }
 }
 
-#[test]
-fn touch_move_and_lift() {
-    let mut pad = Pad::new();
-    assert_eq!(pad.down(10, 20), [Touch::Down(point(10, 20))]);
-    assert_eq!(pad.frame(&[x(11), y(21)]), [Touch::Move(point(11, 21))]);
-    assert_eq!(pad.frame(&[y(22)]), [Touch::Move(point(11, 22))]);
-    assert_eq!(pad.lift(), [Touch::Up]);
+/// Runs the functions as tests of both trackers.
+macro_rules! for_both {
+    ($($name:ident,)*) => {
+        mod contacts {
+            $(#[test] fn $name() { super::$name::<super::Contacts>(); })*
+        }
+
+        #[cfg(target_os = "linux")]
+        mod events {
+            $(#[test] fn $name() { super::$name::<super::linux::Events>(); })*
+        }
+    };
 }
 
-#[test]
-fn unchanged_coordinates_are_remembered() {
-    let mut pad = Pad::new();
-    assert_eq!(pad.frame(&[key(TOUCH, 1), key(ONE, 1)]), [Touch::Down(point(7, 8))]);
-    pad.lift();
-    pad.down(10, 20);
-    pad.lift();
-    assert_eq!(pad.frame(&[key(TOUCH, 1), key(ONE, 1), x(30)]), [Touch::Down(point(30, 20))]);
+for_both! {
+    touch_move_and_lift,
+    a_resting_finger_reports_nothing,
+    a_second_finger_cancels_until_all_fingers_lift,
+    fingers_landing_together_are_ignored,
+    a_finger_that_stays_after_two_is_ignored_at_once,
+    another_finger_taking_over_in_one_frame_is_not_a_movement,
+    a_finger_still_down_after_a_loss_is_ignored,
+    a_loss_without_a_touch_reports_nothing,
+    a_finger_present_at_startup_is_ignored,
 }
 
-#[test]
-fn a_resting_finger_reports_nothing() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
+fn touch_move_and_lift<P: Pad>() {
+    let mut pad = P::new();
+    assert_eq!(pad.frame(&[(1, 10, 20)]), [down(10, 20)]);
+    assert_eq!(pad.frame(&[(1, 11, 21)]), [Touch::Move(point(11, 21))]);
+    assert_eq!(pad.frame(&[(1, 11, 22)]), [Touch::Move(point(11, 22))]);
+    assert_eq!(pad.frame(&[]), [Touch::Up]);
     assert_eq!(pad.frame(&[]), []);
-    assert_eq!(pad.frame(&[x(10)]), []);
-    pad.frame(&[x(11)]);
+    assert_eq!(pad.frame(&[(2, 30, 20)]), [down(30, 20)]);
+}
+
+fn a_resting_finger_reports_nothing<P: Pad>() {
+    let mut pad = P::new();
+    pad.frame(&[(1, 10, 20)]);
+    assert_eq!(pad.frame(&[(1, 10, 20)]), []);
+    assert_eq!(pad.frame(&[(1, 11, 20)]), [Touch::Move(point(11, 20))]);
+    assert_eq!(pad.frame(&[(1, 11, 20)]), []);
+}
+
+fn a_second_finger_cancels_until_all_fingers_lift<P: Pad>() {
+    let mut pad = P::new();
+    pad.frame(&[(1, 10, 20)]);
+    assert_eq!(pad.frame(&[(1, 12, 20), (2, 500, 600)]), [Touch::Cancel]);
+    assert_eq!(pad.frame(&[(1, 13, 20), (2, 500, 600)]), []);
+    assert_eq!(pad.frame(&[(1, 14, 20)]), []);
+    assert_eq!(pad.frame(&[(1, 15, 20)]), []);
     assert_eq!(pad.frame(&[]), []);
+    assert_eq!(pad.frame(&[(3, 1, 2)]), [down(1, 2)]);
 }
 
-#[test]
-fn a_second_finger_cancels_until_all_fingers_lift() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
-    assert_eq!(pad.frame(&[key(ONE, 0), key(TWO, 1), x(12)]), [Touch::Cancel]);
-    assert_eq!(pad.frame(&[x(13)]), []);
-    assert_eq!(pad.frame(&[key(TWO, 0), key(ONE, 1), x(14)]), []);
-    assert_eq!(pad.frame(&[x(15)]), []);
-    assert_eq!(pad.lift(), []);
-    assert_eq!(pad.down(1, 2), [Touch::Down(point(1, 2))]);
-}
-
-#[test]
-fn fingers_landing_together_are_ignored() {
-    for tool in
-        [TWO, KeyCode::BTN_TOOL_TRIPLETAP, KeyCode::BTN_TOOL_QUADTAP, KeyCode::BTN_TOOL_QUINTTAP]
-    {
-        let mut pad = Pad::new();
-        assert_eq!(pad.frame(&[key(TOUCH, 1), key(tool, 1), x(10), y(20)]), []);
-        assert_eq!(pad.frame(&[key(tool, 0), key(ONE, 1), x(11)]), []);
-        assert_eq!(pad.lift(), []);
+fn fingers_landing_together_are_ignored<P: Pad>() {
+    for count in 2..=5 {
+        let mut pad = P::new();
+        let fingers: Vec<_> = (1..=count).map(|id| (id, 10 * id, 20)).collect();
+        assert_eq!(pad.frame(&fingers), [], "{count} fingers");
+        assert_eq!(pad.frame(&[(1, 11, 20)]), []);
+        assert_eq!(pad.frame(&[]), []);
+        assert_eq!(pad.frame(&[(6, 1, 2)]), [down(1, 2)]);
     }
 }
 
-#[test]
-fn a_finger_that_stays_after_two_is_ignored_at_once() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
-    assert_eq!(pad.frame(&[key(ONE, 0), key(TWO, 1)]), [Touch::Cancel]);
-    assert_eq!(pad.frame(&[key(TWO, 0), key(ONE, 1)]), []);
+fn a_finger_that_stays_after_two_is_ignored_at_once<P: Pad>() {
+    let mut pad = P::new();
+    pad.frame(&[(1, 10, 20)]);
+    assert_eq!(pad.frame(&[(1, 10, 20), (2, 500, 600)]), [Touch::Cancel]);
+    assert_eq!(pad.frame(&[(2, 500, 600)]), []);
 }
 
-#[test]
-fn another_finger_taking_over_in_one_frame_is_not_a_movement() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
-    assert_eq!(pad.frame(&[finger(-1), finger(2), x(900), y(700)]), [Touch::Cancel]);
-    assert_eq!(pad.frame(&[x(901)]), []);
-    pad.lift();
-    assert_eq!(pad.down(1, 2), [Touch::Down(point(1, 2))]);
+fn another_finger_taking_over_in_one_frame_is_not_a_movement<P: Pad>() {
+    let mut pad = P::new();
+    pad.frame(&[(1, 10, 20)]);
+    assert_eq!(pad.frame(&[(2, 900, 700)]), [Touch::Cancel]);
+    assert_eq!(pad.frame(&[(2, 901, 700)]), []);
+    pad.frame(&[]);
+    assert_eq!(pad.frame(&[(3, 1, 2)]), [down(1, 2)]);
 }
 
-#[test]
-fn losing_events_cancels_the_touch() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
-    assert!(!pad.0.lost_events());
-    assert_eq!(pad.lose_events(), Some(Touch::Cancel));
-    assert!(pad.0.lost_events());
-    assert_eq!(pad.down(50, 60), [], "events are not trusted before the state is re-read");
-    pad.resync(false, point(90, 91));
-    assert!(!pad.0.lost_events());
-    assert_eq!(pad.frame(&[key(TOUCH, 1), key(ONE, 1)]), [Touch::Down(point(90, 91))]);
+fn a_finger_still_down_after_a_loss_is_ignored<P: Pad>() {
+    let mut pad = P::new();
+    pad.frame(&[(1, 10, 20)]);
+    assert_eq!(pad.lose(&[(1, 90, 91)]), [Touch::Cancel]);
+    assert_eq!(pad.frame(&[(1, 92, 91)]), []);
+    assert_eq!(pad.frame(&[]), []);
+    assert_eq!(pad.frame(&[(2, 1, 2)]), [down(1, 2)]);
 }
 
-#[test]
-fn a_finger_still_down_after_losing_events_is_ignored() {
-    let mut pad = Pad::new();
-    pad.down(10, 20);
-    pad.lose_events();
-    pad.resync(true, point(90, 91));
-    assert_eq!(pad.frame(&[x(92)]), []);
-    assert_eq!(pad.lift(), []);
-    assert_eq!(pad.down(1, 2), [Touch::Down(point(1, 2))]);
+fn a_loss_without_a_touch_reports_nothing<P: Pad>() {
+    let mut pad = P::new();
+    assert_eq!(pad.lose(&[]), []);
+    assert_eq!(pad.frame(&[]), []);
+    assert_eq!(pad.frame(&[(1, 1, 2)]), [down(1, 2)]);
 }
 
-#[test]
-fn losing_events_without_a_touch_reports_nothing() {
-    let mut pad = Pad::new();
-    assert_eq!(pad.lose_events(), None);
+fn a_finger_present_at_startup_is_ignored<P: Pad>() {
+    let mut pad = P::touched(&[(1, 7, 8)]);
+    assert_eq!(pad.frame(&[(1, 50, 60)]), []);
+    assert_eq!(pad.frame(&[]), []);
+    assert_eq!(pad.frame(&[(2, 51, 61)]), [down(51, 61)]);
 }
 
-#[test]
-fn a_finger_present_at_startup_is_ignored() {
-    let mut pad = Pad::touched();
-    assert_eq!(pad.frame(&[x(50), y(60)]), []);
-    assert_eq!(pad.lift(), []);
-    assert_eq!(pad.down(51, 61), [Touch::Down(point(51, 61))]);
+/// What only the events of the kernel have.
+#[cfg(target_os = "linux")]
+mod linux {
+    use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, SynchronizationCode};
+    use odial::linux::touch::{PadState, TouchTracker};
+    use odial::touch::{Point, Touch};
+
+    use super::{Finger, Pad, point};
+
+    const TOUCH: KeyCode = KeyCode::BTN_TOUCH;
+    const ONE: KeyCode = KeyCode::BTN_TOOL_FINGER;
+    /// Which one is on tells the number of fingers.
+    const TOOLS: [KeyCode; 5] = [
+        ONE,
+        KeyCode::BTN_TOOL_DOUBLETAP,
+        KeyCode::BTN_TOOL_TRIPLETAP,
+        KeyCode::BTN_TOOL_QUADTAP,
+        KeyCode::BTN_TOOL_QUINTTAP,
+    ];
+
+    fn key(code: KeyCode, value: i32) -> InputEvent {
+        InputEvent::new(EventType::KEY.0, code.0, value)
+    }
+
+    fn x(value: i32) -> InputEvent {
+        InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_X.0, value)
+    }
+
+    fn y(value: i32) -> InputEvent {
+        InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_Y.0, value)
+    }
+
+    fn finger(id: i32) -> InputEvent {
+        InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_MT_TRACKING_ID.0, id)
+    }
+
+    /// Sends the events that the kernel would: only what has changed.
+    pub struct Events {
+        tracker: TouchTracker,
+        fingers: Vec<Finger>,
+    }
+
+    impl Events {
+        /// Sends the events followed by the end of the frame.
+        fn send(&mut self, events: &[InputEvent]) -> Vec<Touch> {
+            let end =
+                InputEvent::new(EventType::SYNCHRONIZATION.0, SynchronizationCode::SYN_REPORT.0, 0);
+            events.iter().chain([&end]).filter_map(|event| self.tracker.handle(*event)).collect()
+        }
+
+        fn lose_events(&mut self) -> Option<Touch> {
+            self.tracker.handle(InputEvent::new(
+                EventType::SYNCHRONIZATION.0,
+                SynchronizationCode::SYN_DROPPED.0,
+                0,
+            ))
+        }
+
+        fn resync(&mut self, touched: bool, position: Point) {
+            self.tracker.resync(PadState { touched, position });
+        }
+    }
+
+    impl Pad for Events {
+        fn new() -> Self {
+            Self::touched(&[])
+        }
+
+        fn touched(fingers: &[Finger]) -> Self {
+            let position = fingers.first().map_or(point(7, 8), |&(_, x, y)| point(x, y));
+            let pad = PadState { touched: !fingers.is_empty(), position };
+            Self { tracker: TouchTracker::new(pad), fingers: fingers.to_vec() }
+        }
+
+        fn frame(&mut self, fingers: &[Finger]) -> Vec<Touch> {
+            let before = std::mem::replace(&mut self.fingers, fingers.to_vec());
+            let has = |fingers: &[Finger], id| fingers.iter().any(|finger| finger.0 == id);
+            let mut events = Vec::new();
+            events.extend(before.iter().filter(|old| !has(fingers, old.0)).map(|_| finger(-1)));
+            let new = fingers.iter().filter(|new| !has(&before, new.0));
+            events.extend(new.map(|new| finger(new.0)));
+            if before.is_empty() != fingers.is_empty() {
+                events.push(key(TOUCH, i32::from(!fingers.is_empty())));
+            }
+            if before.len() != fingers.len() {
+                let tool = |count: usize| count.checked_sub(1).map(|index| TOOLS[index]);
+                events.extend(tool(before.len()).map(|tool| key(tool, 0)));
+                events.extend(tool(fingers.len()).map(|tool| key(tool, 1)));
+            }
+            // The position is the one of the oldest finger.
+            if let Some(&(_, new_x, new_y)) = fingers.first() {
+                let old = before.first();
+                events.extend((old.map(|old| old.1) != Some(new_x)).then(|| x(new_x)));
+                events.extend((old.map(|old| old.2) != Some(new_y)).then(|| y(new_y)));
+            }
+            self.send(&events)
+        }
+
+        fn lose(&mut self, fingers: &[Finger]) -> Vec<Touch> {
+            let touch = self.lose_events();
+            let position = fingers.first().map_or(point(7, 8), |&(_, x, y)| point(x, y));
+            self.resync(!fingers.is_empty(), position);
+            self.fingers = fingers.to_vec();
+            touch.into_iter().collect()
+        }
+    }
+
+    #[test]
+    fn unchanged_coordinates_are_remembered() {
+        let mut pad = Events::new();
+        let down = [key(TOUCH, 1), key(ONE, 1)];
+        let lift = [finger(-1), key(TOUCH, 0), key(ONE, 0)];
+        assert_eq!(pad.send(&down), [Touch::Down(point(7, 8))]);
+        pad.send(&lift);
+        pad.send(&[finger(1), key(TOUCH, 1), key(ONE, 1), x(10), y(20)]);
+        pad.send(&lift);
+        let down = [key(TOUCH, 1), key(ONE, 1), x(30)];
+        assert_eq!(pad.send(&down), [Touch::Down(point(30, 20))]);
+    }
+
+    #[test]
+    fn events_are_not_trusted_before_the_state_is_read_again() {
+        let mut pad = Events::new();
+        pad.frame(&[(1, 10, 20)]);
+        assert!(!pad.tracker.lost_events());
+        assert_eq!(pad.lose_events(), Some(Touch::Cancel));
+        assert!(pad.tracker.lost_events());
+        let down = [finger(1), key(TOUCH, 1), key(ONE, 1), x(50), y(60)];
+        assert_eq!(pad.send(&down), []);
+        pad.resync(false, point(90, 91));
+        assert!(!pad.tracker.lost_events());
+        let down = [key(TOUCH, 1), key(ONE, 1)];
+        assert_eq!(pad.send(&down), [Touch::Down(point(90, 91))]);
+    }
 }

@@ -3,6 +3,7 @@
 //! What it needs from the system is in `linux` and `windows`, which offer the same as `platform`.
 
 pub mod config;
+pub mod contacts;
 pub mod daemon;
 pub mod dial;
 pub mod display;

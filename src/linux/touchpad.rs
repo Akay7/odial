@@ -14,17 +14,12 @@ use tokio::io::unix::AsyncFd;
 
 use super::touch::{PadState, TouchTracker};
 use crate::daemon::Touches;
-use crate::touch::{Point, Touch};
+use crate::touch::{Point, Touch, is_from_asus};
 
 /// Touches that waited longer were made while odial did not run, perhaps by another user.
 const MAX_AGE: Duration = Duration::from_secs(1);
 
 pub const SYS_CLASS_INPUT: &str = "/sys/class/input";
-
-/// How the kernel names the touchpads in ASUS laptops, by maker.
-const NAME_PREFIXES: [&str; 7] = ["ASUE", "ELAN", "ASUP", "ASUF", "ASCE", "ASCF", "ASCP"];
-/// ELAN touchscreens, which also register a "Touchpad".
-const TOUCHSCREENS: [&str; 2] = ["ELAN9008", "ELAN9009"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Touchpad {
@@ -70,9 +65,7 @@ pub fn find(sys_class_input: &Path) -> io::Result<Option<Touchpad>> {
 }
 
 fn is_asus_touchpad(name: &str) -> bool {
-    name.ends_with("Touchpad")
-        && NAME_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-        && !TOUCHSCREENS.iter().any(|touchscreen| name.starts_with(touchscreen))
+    name.ends_with("Touchpad") && is_from_asus(name)
 }
 
 fn read_hex(path: &Path) -> Option<u16> {

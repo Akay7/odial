@@ -41,10 +41,26 @@ fn empty_configuration_uses_defaults() {
     assert!(config.layout.is_none());
 }
 
+const FOR_LINUX: &str = include_str!("../config/default.toml");
+const FOR_WINDOWS: &str = include_str!("../config/default-windows.toml");
+
 #[test]
 fn the_shipped_file_equals_the_built_in_defaults() {
-    let shipped = parse(include_str!("../config/default.toml"));
-    assert_eq!(shipped, parse(""));
+    let shipped = if cfg!(target_os = "windows") { FOR_WINDOWS } else { FOR_LINUX };
+    assert_eq!(parse(shipped), parse(""));
+}
+
+#[test]
+fn the_defaults_of_both_systems_only_differ_in_commands_and_pictures() {
+    let common = |text| {
+        let mut config = parse(text);
+        for function in &mut config.default.functions {
+            function.icon = None;
+            function.value = function.value.take().map(|_| "a command".into());
+        }
+        config
+    };
+    assert_eq!(common(FOR_LINUX), common(FOR_WINDOWS));
 }
 
 #[test]

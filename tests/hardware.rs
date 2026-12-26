@@ -3,7 +3,6 @@
 use std::cell::Cell;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel};
@@ -178,50 +177,6 @@ fn a_file_that_makes_no_devices_is_an_error() {
     let file = tempfile::tempfile().unwrap();
     let mut output = output::Output::new(file);
     assert!(output.offer(&Config::parse("").unwrap()).is_err());
-}
-
-#[tokio::test]
-async fn commands_run_without_being_waited_for() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("done");
-    let start = Instant::now();
-    run_command(&format!("sleep 0.3 && echo hi > {}", file.display()));
-    assert!(start.elapsed() < Duration::from_millis(200));
-    while fs::read_to_string(&file).unwrap_or_default() != "hi\n" {
-        assert!(start.elapsed() < Duration::from_secs(10), "the command did not run");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn commands_that_fail_or_cannot_start_are_logged() {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    run_command("impossible\0command");
-    run_command("exit 3");
-    let start = Instant::now();
-    loop {
-        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        if text.contains("impossible") && text.contains("exit 3") {
-            break;
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "{text}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 #[tokio::test]

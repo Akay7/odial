@@ -1,0 +1,229 @@
+//! Steps of the brightness on Windows. No test changes that of a real screen.
+
+#![cfg(target_os = "windows")]
+
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use odial::windows::brightness::{Level, Panel, Screen, explain, follow};
+use windows::core::{Error, HRESULT};
+
+const NOTHING: [u8; 0] = [];
+
+/// Remembers what was asked of it.
+#[derive(Clone, Default)]
+struct Simulated(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    percent: u8,
+    reads: usize,
+    sets: Vec<u8>,
+    /// How long each change takes.
+    delay: Duration,
+    /// So many calls fail.
+    failures: usize,
+}
+
+impl Simulated {
+    fn at(percent: u8) -> Self {
+        let screen = Self::default();
+        screen.0.lock().unwrap().percent = percent;
+        screen
+    }
+
+    fn fails(state: &mut State) -> io::Result<()> {
+        if state.failures > 0 {
+            state.failures -= 1;
+            return Err(io::Error::other("no such screen"));
+        }
+        Ok(())
+    }
+
+    fn sets(&self) -> Vec<u8> {
+        self.0.lock().unwrap().sets.clone()
+    }
+}
+
+impl Screen for Simulated {
+    fn brightness(&mut self) -> io::Result<u8> {
+        let mut state = self.0.lock().unwrap();
+        Self::fails(&mut state)?;
+        state.reads += 1;
+        Ok(state.percent)
+    }
+
+    fn set_brightness(&mut self, percent: u8) -> io::Result<()> {
+        let mut state = self.0.lock().unwrap();
+        Self::fails(&mut state)?;
+        let delay = state.delay;
+        state.sets.push(percent);
+        // It lags behind while it changes.
+        drop(state);
+        thread::sleep(delay);
+        Ok(())
+    }
+}
+
+/// Waits for the end, but not for ever.
+fn run(action: impl FnOnce() + Send + 'static) {
+    let (done, ended) = mpsc::channel();
+    thread::spawn(move || {
+        action();
+        let _ = done.send(());
+    });
+    ended.recv_timeout(Duration::from_secs(5)).expect("it does not end");
+}
+
+/// What a screen is set to by steps that come at once.
+fn change(from: u8, steps: &[i32]) -> Vec<u8> {
+    let mut screen = Simulated::at(from);
+    Level::default().change(steps, Instant::now(), &mut screen).unwrap();
+    screen.sets()
+}
+
+#[test]
+fn a_step_is_five_percent() {
+    assert_eq!(change(50, &[1]), [55]);
+    assert_eq!(change(50, &[-1]), [45]);
+    assert_eq!(change(47, &[1]), [52]);
+}
+
+#[test]
+fn it_stays_between_nothing_and_all() {
+    assert_eq!(change(98, &[1]), [100]);
+    assert_eq!(change(3, &[-1]), [0]);
+    assert_eq!(change(100, &[1]), NOTHING, "there is nothing to change");
+    assert_eq!(change(0, &[-1]), NOTHING);
+    assert_eq!(change(95, &[1, 1, 1, -1]), NOTHING, "back where it was");
+    assert_eq!(change(90, &[1, 1, 1, -1]), [95], "turning back works at once at the end");
+}
+
+#[test]
+fn steps_that_wait_are_one_change() {
+    assert_eq!(change(20, &[1; 10]), [70]);
+}
+
+/// The screen may still be on its way.
+#[test]
+fn it_goes_on_from_its_own_value_during_a_rotation() {
+    let (mut screen, mut level, start) = (Simulated::at(50), Level::default(), Instant::now());
+    for (step, expected) in [55, 60, 65].into_iter().enumerate() {
+        let now = start + Duration::from_millis(900) * step as u32;
+        level.change(&[1], now, &mut screen).unwrap();
+        assert_eq!(screen.sets().last(), Some(&expected));
+    }
+    assert_eq!(screen.0.lock().unwrap().reads, 1);
+}
+
+#[test]
+fn after_a_pause_it_asks_again() {
+    let (mut screen, mut level, start) = (Simulated::at(50), Level::default(), Instant::now());
+    level.change(&[1], start, &mut screen).unwrap();
+    // By the user, for example
+    screen.0.lock().unwrap().percent = 20;
+    level.change(&[1], start + Duration::from_secs(1), &mut screen).unwrap();
+    assert_eq!(screen.sets(), [55, 25]);
+}
+
+#[test]
+fn after_a_failure_it_asks_again() {
+    let (mut screen, mut level, now) = (Simulated::at(50), Level::default(), Instant::now());
+    level.change(&[1], now, &mut screen).unwrap();
+    screen.0.lock().unwrap().failures = 1;
+    assert!(level.change(&[1], now, &mut screen).is_err());
+    screen.0.lock().unwrap().percent = 55;
+    level.change(&[1], now, &mut screen).unwrap();
+    assert_eq!(screen.sets(), [55, 60]);
+}
+
+#[test]
+fn many_quick_steps_end_at_the_right_value_without_waiting_for_the_screen() {
+    let screen = Simulated::at(0);
+    screen.0.lock().unwrap().delay = Duration::from_millis(30);
+    let (sender, steps) = mpsc::channel();
+    let connected = screen.clone();
+    thread::spawn(move || {
+        for _ in 0..15 {
+            sender.send(1).unwrap();
+            thread::sleep(Duration::from_millis(3));
+        }
+    });
+    run(move || follow(steps, move || Ok(connected.clone())));
+    let sets = screen.sets();
+    assert_eq!(sets.last(), Some(&75));
+    assert!(sets.len() < 10, "{sets:?}");
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn without_a_screen_the_log_says_why_once_and_it_is_tried_again() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+    let (sender, steps) = mpsc::channel();
+    sender.send(1).unwrap();
+    let screen = Simulated::at(50);
+    let (connected, mut sender, mut tries) = (screen.clone(), Some(sender), 0);
+    // Each try sends the next step, so that none of them waits together with another.
+    let connect = move || {
+        tries += 1;
+        if tries == 4 {
+            sender = None;
+            return Ok(connected.clone());
+        }
+        sender.as_ref().unwrap().send(1).unwrap();
+        Err(io::Error::other("no such screen"))
+    };
+    run(move || tracing::subscriber::with_default(subscriber, || follow(steps, connect)));
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(log.matches("no such screen").count(), 1, "{log}");
+    assert_eq!(screen.sets(), [55]);
+}
+
+/// Windows itself has no texts for them.
+#[test]
+fn failures_of_wmi_are_explained() {
+    let reason = |code: u32| explain(Error::from(HRESULT(code as i32)).into()).to_string();
+    for missing in [0x8004_1002, 0x8004_100C, 0x8004_1010] {
+        assert_eq!(reason(missing), "there is no built-in screen whose brightness can be changed");
+    }
+    assert_eq!(reason(0x8004_1003), "Windows does not allow it");
+    assert_eq!(reason(0x8004_1001), "error 0x80041001 of WMI");
+    // Others have a text in the language of the user.
+    let other = reason(0x8007_0005);
+    assert!(!other.contains("WMI") && !other.contains("FormatMessage"), "{other}");
+}
+
+/// Only reads. A computer without a built-in screen has none.
+#[test]
+fn the_real_screen_has_a_brightness() {
+    match Panel::connect() {
+        Ok(mut panel) => {
+            let percent = panel.brightness().unwrap();
+            assert!(percent <= 100, "{percent}");
+            // What it would send for a change. It is not sent.
+            let (path, arguments) = panel.request(45).unwrap();
+            assert!(path.to_string().contains("WmiMonitorBrightnessMethods."), "{path}");
+            // SAFETY: it only reads.
+            let text = unsafe { arguments.GetObjectText(0) }.unwrap().to_string();
+            for line in ["Timeout = 0;", "Brightness = 45;"] {
+                assert!(text.contains(line), "{text}");
+            }
+        }
+        Err(error) => eprintln!("skipped: {error}"),
+    }
+}

@@ -10,7 +10,10 @@ pub use key::Key;
 mod key;
 
 /// The shipped example, which is also the source of the built-in default profile.
+#[cfg(not(target_os = "windows"))]
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+#[cfg(target_os = "windows")]
+pub const DEFAULT_CONFIG: &str = include_str!("../config/default-windows.toml");
 
 /// The default of `hide_after`, in seconds.
 pub const HIDE_AFTER: f64 = 5.0;

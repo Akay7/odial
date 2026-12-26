@@ -39,10 +39,18 @@ struct Arguments {
     /// Check the configuration and exit
     #[arg(long)]
     check: bool,
+    /// Print the volume or the brightness in percent and exit
+    #[cfg(target_os = "windows")]
+    #[arg(long, value_name = "NAME", exclusive = true)]
+    value: Option<odial::platform::value::Quantity>,
 }
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    #[cfg(target_os = "windows")]
+    if let Some(quantity) = arguments.value {
+        return print_value(quantity);
+    }
     // Nothing else may happen with the group that the installed program has here: the
     // configuration, the environment and the desktop belong to the user.
     let opened = with_granted_group(|| (!arguments.check).then(Devices::open));
@@ -71,6 +79,21 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("odial: {error:#}");
             ExitCode::from(exit_code(&error))
+        }
+    }
+}
+
+/// For the value commands of the configuration.
+#[cfg(target_os = "windows")]
+fn print_value(quantity: odial::platform::value::Quantity) -> ExitCode {
+    match quantity.read() {
+        Ok(percent) => {
+            println!("{percent}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("odial: cannot read it: {error}");
+            ExitCode::from(EXIT_FAILURE)
         }
     }
 }

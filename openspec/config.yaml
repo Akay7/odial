@@ -10,9 +10,9 @@ context: |
   Roadmap and stage order live in docs/features.md.
   Decision logic stays pure (no I/O, time passed in) so it is tested without hardware.
   The daemon runs as the desktop user, never as root.
-  Only the installed program gets device access (setgid odial), and it gives the group up
-  as soon as the devices are open. Every account may run it, and it only acts while its
-  user is at the screen.
+  On Linux, only the installed program gets device access (setgid odial), and it gives the
+  group up as soon as the devices are open; on Windows there is nothing to grant. Every
+  account may run it, and it only acts while its user is at the screen.
 
 rules:
   proposal:
