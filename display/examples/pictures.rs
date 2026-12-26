@@ -89,15 +89,54 @@ fn part(index: usize) -> Slice {
     }
 }
 
-/// A menu, a selected part, a value and a pressed centre.
+/// A menu, a selected part, a value and a pressed centre, all without keys.
 fn views() -> [View; 4] {
     let slices = || vec![part(0), part(1), part(2), Slice::default()];
     [
-        View::Menu { slices: slices(), selected: None },
-        View::Menu { slices: slices(), selected: Some(1) },
-        View::Function { title: "Volume".into(), value: Some("40".into()), unit: Some("%".into()) },
+        View::Menu { slices: slices(), selected: None, keys: Vec::new(), key: None },
+        View::Menu { slices: slices(), selected: Some(1), keys: Vec::new(), key: None },
+        View::Function {
+            title: "Volume".into(),
+            value: Some("40".into()),
+            unit: Some("%".into()),
+            key: None,
+        },
         View::Pressed { title: Some("Volume".into()) },
     ]
+}
+
+/// What the centre says about keys: before something is selected, with a selected function, and
+/// while the key is held.
+fn views_with_keys() -> [View; 3] {
+    let slices = || vec![part(0), part(1), part(2), part(5)];
+    let key = || Some("Shift".into());
+    let (value, unit) = (Some("42".into()), Some("%".into()));
+    [
+        menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo and redo")]),
+        View::Menu { slices: slices(), selected: Some(1), keys: Vec::new(), key: key() },
+        View::Function { title: "Volume".into(), value, unit, key: key() },
+    ]
+}
+
+/// The least and the most that the centre has to hold.
+fn views_with_little_room() -> [View; 6] {
+    const LONG: &str = "Switch to the tab beside the one that is open";
+    let long = Slice { title: Some(LONG.into()), icon: part(6).icon };
+    let slices = || vec![part(0), part(1), long.clone(), part(5)];
+    let key = || Some("Shift".into());
+    [
+        menu(slices(), &[("Shift", "Volume")]),
+        menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo"), ("Alt", "Brightness")]),
+        menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo and redo"), ("Alt", LONG)]),
+        View::Menu { slices: slices(), selected: Some(2), keys: Vec::new(), key: key() },
+        View::Function { title: LONG.into(), value: Some("100".into()), unit: None, key: key() },
+        View::Function { title: "Scroll".into(), value: None, unit: None, key: key() },
+    ]
+}
+
+fn menu(slices: Vec<Slice>, keys: &[(&str, &str)]) -> View {
+    let keys = keys.iter().map(|(key, title)| ((*key).into(), (*title).into())).collect();
+    View::Menu { slices, selected: None, keys, key: None }
 }
 
 /// Puts pictures beside each other, over what could be a window.
@@ -130,6 +169,7 @@ fn main() -> anyhow::Result<()> {
         Ok(())
     };
     let own = scheme::chosen().context("this desktop has no colours")?;
+    let all = [views().to_vec(), views_with_keys().to_vec()].concat();
     for (name, scheme) in [
         ("dark", dark(BLUE)),
         ("light", light(BLUE)),
@@ -141,7 +181,7 @@ fn main() -> anyhow::Result<()> {
         for size in Size::ALL {
             for scale in [1.0, 1.5] {
                 let name = format!("{name}-{}-{}", size.name(), scale * 100.0);
-                save(&name, &paint(scheme, size, scale, &views()), 4)?;
+                save(&name, &paint(scheme, size, scale, &all), 4)?;
             }
         }
     }
@@ -150,6 +190,8 @@ fn main() -> anyhow::Result<()> {
         let views = (0..ICONS.len()).map(|index| View::Menu {
             slices: (index..index + 5).map(part).collect(),
             selected: Some(0),
+            keys: Vec::new(),
+            key: None,
         });
         let views: Vec<_> = views.collect();
         save(name, &paint(scheme, Size::Normal, 1.0, &views), 5)?;
@@ -162,18 +204,39 @@ fn main() -> anyhow::Result<()> {
         });
         save(name, &pictures, 4)?;
     }
+    // The styles below each other, each with the normal size and then the compact one.
+    for scale in [1.0, 1.5] {
+        for (name, views) in [
+            ("keys", views_with_keys().to_vec()),
+            ("keys-little-room", views_with_little_room().to_vec()),
+        ] {
+            let mut pictures = Vec::new();
+            for style in Style::ALL {
+                // One of the two names for the colours of the desktop is light here.
+                let scheme = if style == Style::Windows { light(BLUE) } else { dark(BLUE) };
+                for size in Size::ALL {
+                    let look = Look::of(style, size, || Some(scheme));
+                    pictures.extend(views.iter().map(|view| painter.paint(view, &look, scale)));
+                }
+            }
+            save(&format!("{name}-{}", scale * 100.0), &pictures, 6)?;
+        }
+    }
     let look = Look::of(Style::DESKTOP, Size::Normal, || Some(own));
     for scale in [1.0, 2.0, 2.5] {
         // The usual time of each view. Other programs disturb single pictures.
-        let times = views().map(|view| {
-            let mut times = [(); 51].map(|()| {
-                let start = Instant::now();
-                painter.paint(&view, &look, scale);
-                start.elapsed()
-            });
-            times.sort();
-            format!("{:.1} ms", times[25].as_secs_f64() * 1000.0)
-        });
+        let times: Vec<_> = all
+            .iter()
+            .map(|view| {
+                let mut times = [(); 51].map(|()| {
+                    let start = Instant::now();
+                    painter.paint(view, &look, scale);
+                    start.elapsed()
+                });
+                times.sort();
+                format!("{:.1} ms", times[25].as_secs_f64() * 1000.0)
+            })
+            .collect();
         println!("{} %: {}", scale * 100.0, times.join(", "));
     }
     Ok(())

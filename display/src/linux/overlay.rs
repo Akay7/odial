@@ -166,7 +166,7 @@ pub fn run(
         error: None,
     };
     // Look for the fonts now rather than when the dial is first used.
-    let sample = View::Function { title: "odial".into(), value: None, unit: None };
+    let sample = View::Function { title: "odial".into(), value: None, unit: None, key: None };
     overlay.painter.paint(&sample, &overlay.look, 1.0);
 
     let mut events_loop = EventLoop::<Overlay>::try_new()?;

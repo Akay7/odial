@@ -2,7 +2,7 @@
 //! the same way.
 
 use odial::config::{Size, Style};
-use odial::scheme::{Rgb, Scheme};
+use odial::scheme::{Rgb, Scheme, contrast};
 
 /// Lengths are in points of a dial that is 236 points wide, whatever its size is.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +58,15 @@ pub struct Fill {
     pub opacity: f64,
 }
 
+impl Fill {
+    /// Whether a text can be read everywhere on it. `colours` tells its colour and the one behind it
+    /// from the one that is there.
+    fn is_readable(self, colours: impl Fn(Rgb) -> (Rgb, Rgb)) -> bool {
+        let pairs = [self.top, self.bottom].map(colours);
+        pairs.into_iter().all(|(text, behind)| contrast(text, behind) >= READABLE)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shades {
     pub top: Rgb,
@@ -77,6 +86,9 @@ const SIZE: u32 = 236;
 /// From the centre to the edge of the dial.
 const RING: (f64, f64) = (70.0, 110.0);
 
+/// The least contrast between a text and what is behind it.
+const READABLE: f64 = 4.5;
+
 const fn flat(colour: Rgb) -> Option<Fill> {
     gradient(colour, colour)
 }
@@ -87,6 +99,14 @@ const fn gradient(top: Rgb, bottom: Rgb) -> Option<Fill> {
 
 const fn line(colour: Rgb, opacity: f64, width: f64) -> Option<Line> {
     Some(Line { colour, opacity, width })
+}
+
+/// A colour over another one.
+fn mix(over: Rgb, under: Rgb, strength: f64) -> Rgb {
+    std::array::from_fn(|index| {
+        let (over, under) = (f64::from(over[index]), f64::from(under[index]));
+        (under + (over - under) * strength).round() as u8
+    })
 }
 
 impl Look {
@@ -105,6 +125,30 @@ impl Look {
                 Self { size: SIZE * 2 / 3 + 1, text_scale: look.text_scale * 1.2, ..look }
             }
         }
+    }
+
+    /// How strong the less important words in the centre are, from 0 to 1. They have the colour of
+    /// the title, and are a little transparent if they can still be read.
+    pub fn words(&self) -> f64 {
+        // Without a centre, nobody knows what is behind them.
+        let Some(centre) = self.centre else { return 1.0 };
+        let can_read = |strength: &f64| {
+            centre.is_readable(|behind| (mix(self.title, behind, *strength), behind))
+        };
+        [0.75, 0.85].into_iter().find(can_read).unwrap_or(1.0)
+    }
+
+    /// How strong the filling of a key in the centre is. It has the same colour as the letters on
+    /// it, so they are harder to read with more of it.
+    pub fn key_filling(&self) -> f64 {
+        const FILLINGS: [f64; 3] = [0.12, 0.08, 0.04];
+
+        // Without a centre, the letters have an edge of their own.
+        let Some(centre) = self.centre else { return FILLINGS[0] };
+        let can_read = |strength: &f64| {
+            centre.is_readable(|behind| (self.title, mix(self.title, behind, *strength)))
+        };
+        FILLINGS.into_iter().find(can_read).unwrap_or(0.0)
     }
 
     /// In the colours of `dialpad_ui.py`.

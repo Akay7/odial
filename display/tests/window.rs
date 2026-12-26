@@ -455,7 +455,7 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
         }
         .unwrap();
         let mut layers = Layers::new().unwrap();
-        let view = View::Function { title: "a".into(), value: None, unit: None };
+        let view = View::Function { title: "a".into(), value: None, unit: None, key: None };
         let look = Look::of(Style::Light, Size::Compact, || None);
         let picture = Painter::new().paint(&view, &look, 1.0);
         for active in [None, Some(settings), None] {
@@ -484,7 +484,7 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
 
 /// With a title, so that it is not only the same as another one.
 fn function() -> View {
-    View::Function { title: "a".into(), value: None, unit: None }
+    View::Function { title: "a".into(), value: None, unit: None, key: None }
 }
 
 /// The windows of the only dial on this desktop, if it is there.
@@ -720,7 +720,11 @@ fn colour_at(x: i32, y: i32) -> [u8; 3] {
 fn expected(painter: &Painter, style: Style, size: Size, scale: f64) -> [u8; 3] {
     let look = Look::of(style, size, scheme::chosen);
     let slices = TITLES.map(|title| Slice { title: title.map(Into::into), icon: None }).into();
-    let picture = painter.paint(&View::Menu { slices, selected: Some(0) }, &look, scale);
+    let picture = painter.paint(
+        &View::Menu { slices, selected: Some(0), keys: Vec::new(), key: None },
+        &look,
+        scale,
+    );
     let (x, y) = selected_part(picture.width() as i32);
     let pixel = picture.pixel(x as u32, y as u32).unwrap();
     assert_eq!(pixel.alpha(), 255, "nothing behind it can be seen");

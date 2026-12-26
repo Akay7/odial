@@ -6,7 +6,8 @@ use odial_display::message::View;
 use odial_display::picture::Painter;
 
 fn drawn(painter: &Painter, title: &str) -> usize {
-    let view = |title: &str| View::Function { title: title.into(), value: None, unit: None };
+    let view =
+        |title: &str| View::Function { title: title.into(), value: None, unit: None, key: None };
     let look = Look::of(Style::Classic, Size::Normal, || None);
     let paint = |title| painter.paint(&view(title), &look, 2.0);
     let (empty, full) = (paint(""), paint(title));
@@ -97,7 +98,9 @@ fn letters_that_windows_has_are_not_boxes() {
     let look = Look::of(Style::Classic, Size::Normal, || None);
     let painter = Painter::new();
     let picture = |title: String| {
-        painter.paint(&View::Function { title, value: None, unit: None }, &look, 2.0).take()
+        painter
+            .paint(&View::Function { title, value: None, unit: None, key: None }, &look, 2.0)
+            .take()
     };
     let box_only = picture(MISSING[0].into());
     for letter in WORDS.concat().chars().chain("⇧⌘⏯♪✓★⟳⬈".chars()).filter(|own| has_fonts(*own))

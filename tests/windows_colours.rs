@@ -1,6 +1,6 @@
 //! What odial makes of the colours that the settings of Windows name.
 
-use odial::scheme::{Contrast, Rgb, Scheme, Windows};
+use odial::scheme::{Contrast, Rgb, Scheme, Windows, contrast};
 
 const BLACK: Rgb = [0, 0, 0];
 const WHITE: Rgb = [255, 255, 255];
@@ -24,9 +24,14 @@ fn brightness(colour: Rgb) -> f64 {
     0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
-fn contrast(one: Rgb, other: Rgb) -> f64 {
-    let (one, other) = (brightness(one), brightness(other));
-    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+/// Known pairs, because the other tests rely on it.
+#[test]
+fn the_contrast_is_that_of_the_guidelines_for_web_pages() {
+    assert!((contrast(BLACK, WHITE) - 21.0).abs() < 0.001);
+    assert!((contrast([0x76; 3], WHITE) - 4.54).abs() < 0.01);
+    assert!((contrast(WHITE, [0xff, 0, 0]) - 4.0).abs() < 0.01);
+    assert!((contrast([0, 0, 0xff], WHITE) - 8.59).abs() < 0.01);
+    assert_eq!(contrast(DEEP, DEEP), 1.0);
 }
 
 #[test]

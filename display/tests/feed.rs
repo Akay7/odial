@@ -58,7 +58,7 @@ async fn the_selection_arrives_however_similar_the_titles_are() {
     for profile in &similar {
         for wanted in [Some(0), Some(3), None] {
             let view = shown(profile, vec![Update::Switch(true), view(wanted, None)]).await;
-            let View::Menu { slices, selected } = view else { panic!("{view:?}") };
+            let View::Menu { slices, selected, .. } = view else { panic!("{view:?}") };
             assert!(slices.len() == 4 || slices.len() == 36);
             assert_eq!(selected, wanted);
         }
@@ -77,7 +77,7 @@ async fn every_kind_of_picture_arrives() {
     assert_eq!(shown(profile, vec![on(), view(Some(0), None), pressed]).await, expected);
     let value = Some("40".into());
     let (title, unit) = ("a } b".into(), Some("%".into()));
-    let expected = View::Function { title, value, unit };
+    let expected = View::Function { title, value, unit, key: None };
     let mut arrived = View::Off;
     // odial leaves the value out if the computer is too busy to give it in time.
     for _ in 0..5 {

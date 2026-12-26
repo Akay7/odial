@@ -156,12 +156,22 @@ fn is_light([red, green, blue]: Rgb) -> bool {
 /// Black or white, whichever has more contrast. That is at least 4.58 to 1 on every colour.
 /// Windows always takes white in the light mode, which is hard to read on yellow.
 fn readable_on(background: Rgb) -> Rgb {
-    let [red, green, blue] = background.map(|colour| {
+    let (black, white) = ([0; 3], [0xff; 3]);
+    if contrast(black, background) > contrast(white, background) { black } else { white }
+}
+
+/// How well one colour can be seen on the other, from 1 to 21, as the guidelines for web pages
+/// (WCAG) say it.
+pub fn contrast(one: Rgb, other: Rgb) -> f64 {
+    let (one, other) = (brightness(one) + 0.05, brightness(other) + 0.05);
+    one.max(other) / one.min(other)
+}
+
+/// As the eye sees it, from 0 to 1.
+fn brightness(colour: Rgb) -> f64 {
+    let [red, green, blue] = colour.map(|colour| {
         let colour = f64::from(colour) / 255.0;
         if colour <= 0.04045 { colour / 12.92 } else { ((colour + 0.055) / 1.055).powf(2.4) }
     });
-    let brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    // The contrast of two colours is the one of these sums.
-    let (black, own, white) = (0.05, brightness + 0.05, 1.05);
-    if own / black > white / own { [0; 3] } else { [0xff; 3] }
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
