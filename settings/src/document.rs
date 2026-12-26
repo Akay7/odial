@@ -6,7 +6,9 @@ use odial::config::{
     self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Modifier, Size, Style, Window, fits,
 };
 use odial::preview::Draft;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+use toml_edit::{
+    Array, ArrayOfTables, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value,
+};
 
 use crate::applications::bare;
 use crate::{layouts, presets};
@@ -433,16 +435,37 @@ impl Document {
         if functions.is_empty() || functions == self.functions(menu) {
             return;
         }
+        let note = self.note_above(menu);
+        let tables = self.functions_mut(menu);
+        tables.clear();
         if menu == Menu::Normal {
             // With the comments, as when the user changes this menu for the first time.
-            self.functions_mut(menu);
-            as_table(&mut self.toml["default"]).insert("function", built_in_functions());
+            let mut built_in = built_in_functions();
+            tables.extend(std::mem::take(as_tables(&mut built_in)));
         } else {
-            let tables = self.functions_mut(menu);
-            tables.clear();
             tables.extend(functions.iter().map(new_table));
         }
+        if let Some(first) = tables.get_mut(0).filter(|_| !note.is_empty()) {
+            let own = first.decor().prefix().and_then(RawString::as_str).unwrap_or_default();
+            let prefix = format!("{}\n\n{}", note.trim_end(), own.trim_start());
+            first.decor_mut().set_prefix(prefix);
+        }
         self.number();
+    }
+
+    /// The comments above the first function of the menu that are not about this function: those
+    /// with an empty line below them, and all at the top of the file.
+    fn note_above(&self, menu: Menu) -> String {
+        let Some(Item::ArrayOfTables(functions)) = self.function_list(menu) else {
+            return String::new();
+        };
+        let prefix = functions.get(0).and_then(|first| first.decor().prefix()?.as_str());
+        // It is written like that, also for a file with the line ends of Windows.
+        let prefix = prefix.unwrap_or_default().replace("\r\n", "\n");
+        let is_top = self.toml.to_string().replace("\r\n", "\n").starts_with(&prefix);
+        let end = if is_top { prefix.len() } else { end_of_last_empty_line(&prefix) };
+        let note = &prefix[..end];
+        if note.trim().is_empty() { String::new() } else { note.to_owned() }
     }
 
     /// Whether there is such a menu, and not for example a function at the place of a group.
@@ -743,6 +766,18 @@ fn set_value(table: &mut dyn TableLike, key: &str, mut value: Value) {
         table.remove(key);
         table.insert(key, Item::Value(value));
     }
+}
+
+fn end_of_last_empty_line(text: &str) -> usize {
+    let mut place = 0;
+    let mut end = 0;
+    for line in text.split_inclusive('\n') {
+        place += line.len();
+        if line.trim().is_empty() {
+            end = place;
+        }
+    }
+    end
 }
 
 fn built_in_functions() -> Item {

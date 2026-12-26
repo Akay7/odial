@@ -23,4 +23,4 @@ Different from the Python driver on purpose: it has no settings window.
 
 ## Impact
 
-`settings/src/{document,layouts,window}.rs`, their tests, the README and docs/features.md.
+`settings/src/{document,window}.rs`, their tests, the README and docs/features.md.

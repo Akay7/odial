@@ -9,5 +9,5 @@
 ## 2. Checks and review
 
 - [ ] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
-- [ ] 2.2 On the PX13 with Windows, with the owner: it is clear what each button does
-- [ ] 2.3 Independent review done and findings resolved
+- [x] 2.2 On the PX13 with Windows, with the owner: it is clear what each button does
+- [x] 2.3 Independent review done and findings resolved

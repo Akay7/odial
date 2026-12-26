@@ -836,7 +836,9 @@ impl Window {
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
                 let heading = if original.is_none() { "New group" } else { "Rename group" };
-                view_name(heading, title, self.finish(), self.colours)
+                let is_empty = original.is_none() || document.functions(self.menu).is_empty();
+                let when = if is_empty { USED_LATER } else { USED };
+                view_name(heading, title, self.finish(), when, self.colours)
             }
         };
         let page = container(page).padding(24).width(Fill);
@@ -1386,6 +1388,9 @@ const MARK: &str = "●";
 /// Below the buttons that end a form.
 const USED: &str = "The dial then uses your changes while this window is open. Save makes them \
                     permanent.";
+/// The same for a group without functions, which the dial cannot show and odial would refuse.
+const USED_LATER: &str = "The dial shows the group as soon as it has a function. It can only be \
+                          saved then.";
 /// So many names have room beside the button.
 const NAMES: usize = 3;
 const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
@@ -1468,23 +1473,26 @@ fn view_name<'a>(
     name: &'a str,
     title: &'a str,
     finish: &'a str,
+    when: &'a str,
     colours: Colours,
 ) -> Element<'a, Message> {
     let title = field("Name", title, colours).id("title").on_input(Message::Title);
-    let end = view_end(finish, None, colours);
+    let end = view_end(finish, None, when, colours);
     column![heading(name, colours), title, end].spacing(16).into()
 }
 
-/// The buttons that end a form. `reset` is one more, at the other side.
+/// The buttons that end a form. `reset` is one more, at the other side. `when` says when the dial
+/// uses what was entered.
 fn view_end<'a>(
     finish: &'a str,
     reset: Option<Button<'a, Message>>,
+    when: &'a str,
     colours: Colours,
 ) -> Element<'a, Message> {
     let finish = main_button(text(finish), colours).on_press(Message::Done);
     let cancel = plain_button(text("Cancel"), colours).on_press(Message::Cancel);
     let buttons = row![finish, cancel, space().width(Fill)].push(reset).spacing(8);
-    column![buttons, hint(USED, colours)].spacing(8).into()
+    column![buttons, hint(when, colours)].spacing(8).into()
 }
 
 /// It can only be clicked if something differs from the default.
@@ -1761,7 +1769,7 @@ impl Editor {
         ]
         .push(key)
         .push(space().height(4))
-        .push(view_end(finish, reset, colours))
+        .push(view_end(finish, reset, USED, colours))
         .spacing(16)
         .into()
     }

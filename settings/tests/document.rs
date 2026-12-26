@@ -1100,6 +1100,50 @@ fn a_reset_menu_leaves_the_rest_of_the_file_alone() {
 }
 
 #[test]
+fn a_note_above_the_first_function_stays_after_a_reset() {
+    let function = "[[default.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n";
+    let app = "\n[[app]]\nmatch = [\"firefox\"]\n";
+    let own = "[[app.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n";
+    // The menu, the file, what must stay, and what belongs to the function.
+    for (menu, text, note, gone) in [
+        // At the top of the file, it can be about all of it.
+        (Menu::Normal, format!("# My dial\n{function}"), "# My dial\n", ""),
+        (Menu::Normal, format!("# My dial\n\n# Of A\n{function}"), "# My dial\n\n# Of A\n", ""),
+        (
+            Menu::Normal,
+            format!("[settings]\nhide_after = 4\n\n# Menu\n\n# Of A\n{function}"),
+            "[settings]\nhide_after = 4\n\n# Menu\n\n",
+            "# Of A",
+        ),
+        (
+            Menu::App(0),
+            format!("{app}\n# Menu\n\n# Of A\n{own}"),
+            "\n[[app]]\nmatch = [\"firefox\"]\n\n# Menu\n\n",
+            "# Of A",
+        ),
+        (
+            Menu::App(0),
+            format!("{app}\n# Of A\n{own}"),
+            "\n[[app]]\nmatch = [\"firefox\"]\n\n[[app.function]]\n",
+            "# Of A",
+        ),
+    ] {
+        for text in [text.clone(), text.replace('\n', "\r\n")] {
+            let mut document = Document::parse(&text).unwrap();
+            document.reset(menu);
+            let file = document.text().unwrap();
+            assert_eq!(document.functions(menu), document.default_functions(menu), "{file}");
+            assert_eq!(file.contains("\r\n"), text.contains("\r\n"));
+            let file = file.replace("\r\n", "\n");
+            assert!(file.starts_with(note), "{text}\nbecame\n{file}");
+            assert!(gone.is_empty() || !file.contains(gone), "{file}");
+            assert!(!file.contains("\n\n\n"), "{file}");
+            assert!(Config::parse(&file).is_ok());
+        }
+    }
+}
+
+#[test]
 fn a_menu_that_is_the_default_is_not_changed_by_a_reset() {
     let mut document = Document::parse("").unwrap();
     document.reset(Menu::Normal);

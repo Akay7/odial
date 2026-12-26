@@ -21,8 +21,19 @@ The menu for all other applications, and that of an application with a layout, S
 - **WHEN** the user resets a menu and closes the window without saving
 - **THEN** the file is as it was before
 
+### Requirement: Comments after a reset
+Resetting a menu SHALL keep the comments above its first function that have an empty line below them, and all comments at the top of the file. Those of the functions that it replaces SHALL go with them.
+
+#### Scenario: Note at the top of the file
+- **WHEN** the file begins with the comment "My dial", the functions for all other apps follow, and the user resets them
+- **THEN** the file still begins with this comment
+
+#### Scenario: Comment about a function
+- **WHEN** a comment is right above the first function of an app, below its other settings, and the user resets the menu of this app
+- **THEN** the comment is gone
+
 ### Requirement: Resetting a function
-The page of a function SHALL have a button that brings back its default, if there is a ready-made function with the title that it had when the page was opened: first one of the menu's own default, and else one of the list. It SHALL bring back everything about the function and SHALL only work if something differs. The menu SHALL only change when the page is finished.
+The page of a function SHALL have a button that brings back its default, if there is a ready-made function with the title that it had when the page was opened: first one of the menu's own default, and else one of the list. It SHALL bring back everything that this version of odial knows about the function, and SHALL only work if something of that differs. Settings that it does not know SHALL stay, as with every other change of a function. The menu SHALL only change when the page is finished.
 
 #### Scenario: Volume
 - **WHEN** Volume has another shortcut, another title is entered and Ctrl is chosen, and the user resets it

@@ -17,7 +17,7 @@ use odial::config::{self, Action, Config, Display, Modifier, Size, Style, Window
 use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
-use odial_settings::document::{Document, Menu};
+use odial_settings::document::{Document, Function, Menu};
 use odial_settings::layouts;
 use odial_settings::platform::words;
 use odial_settings::presets;
@@ -238,6 +238,21 @@ fn only_apps_with_a_ready_made_menu_can_be_shown() {
     assert!(rig.shows("Kate"));
 }
 
+/// 900 x 900 pixels of four bytes.
+struct Image(Vec<u8>);
+
+impl Image {
+    /// How many pixels in this place have the colour, or nearly.
+    fn count(&self, place: iced::Rectangle, colour: iced::Color) -> usize {
+        let colour = colour.into_rgba8();
+        let is_it = |pixel: &[u8]| (0..3).all(|part| pixel[part].abs_diff(colour[part]) <= 3);
+        let (left, right) = (place.x.ceil() as usize, (place.x + place.width) as usize);
+        let (top, bottom) = (place.y.ceil() as usize, (place.y + place.height) as usize);
+        let pixels = (top..bottom).flat_map(|y| (left..right).map(move |x| (y * 900 + x) * 4));
+        pixels.filter(|start| is_it(&self.0[*start..start + 4])).count()
+    }
+}
+
 /// Draws the window again and again like the real one, which keeps the scroll positions.
 struct Screen {
     renderer: iced::Renderer,
@@ -269,6 +284,28 @@ impl Screen {
             <iced::Renderer as Renderer>::new(iced::Font::DEFAULT, 16.0.into(), Some("tiny-skia"));
         let renderer = iced_test::futures::futures::executor::block_on(renderer).unwrap();
         Self { renderer, cache: Some(Cache::default()) }
+    }
+
+    /// What the window looks like, at the same places as in `Rig::ui`.
+    fn image(&mut self, rig: &Rig) -> Image {
+        let size = iced::Size::new(900.0, 900.0);
+        let cache = self.cache.take().unwrap();
+        let mut ui = UserInterface::build(rig.window.view(), size, cache, &mut self.renderer);
+        let redraw = Event::Window(iced::window::Event::RedrawRequested(Instant::now()));
+        let _ = ui.update(
+            &[redraw],
+            Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut Vec::new(),
+        );
+        let theme = rig.window.theme();
+        let base = iced_test::core::theme::Base::base(&theme);
+        let style = iced_test::core::renderer::Style { text_color: base.text_color };
+        ui.draw(&mut self.renderer, &theme, &style, Cursor::Unavailable);
+        self.cache = Some(ui.into_cache());
+        let pixels = iced::Size::new(900, 900);
+        Image(self.renderer.screenshot(pixels, 1.0, base.background_color))
     }
 
     /// Does what the last message asked for and returns where the search is then.
@@ -2462,28 +2499,37 @@ fn the_tip_is_only_where_a_function_could_have_a_key() {
 
 const USED: &str =
     "The dial then uses your changes while this window is open. Save makes them permanent.";
+const USED_LATER: &str =
+    "The dial shows the group as soon as it has a function. It can only be saved then.";
 const RESET: &str = "Reset to default";
 
 #[test]
 fn a_form_says_what_its_buttons_do() {
     let mut rig = Rig::new(KEYS);
     rig.click("Kate");
-    // For an existing function, a new one, a new group and an existing one.
-    let pages: [(&[Message], &str, &str); 4] = [
-        (&[Message::Change(0)], "Keep changes", "Add to menu"),
-        (&[Message::AddFunction, Message::OwnFunction], "Add to menu", "Keep changes"),
-        (&[Message::AddGroup], "Add to menu", "Keep changes"),
-        (&[Message::Choose(Menu::App(0).group(2)), Message::Rename], "Keep changes", "Add to menu"),
+    let group = |index| Message::Choose(Menu::App(0).group(index));
+    rig.send(vec![Message::AddGroup, Message::Title("Empty".into()), Message::Done]);
+    rig.send(vec![Message::Choose(Menu::App(0))]);
+    // For an existing function, a new one, a new group, an existing one and one without functions.
+    let pages: [(&[Message], &str, &str, &str); 5] = [
+        (&[Message::Change(0)], "Keep changes", "Add to menu", USED),
+        (&[Message::AddFunction, Message::OwnFunction], "Add to menu", "Keep changes", USED),
+        (&[Message::AddGroup], "Add to menu", "Keep changes", USED_LATER),
+        (&[group(2), Message::Rename], "Keep changes", "Add to menu", USED),
+        (&[group(3), Message::Rename], "Keep changes", "Add to menu", USED_LATER),
     ];
-    for (messages, name, other) in pages {
+    for (messages, name, other, when) in pages {
         rig.send(messages.to_vec());
         assert!(rig.shows(name) && !rig.shows(other), "{messages:?}");
-        assert!(rig.shows("Cancel") && rig.shows(USED) && !rig.shows("Done"), "{messages:?}");
+        assert!(rig.shows("Cancel") && !rig.shows("Done"), "{messages:?}");
+        for sentence in [USED, USED_LATER] {
+            assert_eq!(rig.shows(sentence), sentence == when, "{messages:?} {sentence}");
+        }
         rig.type_into("title", "x");
         rig.click("All other apps");
         assert_eq!(rig.window.notice(), Some(&*format!("Choose {name} or Cancel first.")));
         rig.click("Cancel");
-        assert!(!rig.shows(USED));
+        assert!(!rig.shows(when));
     }
 }
 
@@ -2498,6 +2544,37 @@ fn the_keys_look_like_the_other_choice_and_not_like_buttons() {
     let choice = height("for-turning");
     for key in ["key-none", "key-shift", "key-ctrl", "key-alt"] {
         assert!((height(key) - choice).abs() < 0.01, "{key}");
+    }
+}
+
+#[test]
+fn only_the_chosen_key_and_the_main_button_are_filled() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    let colours = *rig.window.colours();
+    let iced::Background::Color(main) =
+        colours.main_button(iced::widget::button::Status::Active).background.unwrap()
+    else {
+        panic!("not one colour")
+    };
+    // Another function has Ctrl already.
+    for chosen in ["none", "shift", "alt"] {
+        rig.click_id(format!("key-{chosen}"));
+        let image = Screen::new().image(&rig);
+        let mut ui = rig.ui();
+        for key in ["none", "shift", "ctrl", "alt"] {
+            let place = ui.find(selector::id(format!("key-{key}"))).unwrap();
+            let dots = image.count(place.visible_bounds().unwrap(), colours.focus);
+            // What is not chosen has the colour nowhere, not even in its border.
+            assert_eq!(dots > 20, key == chosen, "{key} of {chosen}: {dots}");
+        }
+        for (button, is_main) in [("Keep changes", true), ("Cancel", false)] {
+            let mut place = ui.find(button).unwrap().visible_bounds().unwrap();
+            // Between the text and the border.
+            (place.x, place.width) = (place.x - 4.0, 3.0);
+            assert_eq!(image.count(place, main) > 20, is_main, "{button}");
+        }
     }
 }
 
@@ -2598,6 +2675,52 @@ fn a_function_can_be_reset_with_what_the_page_does_not_show() {
     let document = Document::parse(&rig.file().unwrap()).unwrap();
     assert_eq!(document.functions(Menu::App(0))[0], layout[2], "that of the layout");
     assert_eq!(rig.saved_titles("firefox"), ["Zoom", "Mine"], "the other one stays");
+}
+
+#[test]
+fn only_the_function_whose_page_is_open_is_reset() {
+    let own = "clockwise = { scroll = 5 }\ncounterclockwise = { scroll = -5 }";
+    let file = ["Scroll", "Volume", "Brightness"]
+        .map(|title| format!("[[default.function]]\ntitle = \"{title}\"\n{own}\n"))
+        .concat();
+    let mut rig = Rig::new(&file);
+    rig.click_id("change-1".into());
+    rig.click(RESET);
+    rig.finish();
+    rig.click("Save");
+    let mut expected = Document::parse(&file).unwrap().functions(Menu::Normal);
+    expected[1] = presets::all().into_iter().find(|preset| preset.title == "Volume").unwrap();
+    let document = Document::parse(&rig.file().unwrap()).unwrap();
+    assert_eq!(document.functions(Menu::Normal), expected);
+}
+
+#[test]
+fn a_reset_of_what_the_page_does_not_show_is_not_lost() {
+    let volume = presets::all().into_iter().find(|preset| preset.title == "Volume").unwrap();
+    let changes: [fn(&mut Function); 4] = [
+        |function| function.icon = Some("mine.svg".into()),
+        |function| function.threshold = Some(77.0),
+        |function| function.value = Some("echo 1".into()),
+        |function| function.unit = Some("dB".into()),
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut document = Document::parse("").unwrap();
+        let app = Menu::App(document.add_app(&["kate".into()]));
+        let mut function = volume.clone();
+        change(&mut function);
+        assert_ne!(function, volume, "{index}");
+        document.add_function(app, &function);
+        let mut rig = Rig::new(&document.text().unwrap());
+        rig.click("Kate");
+        rig.click_id("change-0".into());
+        rig.click(RESET);
+        rig.click("All other apps");
+        assert_eq!(rig.window.notice(), Some("Choose Keep changes or Cancel first."), "{index}");
+        rig.finish();
+        rig.click("Save");
+        let saved = Document::parse(&rig.file().unwrap()).unwrap();
+        assert_eq!(saved.functions(app), std::slice::from_ref(&volume), "{index}");
+    }
 }
 
 #[test]
