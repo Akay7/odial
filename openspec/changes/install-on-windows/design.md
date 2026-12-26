@@ -24,6 +24,8 @@ Only looked at, nothing was changed.
 | `AsusDial.exe` | Part of the Store app `B9ECED6F.ASUSDialASUSControlPanel`, runs as the user. The app has no start at sign-in of its own, so something of ASUS starts it |
 | Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts |
 | Python | `python3` is only the link to the Store |
+| After the owner had stopped `ASUSDialService`, same day | `AsusDialAgent.exe` was gone. **`AsusDial.exe` still ran**, in the session of the user, and so did `AsusDialPadService`. So decision 6 does need its step 4 |
+| The prompt for administrators | The user belongs to the administrators and has a limited token (`TokenElevationTypeLimited`), so the prompt is on |
 
 ### Found in the documentation and source of Inno Setup 6.7.4
 
@@ -38,7 +40,8 @@ Only looked at, nothing was changed.
 
 | Question | What it decides | Found out by |
 |---|---|---|
-| Do `AsusDialAgent.exe` and `AsusDial.exe` end with the services? Do they come back when the services start, or only at the next sign-in? | Decision 6: whether to end them, and what uninstalling says | Task 4.1; `prepare-for-windows`, 1.2, may know the first half |
+| Does `AsusDial.exe` still react to the dial without its service? Do both programs come back when it starts, or only at the next sign-in? | What uninstalling says. The README says "sign out and in again" for the second case | Task 4.1 |
+| Does everything in `odial.iss` work? It compiles without a warning, and nothing of it has ever run | Decisions 5 and 6 | Tasks 3.3 to 3.7, 4.2 and 4.3 |
 | Can GitHub's computers start programs with a window as another user? Do they elevate with the prompt, or have none? | Decision 8: whether the display is part of the check, and whether it sees odial refuse an administrator's rights | Task 3.3 |
 | Does the settings window ask its question when `taskkill` closes it, also if it is minimised? | Decision 5 | Task 3.6 |
 | Under what name do the startup apps show odial, and does Windows ask an administrator before switching it off? | The README | Task 3.8 |
@@ -69,8 +72,10 @@ It installs into `target/inno-setup` with `/VERYSILENT /SUPPRESSMSGBOXES /NOREST
 `packaging/windows/build-installer.ps1` does everything, on GitHub and elsewhere:
 
 1. It builds the three programs one by one, as for Linux, with `--release --locked --target x86_64-pc-windows-msvc` and `RUSTFLAGS=-C target-feature=+crt-static`. Without that, Rust's programs need `VCRUNTIME140.dll`, which is not part of Windows. It then fails if a program still names that file. GitHub's computers have it, so no test there would notice. The flag must not go into `.cargo/config.toml`: `packaging/sources.sh` makes that folder itself.
-2. It writes `THIRD-PARTY.txt` with `packaging/notices.py`, through `cmd /c`, because `>` in Windows PowerShell changes the encoding.
-3. It calls `ISCC` with the version from `cargo metadata`. The result is `target/installer/odial-<version>-x86_64-windows-setup.exe`, with a `.sha256` like the archive for Linux.
+2. It writes `THIRD-PARTY.txt` with `packaging/notices.py`, by `Start-Process -RedirectStandardOutput`, because `>` in Windows PowerShell changes the encoding. With `cmd /c`, the quotes that a path with a space needs did not arrive.
+3. It calls `ISCC` with the version from `cargo metadata`. The result is `target/installer/odial-<version>-x86_64-windows-setup.exe`, with a `.sha256` like the archive for Linux. A second one, `target/installer-too-old/too-old-setup.exe`, asks for a Windows that does not exist, for the check.
+
+`-Iscc` and `-Python` say where the two tools are. So both can be portable: the package `Tools.InnoSetup` of NuGet and the "embeddable" Python only have to be unpacked. That is how it was tried on the laptop, with Inno Setup 6.7.3.
 
 All scripts only use ASCII and run in Windows PowerShell 5.1, which every Windows has.
 
@@ -94,11 +99,11 @@ SetupMutex=odial-setup,Global\odial-setup
 - **Files** in `C:\Program Files\odial`, all with `ignoreversion`: the three programs, `default.toml` (from `config/default-windows.toml`), and `LICENSE`, `THIRD-PARTY.txt` and `LICENSES` with `Apache-2.0.txt`, `GPL-3.0-or-later.txt` and `Fluent-icons-MIT.txt`. No `OFL-1.1.txt`: the font Cantarell comes with a library that is only used for Wayland.
 - **The folder** cannot be chosen in the window. It gets its access rights from `Program Files`. A folder such as `C:\odial` could be changed by every user.
 - **`[Icons]`**: `{commonprograms}\Dial settings`, without a folder of its own.
-- **`[Registry]`**: decision 4, with `uninsdeletevalue`.
+- **`[Registry]`**: decision 4, with `uninsdeletevalue`. Uninstalling also deletes what Windows keeps for it under `StartupApproved`. Otherwise an odial that is installed later would stay switched off without a reason that anybody sees.
 - **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back.
 - **`WinVersionTooLowError`** says "odial needs Windows 11 24H2 or newer".
 
-**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. The `build.rs` of stage 4 adds both with the crate `winresource`, only for Windows. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it: a flat dial with two colours and no shading, as the owner wants it. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
+**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. Each `build.rs` adds both with the crate `winresource`, only for Windows. They share `packaging/windows/resources.rs`, which also builds in the manifest of stage 4. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it: a flat dial with two colours and no shading, as the owner wants it. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
 
 ### 4. Start at sign-in
 
@@ -135,7 +140,7 @@ Ending odial by force in the session of another account does no harm. Only one s
 
 **Starting again**, in `CurStepChanged(ssPostInstall)`, after decision 6: `ExecAsOriginalUser` with `--autostart`, without waiting. Only for a first installation or if odial ran before, so that a user who has stopped it is left alone. The other accounts start the new odial at their next sign-in; Setup cannot start programs for them.
 
-After that, Setup looks for up to three seconds whether odial runs. If not, the last page says: "odial is not running now. It starts at the next sign-in, unless that is switched off."
+After that, Setup looks for up to three seconds whether odial runs and stays for one. A single look could see one that is just about to refuse. If not, the last page says: "odial is not running now. It starts at the next sign-in, unless that is switched off."
 
 Alternative: Setup's own way with the Restart Manager. It cannot end programs of other accounts, does not wait for the question of the settings window, and is not there while uninstalling. Renaming the running files would let other accounts go on with the old odial, but would leave files behind until a restart.
 
@@ -170,11 +175,11 @@ The programs keep their licences: `odial-settings` is under GPL 3 or later on Wi
 
 ### 8. The check
 
-`packaging/windows/test-installer.ps1 <setup>` changes the computer. It only runs with `CI=true`, and refuses if odial or a service of ASUS is already there. So it cannot hit the laptop by mistake.
+`packaging/windows/test-installer.ps1 -Setup … -TooOld …` changes the computer. It only runs with `CI=true`, and refuses if odial or a service of ASUS is already there. So it cannot hit the laptop by mistake.
 
 | Part | How |
 |---|---|
-| Too old | A second Setup with `/DMinimum=10.0.65000` ends with status 1 and leaves nothing |
+| Too old | The second Setup of `build-installer.ps1`, with `/DMinimum=10.0.65000`, ends with status 1 and leaves nothing |
 | First installation, unattended | Status 0; exactly the expected files, so also no font; shortcut; `Run` value; entry among the installed apps with the version; name and version in the programs; services of ASUS as before |
 | Rights | A local user made for this cannot write into the folder. odial does not run, because Setup was started as administrator there |
 | Programs | As that user: `--version` of all three, `--check`, and `--session`, which keeps running |

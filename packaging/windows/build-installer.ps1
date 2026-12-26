@@ -7,8 +7,8 @@
 # nothing, and runs nothing of what it has built.
 [CmdletBinding()]
 param(
-    # The compiler of Inno Setup.
-    [string]$Iscc = (Join-Path $PSScriptRoot '..\..\target\inno-setup\ISCC.exe'),
+    # The compiler of Inno Setup. Without it, the one from inno-setup.ps1.
+    [string]$Iscc,
     [string]$Python = 'python'
 )
 
@@ -35,6 +35,8 @@ function Assert-Independent([string]$Program) {
     }
 }
 
+# Not above, because Windows PowerShell does not know the folder there yet.
+if (-not $Iscc) { $Iscc = Join-Path $PSScriptRoot '..\..\target\inno-setup\ISCC.exe' }
 if (-not (Test-Path -LiteralPath $Iscc)) { throw "$Iscc is missing, see inno-setup.ps1" }
 $Iscc = (Resolve-Path -LiteralPath $Iscc).ProviderPath
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath

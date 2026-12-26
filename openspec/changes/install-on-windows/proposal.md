@@ -12,9 +12,8 @@ This follows `prepare-for-windows` and needs all changes before it.
 - odial starts at sign-in. An administrator can switch that off for all accounts in the settings of Windows, and every user for their own account, with a switch in the settings window or `odial --autostart off`.
 - The installer offers to switch off the dial of ASUS, because odial waits while that runs. Uninstalling brings it back.
 - Every release also has the installer. If it cannot be built or fails its check, nothing is published, also not for Linux.
-- README and the list for a release cover Windows.
 
-The installer has no signature. Windows warns about it, and blocks it where Smart App Control is on. The README says so.
+The installer has no signature. Windows warns about it, and blocks it where Smart App Control is on.
 
 Nothing changes on Linux. The Python driver only supports Linux.
 

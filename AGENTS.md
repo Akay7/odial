@@ -1,8 +1,8 @@
 # Working on odial
 
-odial is a userspace driver for the ASUS DialPad (a virtual dial on the touchpad), written in Rust for Linux. A version for Windows 11 is being built, see "Two systems" below.
+odial is a userspace driver for the ASUS DialPad (a virtual dial on the touchpad), written in Rust for Linux and Windows 11, see "Two systems" below.
 It is an independent rewrite, inspired by [asus-dialpad-driver](https://github.com/asus-linux-drivers/asus-dialpad-driver) (Python), and licensed under GPL-2.0-or-later. Do not copy code from there.
-The first target is the ProArt PX13 (touchpad ASCF1A03 2808:0357) on KDE Plasma 6 Wayland.
+The first target is the ProArt PX13 (touchpad ASCF1A03 2808:0357) on KDE Plasma 6 Wayland and on Windows 11.
 
 ## OpenSpec
 
@@ -75,15 +75,18 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 - Rules that both systems need are shared and tested on both, even if only one uses them so far.
 - Dependencies of one system go below `[target.'cfg(target_os = "...")'.dependencies]`, and the features of the crate `windows` one per line.
 - Tests for one system start with `#![cfg(target_os = "...")]`, or have it at the single test.
-- Windows starts with stand-ins that do nothing. They have the comment `STAND-IN` with the change that replaces them. Remove the comment with the stand-in: none may be left in a release for Windows.
+- A part that does nothing yet has the comment `STAND-IN` with the change that replaces it. None may be left: `tests/stand_ins.rs` fails as long as there is one.
 - `windows::messages` runs a thread with a window that nobody sees, for everything that Windows tells by messages. Use it instead of another message loop.
 - On Windows, the programs stay console programs, so that a shell waits for them and gets their status. `dist/windows.manifest`, which the `build.rs` of each crate puts into them, keeps them from opening a terminal. Do not use `windows_subsystem`.
 - Nobody sees what a program on Windows prints without a terminal. So whatever goes wrong while it runs has to go through `tracing` or `log::problem`. Each program has a file in `%LOCALAPPDATA%\odial`: `odial.log`, `odial-session.log`, `odial-display.log` and `odial-settings.log`, and the older messages in `….old.log`.
+- The name, version and icon of each program on Windows come from `packaging/windows/resources.rs`, which every `build.rs` uses. The icon `dist/odial.ico` is made from `dist/odial.svg` by `cargo run -p odial-display --example icon`.
 - Files have LF at the end of lines on both systems, see `.gitattributes`.
 
 ## Releases
 
-[docs/releasing.md](docs/releasing.md) describes how a version is published. A new program or installed file also needs an entry in `packaging/odial.spec` and `packaging/test-package.sh`.
+[docs/releasing.md](docs/releasing.md) describes how a version is published. A new program or installed file also needs an entry in `packaging/odial.spec` and `packaging/test-package.sh`, and for Windows in `packaging/windows/odial.iss` and `packaging/windows/test-installer.ps1`.
+
+Never run `test-installer.ps1` on a computer that somebody uses: it installs and removes odial, and adds an account and services. It refuses without `CI`; do not set that.
 
 ## Design rules
 
@@ -91,5 +94,6 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 - The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks its `Presence` before every effect; do not rely on an earlier answer.
 - On Linux, only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
 - On Windows, every program of the user can read the touchpad, so there is nothing to grant or to give up. A configured `[layout]` therefore comes first, also for touchpads that odial knows.
+- On Windows, only Setup has the rights of an administrator. The programs never ask for them, and `odial --session` refuses to run with them. So whatever needs these rights, such as the service of the ASUS dial, belongs into `odial.iss`, and uninstalling must undo it.
 - The on-screen dial is a program of its own (`display/`), without extra rights. The settings window (`settings/`) is another one. Nothing that draws, or reads fonts or icons, belongs into `odial`.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.
