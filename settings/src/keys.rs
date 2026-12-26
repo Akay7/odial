@@ -181,6 +181,12 @@ impl Recorder {
         self.held.iter().any(|name| META_KEYS.contains(&name.as_str()))
     }
 
+    /// Whether this is the end of PrtScn without its beginning. More of it Windows does not show.
+    pub fn is_end_of_print(&self, key: Physical) -> bool {
+        const PRINT: &str = "KEY_SYSRQ";
+        name(key).is_some_and(|name| name == PRINT) && !self.keys.iter().any(|key| key == PRINT)
+    }
+
     pub fn press(&mut self, key: Physical) {
         let Some(name) = name(key) else { return };
         for list in [&mut self.keys, &mut self.held] {

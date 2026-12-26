@@ -106,6 +106,10 @@ impl Look<'_> {
         if self.mode == Mode::Contrast && status != button::Status::Active {
             return self.button(status);
         }
+        self.accent_button(status)
+    }
+
+    fn accent_button(&self, status: button::Status) -> button::Style {
         let (background, text) = self.accented(status);
         button::Style {
             background: Some(background.into()),
@@ -116,6 +120,10 @@ impl Look<'_> {
     }
 
     pub fn option(&self, is_chosen: bool, status: button::Status) -> button::Style {
+        // The main button looks like the others then, but this one has to show what is chosen.
+        if is_chosen && self.mode == Mode::Contrast && status == button::Status::Disabled {
+            return self.accent_button(status);
+        }
         if is_chosen { self.main_button(status) } else { self.button(status) }
     }
 

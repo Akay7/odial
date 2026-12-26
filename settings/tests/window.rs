@@ -1475,6 +1475,14 @@ fn what_keeps_odial_from_working_is_told_on_every_page() {
     assert!(told(&rig) && rig.shows("Saved. The dial uses it now."));
     rig.send(vec![Message::InTheWay(None)]);
     assert!(!told(&rig) && rig.shows("Saved. The dial uses it now."));
+
+    // With a mistake in the file, there are no pages.
+    let mut rig = Rig::new("[settings]\nthreshold = 0\n");
+    rig.send(vec![Message::InTheWay(Some(REASON.into()))]);
+    let mistake = rig.window.notice().expect("the mistake is told").to_owned();
+    assert!(told(&rig) && rig.shows(&mistake));
+    rig.send(vec![Message::InTheWay(None)]);
+    assert!(!told(&rig) && rig.shows(&mistake));
 }
 
 /// The size of a part of the window with this look, whose text has the size of that look.
@@ -1556,6 +1564,25 @@ mod kept_by_windows {
         let mut rig = recording();
         rig.press_keys(&[Code::SuperRight]);
         assert_kept(rig);
+    }
+
+    /// Only its release can be seen.
+    #[test]
+    fn the_key_for_pictures_of_the_screen_is_kept() {
+        let release = |code| Message::KeyReleased(Physical::Code(code));
+        let mut rig = recording();
+        rig.send(vec![release(Code::PrintScreen)]);
+        assert_kept(rig);
+        let mut rig = recording();
+        let alt = Code::AltLeft;
+        rig.send(vec![Message::KeyPressed(Physical::Code(alt)), release(Code::PrintScreen)]);
+        assert_kept(rig);
+        // The end of another key says nothing, such as of one that was held before.
+        let mut rig = recording();
+        rig.send(vec![release(Code::KeyC)]);
+        assert!(rig.window.is_recording() && rig.window.notice().is_none());
+        rig.press_keys(&[Code::PrintScreen]);
+        assert!(rig.shows("PrtScn") && rig.window.notice().is_none(), "if it is seen as a whole");
     }
 
     #[test]

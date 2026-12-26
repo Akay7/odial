@@ -684,7 +684,8 @@ impl Window {
     pub fn view(&self) -> Element<'_, Message> {
         let colours = self.colours;
         let Some(document) = &self.document else {
-            return container(text(self.notice.as_deref().unwrap_or_default())).padding(24).into();
+            let mistake = container(text(self.notice.as_deref().unwrap_or_default())).padding(24);
+            return column![].push(self.view_reason()).push(mistake).into();
         };
         let page = match &self.page {
             Page::Functions => self.view_functions(document),
@@ -704,12 +705,17 @@ impl Window {
         let line = || rule::horizontal(1).style(move |_| colours.rule());
         let apps = (!is_screen).then(|| self.view_apps(document));
         let window = column![self.view_tabs(document, is_screen), line()]
-            .push(self.in_the_way.as_deref().map(|reason| view_warning(reason, colours)))
+            .push(self.view_reason())
             .push(Row::new().push(apps).push(content.width(Fill)).height(Fill))
             .push(line())
             .push(self.view_bar());
         // Also a stack without the dialog, so that the window keeps its scroll positions.
         stack![window].push(self.is_asking.then(|| self.view_question())).into()
+    }
+
+    /// Why odial does not react, if it does not.
+    fn view_reason(&self) -> Option<Element<'_, Message>> {
+        self.in_the_way.as_deref().map(|reason| view_warning(reason, self.colours))
     }
 
     /// What is not saved, by name.
@@ -1334,6 +1340,10 @@ impl Editor {
             }
             Message::KeyReleased(key) => {
                 let (slot, recorder) = self.recording.as_mut()?;
+                if words::KEPT_SHORTCUT.is_some() && recorder.is_end_of_print(key) {
+                    self.recording = None;
+                    return words::KEPT_SHORTCUT;
+                }
                 let keys = recorder.release(key)?;
                 let slot = *slot;
                 self.recording = None;

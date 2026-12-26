@@ -256,6 +256,14 @@ fn a_contrast_theme_has_strong_lines_and_its_own_colour_for_what_is_chosen() {
     assert_eq!(chosen.text_color, colours.selected_text);
     assert_eq!(colours.main_button(Status::Active).text_color, colours.selected_text);
 
+    // Also while the dial is off, and nobody can choose.
+    for status in [Status::Active, Status::Disabled] {
+        let [chosen, other] = [true, false].map(|is_chosen| colours.option(is_chosen, status));
+        let [chosen, other] = [chosen, other].map(|style| background(style.background));
+        let contrast = chosen.relative_contrast(other);
+        assert!(contrast >= 3.0, "{contrast} for {status:?}");
+    }
+
     // Everything can be told from what is behind it.
     let disabled = colours.button(Status::Disabled);
     assert_eq!(
