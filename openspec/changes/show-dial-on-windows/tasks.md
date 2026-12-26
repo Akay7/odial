@@ -42,5 +42,5 @@ Implement after `connect-windows-programs`. "On the laptop" means the PX13 with 
 
 - [x] 7.1 On the laptop, measure the memory of the display and the time for a picture at 200 %, and tell the owner; a picture takes less than 16 ms
 - [ ] 7.2 Set the stage to done in docs/features.md; the table names what the user gets. (The table says what the user gets. It stays "in progress" until the open tasks are done.)
-- [ ] 7.3 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux. (NOTE73.)
+- [ ] 7.3 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux. (On Windows all three pass, and `cargo clippy` for Linux does. Open: the tests on Linux and `tests/vm/run.sh`.)
 - [ ] 7.4 Independent review by a subagent done and findings resolved
