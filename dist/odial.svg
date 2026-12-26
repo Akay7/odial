@@ -1,18 +1,7 @@
-<!-- The icon of odial on Windows: a dial that is turned to about two thirds. An own drawing.
-     After a change, make dist/odial.ico again: see display/examples/icon.rs -->
+<!-- The icon of odial on Windows: a dial that is turned to about two thirds. An own drawing with
+     two colours. display/examples/icon.rs makes dist/odial.ico from it, also after a change. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5a6b84"/>
-      <stop offset="1" stop-color="#303c4f"/>
-    </linearGradient>
-    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f3f6fa"/>
-      <stop offset="1" stop-color="#b9c5d6"/>
-    </linearGradient>
-  </defs>
-  <circle cx="128" cy="128" r="120" fill="url(#body)" stroke="#8496b0" stroke-width="10"/>
-  <circle cx="128" cy="128" r="83" fill="none" stroke="#1b2330" stroke-width="34"/>
-  <path d="M 69.3 186.7 A 83 83 0 1 1 208.2 106.5" fill="none" stroke="#ffb03b" stroke-width="34" stroke-linecap="round"/>
-  <circle cx="128" cy="128" r="44" fill="url(#cap)"/>
+  <circle cx="128" cy="128" r="124" fill="#3d5070"/>
+  <path d="M 70 186 A 82 82 0 1 1 210 128" fill="none" stroke="#ffb03b" stroke-width="34" stroke-linecap="round"/>
+  <circle cx="128" cy="128" r="36" fill="#ffb03b"/>
 </svg>
