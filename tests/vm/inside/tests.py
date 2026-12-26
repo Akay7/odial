@@ -438,6 +438,42 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     until("odial has read it again", lambda: reads() == 13)
 
 
+def a_held_key_uses_its_function_at_once():
+    """That of the menu for all others, because the program has no function for it."""
+    before = reads()
+    first.configure(SETTINGS + functions("default", "F13", "F15") + 'modifier = "shift"\n' + APP)
+    first.reload()
+    until("odial has read it", lambda: reads() == before + 1)
+    first.activate("org.kde.kdialog")
+    turning_sends(F14, F14, F14)
+    keyboard.hold(Keyboard.LEFT_SHIFT)
+    expect("KWin does not tell about held keys", False, "which keys are held" in first.log("odial"))
+    turning_sends(F15, F15, F15)
+    keyboard.hold(0)
+    turning_sends(F14, F14, F14)
+
+    # The key alone shows nothing, and the dial only stays as long as it is held.
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+    keyboard.hold(Keyboard.LEFT_SHIFT)
+    expect("the dial is on the screen", False, is_shown())
+    turn()
+    until("the dial is on the screen", is_shown)
+    keyboard.hold(0)
+    until("the dial has left the screen at once", lambda: not is_shown(), 1)
+
+    # In a menu, turning selects something and sends no key.
+    first.activate_none()
+    keyboard.hold(Keyboard.LEFT_SHIFT)
+    turning_sends(F15, F15, F15)
+    keyboard.hold(0)
+    turn()
+    expect("keys", [], keys.pressed())
+    first.configure(CONFIG)
+    first.reload()
+    until("the old file is used", lambda: reads() == before + 2)
+    first.activate("org.kde.kdialog")
+
+
 def a_file_of_a_later_version_works_without_what_is_new():
     """Such as after going back to this version."""
     later = CONFIG.replace("F14", "F15") + '\n[display]\nstyle = "neon"\nopacity = 0.5\n'
@@ -495,6 +531,7 @@ TESTS = [
     a_program_can_do_without_the_picture,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,
+    a_held_key_uses_its_function_at_once,
     a_file_of_a_later_version_works_without_what_is_new,
     another_user_at_the_screen_gets_nothing,
 ]

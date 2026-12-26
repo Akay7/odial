@@ -44,6 +44,10 @@ counterclockwise = { scroll = -1 } # down
 title = "Volume"
 icon = "/usr/share/icons/breeze/status/16/audio-volume-medium-symbolic.svg"
 threshold = 30
+# Every function that can be turned can have a key, "shift", "ctrl" or "alt": hold it and turn, and
+# the dial uses the function at once, whatever it shows. This needs KDE Plasma 6.6 or newer. With
+# Shift, Plasma changes the volume and the brightness by 1 %, and with the other two not at all.
+# modifier = "shift"
 clockwise = { keys = ["KEY_VOLUMEUP"] }
 counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
 value = "pactl get-sink-volume @DEFAULT_SINK@ | awk -F/ 'NR == 1 && $2 ~ /%/ { print $2 + 0 }'"

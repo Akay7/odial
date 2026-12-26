@@ -45,6 +45,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | in progress |
 | 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | in progress |
 | 46 | Holding the centre on Windows (`settings-by-holding-on-windows`) | Holding the centre brings the settings to the front also on Windows, the dial leaves the screen while they are minimised, and the app in use can be added | in progress |
+| 47 | Turning with a key held (`add-modifier-keys`) | A function can have the key Shift, Ctrl or Alt: hold it and turn, for example for the volume, whatever the dial shows. Both systems tell whether one is held, without access to the keyboard | in progress |
 
 ## Windows 11 on the ProArt PX13
 
@@ -62,7 +63,6 @@ Each stage is a change in `openspec/changes`. 37 to 39 only need 36, so they can
 
 ## Later
 
-- Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)
 - Required co-activator key for the corner icon
 - X11, GNOME, Sway, Hyprland and Niri
 - Checked layouts for other ASUS models, and I2C access where `hidraw` is missing

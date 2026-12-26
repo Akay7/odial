@@ -29,8 +29,8 @@ Each group begins with tests that fail.
 
 ## 5. Documentation and the virtual machine
 
-- [ ] 5.1 README, `config/default.toml` and `config/default-windows.toml` (as a comment), and docs/features.md: row 47, and the line about modifier keys under "Later" goes
-- [ ] 5.2 A test in `tests/vm/inside/tests.py`: with a simulated keyboard, Shift and turning use the function for Shift, and letting go brings the menu back
+- [x] 5.1 README, `config/default.toml` and `config/default-windows.toml` (as a comment), and docs/features.md: row 47, and the line about modifier keys under "Later" goes
+- [x] 5.2 A test in `tests/vm/inside/tests.py`: with a simulated keyboard, Shift and turning use the function for Shift, and letting go brings the menu back
 
 ## 6. Checks and review
 

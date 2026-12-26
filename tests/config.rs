@@ -670,6 +670,14 @@ fn no_built_in_function_has_a_key() {
 }
 
 #[test]
+fn the_shipped_files_have_a_line_for_shift_and_the_volume() {
+    for file in [FOR_LINUX, FOR_WINDOWS] {
+        let changed = file.replace("\n# modifier", "\nmodifier");
+        assert_eq!(quick(&parse(&changed).default), [("Volume", Modifier::Shift)]);
+    }
+}
+
+#[test]
 fn an_app_also_has_the_keys_of_all_others() {
     let config = |keys| {
         let app = with_keys("app", keys);

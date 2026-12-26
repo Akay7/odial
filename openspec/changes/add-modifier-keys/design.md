@@ -47,7 +47,7 @@ On Windows a whole shortcut is sent in one call, and nobody can ask in between. 
 
 ### 6. The held key reaches the application
 
-Shift and the wheel scroll sideways in most programs, and Ctrl and the wheel zoom. That is as with a mouse, and useful. A shortcut with other modifiers changes: Shift with the shortcut Ctrl + Z is Ctrl + Shift + Z. Windows could release the held key for a moment, KWin could not: it counts how often a key is pressed on all keyboards. Both systems should do the same, so neither does. The README says which key fits: one that belongs to the shortcut, or any for the volume, the brightness, the wheel and commands. On KDE Plasma, Shift with the keys for volume and brightness makes steps of 1 %.
+Shift and the wheel scroll sideways in most programs, and Ctrl and the wheel zoom. That is as with a mouse, and useful. A shortcut with other modifiers changes: Shift with the shortcut Ctrl + Z is Ctrl + Shift + Z. Windows could release the held key for a moment, KWin could not: it counts how often a key is pressed on all keyboards. Both systems should do the same, so neither does. The README says which key fits: one that belongs to the shortcut, or any for the wheel and commands, and on Windows also for the volume and the brightness. KDE Plasma compares global shortcuts with all keys that are held: with Shift, the keys for volume and brightness make steps of 1 %, and with Ctrl or Alt they do nothing.
 
 ### 7. The settings window
 

@@ -113,6 +113,8 @@ With a single function that can be turned there is no menu: turning uses it righ
 
 A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
 
+With a key, a function is there without the menu: hold Shift and turn for the volume, for example. You [choose the keys](#turning-with-a-key-held) yourself.
+
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open and not minimised, the dial stays.
 
 Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure). Up to version 0.4 that happened after two minutes, so a file that you have copied from there can still have `idle_timeout = 120`; delete that line if the dial should stay on. The old settings `swipe` and `activation_time` have no effect any more.
@@ -168,6 +170,31 @@ odial --check && systemctl --user reload odial odial-display
 ```
 
 The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. A setting that this version does not know, such as one of a later version or a misspelled one, is skipped; the log and the settings window name it. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. The dial on the screen gets a new style at once, but a new `position` or `margin` counts from the next time it appears.
+
+### Turning with a key held
+
+A function that can be turned can have one of the keys Shift, Ctrl and Alt. Hold the key and turn, and the dial uses that function at once, whatever it shows. Let the key go, and what was there before is back. The function also stays in the menu. No function has a key until you choose one, in the settings under **With a key held** or in the file:
+
+```toml
+[[default.function]]
+title = "Volume"
+clockwise = { keys = ["KEY_VOLUMEUP"] }
+counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
+modifier = "shift"  # or "ctrl" or "alt"
+```
+
+A key in the menu for all other apps also works in apps with a menu of their own, unless a function there has the same key. While you hold two of the keys, the dial works as without them, and AltGr does not count.
+
+The app gets the held key together with what the dial does, as with a real wheel or keyboard. So the key has to fit:
+
+- **Scrolling:** any key, but most apps scroll sideways with Shift and zoom with Ctrl.
+- **Shortcuts:** a key that belongs to the shortcut, such as Ctrl for Ctrl + Z. With Shift, the app would get Ctrl + Shift + Z.
+- **Volume and brightness:** on KDE Plasma only Shift, which makes steps of 1 %. Plasma does nothing if Ctrl or Alt is held with these keys. On Windows, any key.
+- **Commands:** any key. On KDE Plasma, `clockwise = { command = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" }` makes the volume 5 % louder, whatever is held.
+
+Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is released.
+
+On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
 
 ## On-screen dial
 

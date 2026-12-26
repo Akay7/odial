@@ -80,6 +80,8 @@ class Keyboard(Device):
     """With the simple reports that every BIOS knows."""
 
     ENTER, ESCAPE = 0x28, 0x29
+    # For `hold`: a bit of the first byte, not a key like the others.
+    LEFT_SHIFT = 0x02
 
     def __init__(self):
         super().__init__("Test Keyboard", BUS_USB, 0x1234, 0x5679, bytes.fromhex(
@@ -90,6 +92,11 @@ class Keyboard(Device):
         for report in (bytes([0, 0, key]) + bytes(5), bytes(8)):
             self.send(report)
             time.sleep(0.05)
+
+    def hold(self, modifiers):
+        """Until the next call, and none with 0. The desktop needs a moment to tell it to odial."""
+        self.send(bytes([modifiers]) + bytes(7))
+        time.sleep(0.5)
 
 
 class Mouse(Device):
