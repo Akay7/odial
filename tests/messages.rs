@@ -5,13 +5,14 @@
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use odial::windows::messages::{Kind, Message, MessageThread};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_PARENT, GetAncestor, GetDesktopWindow, IsWindow, IsWindowVisible, SMTO_NORMAL,
-    SendMessageTimeoutW, SendMessageW, WM_APP, WM_CLOSE, WM_NULL,
+    DispatchMessageW, GA_PARENT, GetAncestor, GetDesktopWindow, IsWindow, IsWindowVisible, MSG,
+    PM_REMOVE, PeekMessageW, SMTO_NORMAL, SendMessageTimeoutW, SendMessageW, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_NULL,
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -153,4 +154,55 @@ fn a_message_during_another_one_waits_for_its_turn() {
         assert_eq!(received.recv_timeout(PATIENCE).as_deref(), Ok(expected));
     }
     end(thread);
+}
+
+/// A dialog or a menu has such a loop of its own, and passes on what comes for the window.
+#[test]
+fn messages_during_a_loop_inside_another_one_keep_their_order() {
+    let (busy, is_busy) = mpsc::channel();
+    let (reports, received) = mpsc::channel();
+    let handle = move |reports: &mut Sender<usize>, message: Message| {
+        if message.id != WM_APP {
+            return None;
+        }
+        if message.wparam.0 == 0 {
+            let _ = busy.send(());
+            let end = Instant::now() + Duration::from_millis(200);
+            let mut inner = MSG::default();
+            while Instant::now() < end {
+                // SAFETY: `inner` lives long enough.
+                unsafe {
+                    if PeekMessageW(&mut inner, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&inner);
+                    } else {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            }
+        }
+        let _ = reports.send(message.wparam.0);
+        Some(LRESULT(0))
+    };
+    let thread = MessageThread::start("test", Kind::MessageOnly, |_| Ok(reports), handle).unwrap();
+    thread.post(WM_APP, 0, 0).unwrap();
+    is_busy.recv_timeout(PATIENCE).unwrap();
+    for number in 1..=5 {
+        thread.post(WM_APP, number, 0).unwrap();
+    }
+    let order: Vec<_> = (0..=5).map(|_| received.recv_timeout(PATIENCE).unwrap()).collect();
+    assert_eq!(order, [0, 1, 2, 3, 4, 5]);
+    end(thread);
+}
+
+#[test]
+fn others_cannot_end_the_thread() {
+    // The number that `MessageThread` itself uses for that.
+    for id in [0xbfff, WM_DESTROY] {
+        let (thread, received) = reporting(Kind::TopLevel);
+        thread.post(id, 0, 0).unwrap();
+        ask(thread.window(), id, 0);
+        thread.post(WM_APP, 7, 0).unwrap();
+        assert_eq!(received.recv_timeout(PATIENCE), Ok((WM_APP, 7)), "after {id:#x}");
+        end(thread);
+    }
 }

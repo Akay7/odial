@@ -37,7 +37,7 @@ A test must stay harmless when the code it checks is broken: no input that never
 
 The tests of the pictures need at least one font on the system. What `display/src/linux/overlay.rs` does is only covered by the system tests.
 
-The same three commands must pass on Windows, where a stable Rust with the MSVC toolchain is enough. There, `cargo test` must not touch what belongs to the user: no mouse hook, no keys, no real folders. Whether the other system still compiles can be checked with a target added by `rustup target add`:
+The same three commands must pass on Windows, where a stable Rust with the MSVC toolchain is enough. There, `cargo test` must not touch what belongs to the user: no mouse hook, no keys, no change of the brightness, no real folders. Whether the other system still compiles can be checked with a target added by `rustup target add`:
 
 ```sh
 cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
@@ -81,6 +81,7 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 
 - Decision logic stays pure: no I/O, and time is passed in, so it can be tested without hardware.
 - The daemon runs as the desktop user, never as root. Every account may run it, so it must only act while its user is at the screen. `daemon::operate` asks its `Presence` before every effect; do not rely on an earlier answer.
-- Only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
+- On Linux, only odial gets access to the devices: the installed program is setgid `odial`. In `main`, only open the devices inside `with_granted_group`, and use nothing there that the user controls.
+- On Windows, every program of the user can read the touchpad, so there is nothing to grant or to give up. A configured `[layout]` therefore comes first, also for touchpads that odial knows.
 - The on-screen dial is a program of its own (`display/`), without extra rights. The settings window (`settings/`) is another one. Nothing that draws, or reads fonts or icons, belongs into `odial`.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

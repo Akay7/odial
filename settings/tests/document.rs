@@ -169,7 +169,9 @@ fn changing_the_normal_menu_starts_from_the_built_in_one() {
     assert_eq!(saved(&document, "other"), ["Volume", "Brightness", "Zoom"]);
     assert_eq!(saved(&document, "a"), ["A"]);
     let brightness = &document.functions(Menu::Normal)[1];
-    assert!(brightness.value.is_some() && brightness.icon.is_some());
+    let built_in = &Config::parse("").unwrap().default.functions[2];
+    assert!(brightness.value.is_some());
+    assert_eq!((&brightness.value, &brightness.icon), (&built_in.value, &built_in.icon));
     assert_eq!(brightness.threshold, Some(45.0));
 }
 

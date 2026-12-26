@@ -17,8 +17,6 @@ use self::place::{Place, Screen};
 const VALUES: [&str; 2] = ["echo run >> '$COUNT'; echo 40", "echo 13; exit 1"];
 #[cfg(target_os = "windows")]
 const VALUES: [&str; 2] = [r#"echo run>>"$COUNT"&echo 40"#, "echo 13&exit 1"];
-/// Value commands come to Windows with `read-windows-touchpad`.
-const HAS_VALUES: bool = cfg!(target_os = "linux");
 
 const MENU: &str = r#"
 [[default.function]]
@@ -96,7 +94,7 @@ impl Rig {
 }
 
 fn value(text: &str) -> Option<&str> {
-    HAS_VALUES.then_some(text)
+    Some(text)
 }
 
 fn menu(selected: Option<usize>) -> Value {
@@ -211,7 +209,7 @@ async fn an_open_function_shows_its_value() {
     assert_eq!(rig.shown().await, function("Volume", value("40"), Some("%")));
     rig.step(1);
     assert_eq!(rig.shown().await, function("Volume", value("40"), Some("%")));
-    assert_eq!(rig.value_runs(), if HAS_VALUES { 2 } else { 0 });
+    assert_eq!(rig.value_runs(), 2);
 }
 
 #[tokio::test]

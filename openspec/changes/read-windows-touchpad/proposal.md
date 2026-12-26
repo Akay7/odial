@@ -35,4 +35,4 @@ Nothing changes on Linux. The Python driver only supports Linux.
 
 ## Impact
 
-The Windows parts `devices` and `output`, `touch`, `display`, the choice of the default configuration in `config`, the option `--value` in `main`, and more features of the crate `windows`. New: `config/default-windows.toml` and recordings of the touchpad for the tests.
+The Windows parts `devices` and `output`, `touch`, the new `contacts`, the choice of the default configuration in `config`, the option `--value` in `main`, and more features of the crate `windows`. New: `config/default-windows.toml`, the example `windows_dial`, and the description of the touchpad for the tests.

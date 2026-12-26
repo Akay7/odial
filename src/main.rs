@@ -7,10 +7,11 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::Parser;
 use odial::config::{Config, Profile};
-use odial::daemon::{self, Control, Machine, UserError};
+use odial::daemon::{self, Control, Inputs, Machine, UserError};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
+use odial::light::Lamp;
 use odial::platform::commands::Commands;
 use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
@@ -21,7 +22,7 @@ use odial::platform::{log, presence};
 use odial::setup::{Setup, Sources, UnknownTouchpad};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::timeout;
-use tracing::{info, warn};
+use tracing::info;
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
@@ -111,6 +112,7 @@ async fn run(
     let (mut sources, setups) = Sources::new(setup);
     let desktop = Desktop::connect(&devices.touchpad, setups.clone()).await?;
     let (windows, pointer) = (desktop.windows.clone(), desktop.pointer.clone());
+    let switch = desktop.switch.clone();
 
     let result = async {
         let mut previews = link.previews(&desktop, setups.clone())?;
@@ -120,12 +122,15 @@ async fn run(
         let feed = tokio::spawn(feed);
         let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
+        let light = Lamp::new(light.map(set), switch.clone());
         let mut hardware = Hardware { config, output, light, pointer, display };
 
-        let gesture = if settings.swipe {
-            "swipe from the corner icon or hold it"
+        let switching = if switch.borrow().is_some() {
+            "the driver of the touchpad switches the dial"
+        } else if settings.swipe {
+            "swipe from the corner icon or hold it to switch the dial on"
         } else {
-            "hold the corner icon"
+            "hold the corner icon to switch the dial on"
         };
         let dial = Dial::new(settings, layout, touches.far_corner(), profile);
         let stop = Notify::new();
@@ -142,10 +147,11 @@ async fn run(
                 }
             }
         };
-        info!("ready; {gesture} to switch the dial on");
+        info!("ready; {switching}");
+        let inputs = Inputs { setups, windows, switch };
         let result = tokio::select! {
             result = daemon::operate(
-                setups, dial, &mut touches, windows, &mut presence, &mut hardware, stop.notified(),
+                inputs, dial, &mut touches, &mut presence, &mut hardware, stop.notified(),
             ) => result,
             never = updating => never,
         };
@@ -159,31 +165,26 @@ async fn run(
     result
 }
 
-struct Hardware {
+struct Hardware<Set> {
     config: Config,
     output: Output,
-    light: Option<Light>,
+    light: Lamp<Set>,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
 }
 
-impl Hardware {
-    fn switch_light(&mut self, on: bool) {
-        if let Some(light) = &self.light
-            && let Err(error) = light.set(on)
-        {
-            warn!("cannot switch the light, so the dial works without it: {error}");
-            self.light = None;
-        }
-    }
+fn set(light: Light) -> impl FnMut(bool) -> io::Result<()> {
+    move |on| light.set(on)
+}
 
+impl<Set> Hardware<Set> {
     fn show(&self, update: Update) {
         // The feed only ends when this sender is gone.
         let _ = self.display.send(update);
     }
 }
 
-impl Machine for Hardware {
+impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
     fn use_profile(&mut self, profile: &Arc<Profile>) {
         self.show(Update::Profile(profile.clone()));
     }
@@ -192,7 +193,7 @@ impl Machine for Hardware {
         // Not earlier, because the new device also shows up for whoever is at the screen.
         self.output.offer(&self.config)?;
         // They may still be on from a run that was killed.
-        self.switch_light(false);
+        self.light.switch(false);
         self.show(Update::Switch(false));
         Ok(())
     }
@@ -209,7 +210,7 @@ impl Machine for Hardware {
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
         match effect {
             Effect::Switch(on) => {
-                self.switch_light(on);
+                self.light.switch(on);
                 info!("dial {}", if on { "on" } else { "off" });
                 self.show(Update::Switch(on));
             }
@@ -229,15 +230,22 @@ impl Machine for Hardware {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
-    use odial::linux::devices::cannot_open;
-    use odial::linux::output;
-
     use super::*;
 
     #[test]
+    fn what_only_the_user_can_fix_has_its_own_status() {
+        assert_eq!(exit_code(&UserError::AlreadyRunning.into()), 2);
+        assert_eq!(exit_code(&io::Error::other("lost").into()), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn missing_access_is_for_an_administrator_unless_odial_is_installed() {
+        use odial::linux::devices::cannot_open;
+        use odial::linux::output;
+
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
         let error = cannot_open(Path::new("/dev/input/event13"), denied(), false);
         let message = format!("{error:#}");

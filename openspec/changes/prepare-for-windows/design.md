@@ -71,8 +71,8 @@ Separate crates per platform were the alternative. The parts are small and used 
 | `privilege` | `with_granted_group`. On Windows there is nothing to give up, so it is finished | here |
 | `devices` | Opening the touchpad, its touches (`Touches`, far corner, vendor and product) and light, in three steps: `Devices::open`, `check` once the configuration is known, `start` once odial may run | 2 |
 | `output` | `Output` with `offer` and `perform`; `shell`, which builds a command for the system's shell; `read`, which runs a value command with a time limit and ends it with its children | 2 |
-| `presence` | `Presence` | 3 |
-| `desktop` | The active window, holding the pointer | 3 |
+| `presence` | `connect`, which gives a `Presence` | 3 |
+| `desktop` | `Desktop::connect` and `close`, with `windows`, the active window, and `pointer`, the wish to hold the pointer | 3 |
 | `link` | `Link`: previews from the settings window, one instance, and reload and stop as one stream of `Control`. `ToDisplay`, the way to the display, with `reach` and `send` | 4 |
 | `files` | Folders for configuration, state and what lives as long as the session | 4 |
 | `log` | `start`, which decides where the log goes. On Windows the error output until 4 | 4 |
@@ -80,15 +80,18 @@ Separate crates per platform were the alternative. The parts are small and used 
 
 On Linux, `desktop` and `link` share one connection to D-Bus. So there `Desktop::connect` finds out that odial already runs, and `Link::previews` gets the previews from `Desktop`. On Windows, `Link::open` is the place for the first and `previews` for the second. The errors that only the user can fix, `daemon::UserError`, are shared.
 
+In the log on Linux, messages that moved have another module in front, such as `odial::linux::desktop`. `ODIAL_LOG=odial=debug` works as before.
+
 `light::reports`, `Touch` and `Point` stay shared. The mark of odial's own events, `output::MARK` (`0x6f64_6961`), is there from the start, because 2 sends it and 3 looks for it.
 
-On Windows every part starts as a stand-in that is missing: no touchpad, no light, no window, nobody at the screen. The daemon can already live without most of them. So 2 to 5 each replace their own files, and do not touch those of the others. Every stand-in has the comment `STAND-IN`, so that `install-on-windows` can look for it. `files` gets its final folders here already, because `--check` needs them: `%APPDATA%\odial` for the configuration, `%LOCALAPPDATA%\odial` for the rest. Both come from the environment variables, so that tests can use other folders. Without a complete path in them there is an error, and no guess. `files::session` is also below `%LOCALAPPDATA%\odial`, and makes that folder, because Windows has none that is emptied when the session ends.
+On Windows every part starts as a stand-in that is missing: no touchpad, no light, no window, nobody at the screen. The daemon can already live without most of them. So 2 to 5 each replace their own files, and do not touch those of the others. Every stand-in has the comment `STAND-IN`, so that `install-on-windows` can look for it. `files` gets its final folders here already, because `--check` needs them: `%APPDATA%\odial` for the configuration, `%LOCALAPPDATA%\odial` for the rest. Both come from the environment variables, so that tests can use other folders. Without a complete path in them, `configuration` and `state` are errors and guess nothing. `files::session` is also below `%LOCALAPPDATA%\odial`, and makes that folder, because Windows has none that is emptied when the session ends. It cannot fail, so without that path it takes `odial` in the folder for temporary files.
 
 Touches, windows, the end of the session and the mouse hook all arrive through the message loop of a window. So `windows::messages` has one helper for that: a thread with an invisible window, which hands messages to a function and ends cleanly. The window can be a top-level one, because Windows does not tell others about the end of the session. 2, 3 and 4 each start their own:
 
 - `MessageThread::start(name, kind, setup, handle)` calls `setup` on the thread and reports its error. `handle` gets what `setup` has made with each message, and may answer it. Dropping the `MessageThread` drops that on the thread, while the window still exists, and waits for the end.
 - `WM_CLOSE` from others does not end it, but `handle` sees it.
-- If a message comes while `handle` is busy, an own one (from `WM_APP` on) waits for its turn, and Windows answers all others.
+- If a message comes while `handle` is busy, an own one (from `WM_APP` on) waits for its turn, in order, and Windows answers all others.
+- Nobody but its owner can end the thread. Messages have to be posted to its window: `PostThreadMessageW` does not reach `handle`.
 
 The name `messages` is taken by this. 4 needs another one for what the programs send each other.
 

@@ -43,12 +43,21 @@ pub trait Touches {
     fn next(&mut self) -> impl Future<Output = io::Result<Vec<Touch>>>;
 }
 
-/// Knows whether odial's user is at the screen.
+/// Whether odial may act now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Its user is at the screen, and nothing else is in the way.
+    Here,
+    /// Not now, and why. It becomes the start of a sentence in the log.
+    Away(String),
+}
+
+/// Knows whether odial may act: above all, whether its user is at the screen.
 pub trait Presence {
     /// Waits until that may have changed. Must be safe to cancel.
     fn changed(&mut self) -> impl Future<Output = io::Result<()>>;
     /// Finds out how it is now.
-    fn check(&mut self) -> impl Future<Output = io::Result<bool>>;
+    fn check(&mut self) -> impl Future<Output = io::Result<Standing>>;
 }
 
 /// What carries out the dial's effects.
@@ -66,20 +75,28 @@ pub trait Machine {
     fn is_settings_open(&mut self) -> bool;
 }
 
+/// What the dial goes by, besides touches. It starts with what is there, and uses later ones
+/// from when they come.
+pub struct Inputs {
+    pub setups: watch::Receiver<Arc<Setup>>,
+    pub windows: watch::Receiver<Active>,
+    /// See `Dial::follow`.
+    pub switch: watch::Receiver<Option<bool>>,
+}
+
 /// Runs the dial while its user is at the screen. Touches belong to someone else when not.
 ///
-/// The dial starts with the current one of `setups` and uses later ones from when they come.
 /// Runs until `stop` is ready or something fails. Either way, the dial is switched off and the
 /// pointer released before this returns.
 pub async fn operate(
-    mut setups: watch::Receiver<Arc<Setup>>,
+    inputs: Inputs,
     mut dial: Dial,
     touches: &mut impl Touches,
-    mut windows: watch::Receiver<Active>,
     presence: &mut impl Presence,
     machine: &mut impl Machine,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    let Inputs { mut setups, mut windows, mut switch } = inputs;
     tokio::pin!(stop);
     // Not marked as seen: the caller may have prepared the dial and the machine with an older one.
     let mut setup = setups.borrow().clone();
@@ -87,6 +104,8 @@ pub async fn operate(
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
     let mut here = false;
+    // Why not, if that is known already.
+    let mut reason = None;
     let mut check = true;
     let mut is_new = false;
     let mut find_profile = false;
@@ -99,26 +118,32 @@ pub async fn operate(
                 answer = presence.check() => answer,
             };
             match answer {
-                Ok(true) if !here => {
+                Ok(Standing::Here) if !here => {
                     here = true;
+                    reason = None;
                     is_new = false;
                     info!("at the screen");
                     if let Err(error) = machine.arrive() {
                         break Err(error);
                     }
+                    effects.extend(dial.follow(*switch.borrow_and_update()));
                 }
-                Ok(true) if std::mem::take(&mut is_new) => {
+                Ok(Standing::Here) if std::mem::take(&mut is_new) => {
                     if let Err(error) = machine.renew() {
                         break Err(error);
                     }
                 }
-                Ok(false) if here => {
-                    here = false;
-                    info!("someone else is at the screen, so the dial pauses");
+                Ok(Standing::Here) => {}
+                Ok(Standing::Away(why)) => {
+                    if reason.as_ref() != Some(&why) {
+                        info!("{why}, so the dial pauses");
+                        reason = Some(why);
+                    }
                     effects.retain(is_release);
-                    effects.extend(dial.shut_down());
+                    if std::mem::take(&mut here) {
+                        effects.extend(dial.shut_down());
+                    }
                 }
-                Ok(_) => {}
                 Err(error) => break Err(error),
             }
         }
@@ -160,6 +185,10 @@ pub async fn operate(
                 Err(error) => break Err(error),
             },
             Ok(()) = windows.changed() => find_profile = true,
+            // During a pause, the dial stays off. It catches up when that ends.
+            Ok(()) = switch.changed(), if here => {
+                effects = dial.follow(*switch.borrow_and_update());
+            }
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();
                 machine.use_config(&setup.config);

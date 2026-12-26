@@ -10,7 +10,10 @@ pub use key::Key;
 mod key;
 
 /// The shipped example, which is also the source of the built-in default profile.
+#[cfg(not(target_os = "windows"))]
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+#[cfg(target_os = "windows")]
+pub const DEFAULT_CONFIG: &str = include_str!("../config/default-windows.toml");
 
 /// The default of `hide_after`, in seconds.
 pub const HIDE_AFTER: f64 = 5.0;
@@ -225,6 +228,15 @@ pub struct Active {
     /// Never the settings window. While that is the active one, this is the one before.
     pub window: Window,
     pub is_settings: bool,
+}
+
+impl Active {
+    /// How it is when this window becomes active, or the settings window if there is none.
+    pub fn after(&self, window: Option<Window>) -> Self {
+        // The user sets up the dial there, for the window that they came from.
+        let is_settings = window.is_none();
+        Self { window: window.unwrap_or_else(|| self.window.clone()), is_settings }
+    }
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.

@@ -13,6 +13,7 @@ use super::link::{self, Reached};
 use super::pipe::{Names, Program};
 use super::requests::{Client, Request};
 use super::supervisor;
+use super::value::Quantity;
 
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const POLL_DELAY: Duration = Duration::from_millis(20);
@@ -28,6 +29,9 @@ pub struct Commands {
     /// Run odial and its display, and start them again after a failure
     #[arg(long, exclusive = true)]
     session: bool,
+    /// Print the volume or the brightness in percent and exit
+    #[arg(long, value_name = "NAME", exclusive = true)]
+    value: Option<Quantity>,
 }
 
 impl Commands {
@@ -40,7 +44,7 @@ impl Commands {
         } else if self.session {
             return Some(supervisor::session());
         } else {
-            return None;
+            print(self.value?)
         };
         // These only print, without a log.
         Some(match result {
@@ -51,6 +55,15 @@ impl Commands {
             }
         })
     }
+}
+
+/// For the value commands of the configuration.
+fn print(quantity: Quantity) -> io::Result<()> {
+    let percent = quantity
+        .read()
+        .map_err(|error| io::Error::new(error.kind(), format!("odial: cannot read it: {error}")))?;
+    println!("{percent}");
+    Ok(())
 }
 
 fn run(command: impl AsyncFnOnce(&Names) -> io::Result<()>) -> io::Result<()> {

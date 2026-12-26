@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use odial::config::{Active, Config, Menu, Profile, Window};
-use odial::daemon::{self, Control, Machine, Presence, Touches};
+use odial::daemon::{self, Control, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect};
 use odial::preview::{Draft, Preview};
 use odial::setup::{Setup, Sources};
@@ -438,8 +438,8 @@ impl Presence for AlwaysHere {
         std::future::pending().await
     }
 
-    async fn check(&mut self) -> io::Result<bool> {
-        Ok(true)
+    async fn check(&mut self) -> io::Result<Standing> {
+        Ok(Standing::Here)
     }
 }
 
@@ -528,9 +528,11 @@ async fn the_dial_follows_the_requests() {
         let (corner, profile) = (Point { x: 4010.0, y: 2443.0 }, Arc::new(config.default.clone()));
         let dial = Dial::new(config.settings.clone(), layout, corner, profile);
         let (mut touches, mut presence) = (Script(touches), AlwaysHere);
+        let (_switch, switch) = watch::channel(None);
+        let inputs = Inputs { setups, windows: active, switch };
         let result = tokio::select! {
             result = daemon::operate(
-                setups, dial, &mut touches, active, &mut presence, &mut machine, stop.notified(),
+                inputs, dial, &mut touches, &mut presence, &mut machine, stop.notified(),
             ) => result,
             never = updating => never,
         };

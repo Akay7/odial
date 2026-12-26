@@ -12,9 +12,6 @@ use tokio::time::{sleep, timeout};
 
 use self::place::Place;
 
-/// Value commands come to Windows with `read-windows-touchpad`.
-const HAS_VALUES: bool = cfg!(target_os = "linux");
-
 /// Sends the updates, which all wait before the first message, and returns what the display shows.
 async fn shown(profile: &str, updates: Vec<Update>) -> View {
     let place = Place::new();
@@ -78,7 +75,7 @@ async fn every_kind_of_picture_arrives() {
     let pressed = Update::Feedback(Feedback::Press(true));
     let expected = View::Pressed { title: Some("a } b".into()) };
     assert_eq!(shown(profile, vec![on(), view(Some(0), None), pressed]).await, expected);
-    let value = HAS_VALUES.then(|| "40".into());
+    let value = Some("40".into());
     let (title, unit) = ("a } b".into(), Some("%".into()));
     let expected = View::Function { title, value, unit };
     assert_eq!(shown(profile, vec![on(), view(Some(0), Some(0))]).await, expected);

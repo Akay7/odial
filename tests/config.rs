@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use odial::config::{
-    Action, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
+    Action, Active, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
 };
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
@@ -41,10 +41,26 @@ fn empty_configuration_uses_defaults() {
     assert!(config.layout.is_none());
 }
 
+const FOR_LINUX: &str = include_str!("../config/default.toml");
+const FOR_WINDOWS: &str = include_str!("../config/default-windows.toml");
+
 #[test]
 fn the_shipped_file_equals_the_built_in_defaults() {
-    let shipped = parse(include_str!("../config/default.toml"));
-    assert_eq!(shipped, parse(""));
+    let shipped = if cfg!(target_os = "windows") { FOR_WINDOWS } else { FOR_LINUX };
+    assert_eq!(parse(shipped), parse(""));
+}
+
+#[test]
+fn the_defaults_of_both_systems_only_differ_in_commands_and_pictures() {
+    let common = |text| {
+        let mut config = parse(text);
+        for function in &mut config.default.functions {
+            function.icon = None;
+            function.value = function.value.take().map(|_| "a command".into());
+        }
+        config
+    };
+    assert_eq!(common(FOR_LINUX), common(FOR_WINDOWS));
 }
 
 #[test]
@@ -526,4 +542,21 @@ fn groups_that_cannot_work_are_rejected() {
     let empty = "[[default.function]]\ntitle = \"Empty\"\nfunction = []\n";
     let error = Config::parse(empty).unwrap_err().to_string();
     assert!(error.contains("Empty"), "{error}");
+}
+
+// Where the user works
+
+#[test]
+fn the_settings_window_keeps_the_window_before() {
+    let window = |class: &str| Window { class: class.into(), ..Default::default() };
+    let start = Active::default();
+    let expected = Active { window: Window::default(), is_settings: true };
+    assert_eq!(start.after(None), expected, "nothing was active before");
+
+    let firefox = expected.after(Some(window("firefox")));
+    assert_eq!(firefox, Active { window: window("firefox"), is_settings: false });
+    let settings = firefox.after(None);
+    assert_eq!(settings, Active { window: window("firefox"), is_settings: true });
+    assert_eq!(settings.after(None), settings);
+    assert_eq!(settings.after(Some(window("gimp"))).window, window("gimp"));
 }
