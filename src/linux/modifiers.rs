@@ -8,6 +8,7 @@ use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyhow::Context;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio::net::UnixStream;
@@ -98,7 +99,7 @@ impl Follower {
                 debug!("the desktop does not tell which keys are held: {error:#}");
             } else {
                 warn!(
-                    "cannot ask the desktop which keys are held, so a function with a key only works from the menu: {error:#}"
+                    "cannot ask the desktop which keys are held, so a function with a key only works from the menu. It needs KDE Plasma 6.6 or newer on Wayland: {error:#}"
                 );
             }
             let delay = RETRY_DELAY * 2_u32.pow(self.failures.min(6));
@@ -116,7 +117,10 @@ impl Follower {
     async fn listen(&mut self) -> anyhow::Result<Infallible> {
         // Not `connect_to_env`, which would also take the number of an open file from
         // WAYLAND_SOCKET. The user could name one of the devices that only odial may open.
-        let stream = UnixStream::connect(&self.socket).await?.into_std()?;
+        let stream = UnixStream::connect(&self.socket)
+            .await
+            .with_context(|| format!("no connection to {}", self.socket.display()))?
+            .into_std()?;
         let connection = Connection::from_socket(stream)?;
         let mut queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());

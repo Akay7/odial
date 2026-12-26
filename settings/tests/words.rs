@@ -18,6 +18,7 @@ mod expected {
     pub const PLACE: &str = "in the Start menu.";
     pub const COMMAND: &str = "notepad";
     pub const STYLE: &str = "Windows colours";
+    pub const HELD_KEY: &str = "whatever the dial shows.";
 }
 
 #[cfg(target_os = "linux")]
@@ -28,6 +29,7 @@ mod expected {
     pub const PLACE: &str = "in the program menu.";
     pub const COMMAND: &str = "konsole";
     pub const STYLE: &str = "KDE colours";
+    pub const HELD_KEY: &str = "This needs KDE Plasma 6.6 or newer.";
 }
 
 const FILE: &str = r#"
@@ -84,6 +86,8 @@ fn the_question_is_the_one_of_the_desktop() {
 fn hints_fit_the_system() {
     let dial = texts(vec![Message::OpenScreen]);
     assert!(dial.iter().any(|text| text.ends_with(expected::PLACE)), "{dial:?}");
+    let function = texts(vec![Message::AddFunction, Message::OwnFunction]);
+    assert!(function.iter().any(|text| text.ends_with(expected::HELD_KEY)), "{function:?}");
     assert_eq!(words::EXAMPLE_COMMAND, expected::COMMAND);
     assert_eq!(words::DESKTOP_STYLE, expected::STYLE);
 }

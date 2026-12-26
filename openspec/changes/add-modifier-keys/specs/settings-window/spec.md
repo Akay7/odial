@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Choosing the key of a function
-For each function that can be turned, the window SHALL offer to use it while Shift, Ctrl or Alt is held, or with no key. The list of functions SHALL show the key. A key that another function of the same menu has, also in a group, SHALL be refused with the name of that function.
+For each function that can be turned, the window SHALL offer to use it while Shift, Ctrl or Alt is held, or with no key. The list of functions SHALL show the key. A key that another function of the same menu has, also in a group, SHALL be refused with the name of that function. On Linux, the window SHALL say which version of KDE Plasma this needs.
 
 #### Scenario: Volume with Shift
 - **WHEN** the user chooses Shift for Volume and saves

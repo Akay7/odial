@@ -373,6 +373,10 @@ async fn a_missing_desktop_is_named_once() {
     assert_eq!(modifiers.held(), None);
     let written = log.take();
     assert_eq!(written.matches("cannot ask the desktop").count(), 1, "{written}");
+    let socket = desktop.socket();
+    for part in ["Plasma 6.6", "Wayland", socket.to_str().unwrap()] {
+        assert!(written.contains(part), "{part}: {written}");
+    }
     assert_eq!(written.lines().count(), 1, "{written}");
 }
 

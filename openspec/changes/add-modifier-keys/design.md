@@ -41,9 +41,11 @@ A touch that has used the key does nothing more without it. Otherwise the rest o
 
 ### 5. Own keys
 
-KWin has one state for all keyboards, so it also reports Ctrl when the virtual device of odial presses it. Its shortcuts are pressed and released at once. So on Linux a change only counts when it has lasted for 30 ms. While fast steps keep changing it, the last one that has lasted stays. The user does not notice 30 ms, because the finger still has to move.
+KWin has one state for all keyboards, so it also reports Ctrl when the virtual device of odial presses it. Its shortcuts are pressed and released at once. So on Linux a change only counts when it has lasted for 30 ms. While fast steps keep changing it, the last one that has lasted stays. The user does not notice 30 ms, because the finger still has to move. If odial was busy and reads the press and the release of its own key late, neither counts.
 
 On Windows a whole shortcut is sent in one call, and nobody can ask in between. But releasing Ctrl there also ends the Ctrl that the user holds. So `Output` leaves out the keys of a shortcut whose modifier is held on either side.
+
+If the user lets Ctrl go in the microseconds between this question and the shortcut, the application gets the letter alone. Pressing the Ctrl of the other side instead would avoid that, but some programs treat the right Ctrl in another way, and for Alt it would be AltGr. So this stays.
 
 ### 6. The held key reaches the application
 
@@ -51,7 +53,7 @@ Shift and the wheel scroll sideways in most programs, and Ctrl and the wheel zoo
 
 ### 7. The settings window
 
-The dialog of a function gets a row "With a key held": none, Shift, Ctrl, Alt, in the look of each system. It is only there for functions that turn. A key that another function of the menu has is refused as a repeated title is. `Document` writes `modifier` like the other settings, without touching anything else.
+The dialog of a function gets a row "With a key held": none, Shift, Ctrl, Alt, in the look of each system. The hint below it names the version of KDE Plasma on Linux, because nothing else in the window would tell why a key does nothing. It is only there for functions that turn. A key that another function of the menu has is refused as a repeated title is. `Document` writes `modifier` like the other settings, without touching anything else.
 
 ## Risks
 

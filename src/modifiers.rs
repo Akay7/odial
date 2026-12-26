@@ -41,12 +41,11 @@ pub struct Steady {
 }
 
 impl Steady {
-    /// Takes what is held from now on.
+    /// Takes what is held from now on. A change that `key` has not made count yet is forgotten if
+    /// this ends it: after a busy moment, nobody knows how long it really was there.
     pub fn report(&mut self, key: Option<Modifier>, now: Instant) {
-        // The one before may have lasted without anybody looking.
-        let is_same = self.key(now) == key;
         match self.next {
-            _ if is_same => self.next = None,
+            _ if self.key == key => self.next = None,
             Some((next, _)) if next == key => {}
             _ => self.next = Some((key, now)),
         }

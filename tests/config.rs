@@ -662,6 +662,23 @@ fn a_function_can_have_a_key() {
     }
 }
 
+/// odial only asks for keys if this is true.
+#[test]
+fn a_key_in_any_menu_is_used() {
+    let app = |keys| format!("{KATE}{}", with_keys("app", keys));
+    let (with, without) = (app(["", "ctrl", ""]), app(["", "", ""]));
+    let default = with_keys("default", ["", "", "alt"]);
+    for (file, expected) in [
+        (without.clone(), false),
+        (with.clone(), true),
+        (format!("{without}{with}"), true),
+        (format!("{with}{without}"), true),
+        (format!("{default}{without}"), true),
+    ] {
+        assert_eq!(parse(&file).uses_keys(), expected, "{file}");
+    }
+}
+
 #[test]
 fn no_built_in_function_has_a_key() {
     for file in ["", FOR_LINUX, FOR_WINDOWS] {

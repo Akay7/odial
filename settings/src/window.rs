@@ -1679,9 +1679,7 @@ impl Editor {
                 .on_press(Message::Modifier(key))
                 .into()
         });
-        let explanation = "Hold this key and turn the dial to use the function at once, whatever \
-                           the dial shows.";
-        column![text("With a key held"), row(keys).spacing(6), hint(explanation, colours)]
+        column![text("With a key held"), row(keys).spacing(6), hint(words::HELD_KEY, colours)]
             .spacing(6)
             .into()
     }

@@ -26,12 +26,18 @@ fn only_a_single_key_counts() {
     }
 }
 
-/// Reports with their times in milliseconds, and what counts right after each.
+/// Reports with their times in milliseconds, and what counts right after each. Changes that are due
+/// in between are taken in time, as somebody does who also waits for them.
 fn follow(reports: &[(u64, Option<Modifier>)]) -> (Steady, Instant, Vec<Option<Modifier>>) {
     let (mut steady, start) = (Steady::default(), Instant::now());
     let mut counted = Vec::new();
     for (time, key) in reports {
         let now = start + Duration::from_millis(*time);
+        if let Some(due) = steady.due()
+            && due < now
+        {
+            steady.key(due);
+        }
         steady.report(*key, now);
         counted.push(steady.key(now));
     }
@@ -49,7 +55,6 @@ fn a_change_counts_when_it_has_lasted() {
     // The same again does not start the time anew.
     let (_, _, counted) = follow(&[(0, SHIFT), (20, SHIFT), (30, SHIFT)]);
     assert_eq!(counted, [None, None, SHIFT]);
-    // Nobody has looked in between.
     let (_, _, counted) = follow(&[(0, SHIFT), (500, None), (529, None), (530, None)]);
     assert_eq!(counted, [None, SHIFT, SHIFT, None]);
 }
@@ -69,4 +74,21 @@ fn what_odial_presses_itself_does_not_count() {
     steady.report(None, start + Duration::from_millis(1100));
     assert_eq!(steady.key(start + Duration::from_millis(1129)), SHIFT);
     assert_eq!(steady.key(start + Duration::from_millis(1130)), None);
+}
+
+/// odial has read that its own Ctrl is down, and is busy with something else until long after the
+/// release. That comes first then, so nobody knows how long Ctrl was down.
+#[test]
+fn a_change_that_is_over_does_not_count_late() {
+    for (before, own) in [(SHIFT, None), (None, CTRL)] {
+        let (mut steady, start) = (Steady::default(), Instant::now());
+        let at = |time| start + Duration::from_millis(time);
+        steady.report(before, at(0));
+        assert_eq!(steady.key(at(100)), before);
+        steady.report(own, at(200));
+        steady.report(before, at(300));
+        assert_eq!(steady.due(), None);
+        assert_eq!(steady.key(at(300)), before);
+        assert_eq!(steady.key(at(400)), before);
+    }
 }
