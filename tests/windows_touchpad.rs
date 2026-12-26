@@ -16,7 +16,7 @@ use odial::light;
 use odial::touch::{Point, Touch};
 use odial::windows::devices::{self, Light};
 use odial::windows::reports::Description;
-use odial::windows::touchpad::{self, Device, Input, Reading, TouchReader};
+use odial::windows::touchpad::{self, Backlog, Device, Input, Reading, TouchReader};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     GIDC_ARRIVAL, GIDC_REMOVAL, PostMessageW, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
@@ -153,12 +153,34 @@ fn one_message_can_have_several_reports() {
 }
 
 #[test]
-fn a_message_without_whole_reports_is_left_out() {
-    let mut reading = reading();
-    for (bytes, size) in [(&[][..], 0), (&[4; 48], 0), (&[4; 10], 48), (&[], 48)] {
-        assert_eq!(reading.read(bytes, size, false), []);
+fn a_report_that_cannot_be_read_is_lost() {
+    let finger = [Finger::at(10, 20)];
+    let whole = made::report(80, &finger);
+    let mut other = whole.clone();
+    other[0] = 0x0d;
+
+    for (bytes, size) in [(&other[..], 48), (&whole[..20], 20), (&whole[..20], 48), (&whole, 0)] {
+        let mut reading = reading();
+        assert_eq!(read(&mut reading, &[made::report(40, &finger)]).len(), 1);
+        let touches = reading.read(bytes, size, false);
+        assert_eq!(touches, [Touch::Cancel], "{} bytes, {size}", bytes.len());
+        let moved = made::report(120, &[Finger::at(11, 20)]);
+        assert_eq!(read(&mut reading, &[moved]), [], "it may be another finger");
+        let lifted = [Finger { is_down: false, ..finger[0] }];
+        assert_eq!(read(&mut reading, &[made::report(160, &lifted)]), []);
+        assert_eq!(read(&mut reading, &[made::report(200, &finger)]).len(), 1);
     }
-    assert_eq!(read(&mut reading, &[made::report(40, &[Finger::at(1, 2)])]).len(), 1);
+}
+
+#[test]
+fn a_message_without_reports_says_nothing() {
+    let mut reading = reading();
+    assert_eq!(read(&mut reading, &[made::report(40, &[Finger::at(10, 20)])]).len(), 1);
+    for size in [0, 48] {
+        assert_eq!(reading.read(&[], size, false), []);
+    }
+    let moved = made::report(80, &[Finger::at(11, 20)]);
+    assert_eq!(read(&mut reading, &[moved]), [Touch::Move(point(11, 20))]);
 }
 
 #[test]
@@ -186,6 +208,21 @@ fn a_message_is_outdated_after_a_second() {
         // The two clocks are read at different moments.
         assert!(!touchpad::is_outdated(sent as i32, sent.wrapping_sub(16)));
     }
+}
+
+#[test]
+fn touches_that_were_taken_too_late_only_end_the_touch() {
+    let (down, moved) = (Touch::Down(point(10, 20)), Touch::Move(point(11, 20)));
+    let mut backlog = Backlog::default();
+    assert_eq!(backlog.take(vec![down, moved], true), [], "nobody knows of a touch yet");
+    assert_eq!(backlog.take(vec![moved], false), [], "its start was left out");
+    assert_eq!(backlog.take(vec![Touch::Up, down, moved], false), [down, moved]);
+    assert_eq!(backlog.take(vec![moved, Touch::Up, down], true), [Touch::Cancel]);
+    assert_eq!(backlog.take(vec![moved], true), [], "once is enough");
+    assert_eq!(backlog.take(vec![Touch::Cancel], false), []);
+    assert_eq!(backlog.take(vec![down], false), [down]);
+    assert_eq!(backlog.take(vec![Touch::Up], false), [Touch::Up]);
+    assert_eq!(backlog.take(vec![down, Touch::Up], true), []);
 }
 
 // Whole gestures
@@ -327,13 +364,37 @@ fn a_device_without_the_light_is_an_error() {
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Longer than a touch may wait, but not by much.
+const TOO_LONG: Duration = Duration::from_millis(1200);
+/// The number of a message that keeps the thread of the reader busy for that long.
+const BUSY: isize = 1000;
+
 /// A reader that gets the reports put into the list instead of those of a real touchpad.
 fn reader() -> (TouchReader, Arc<Mutex<Vec<Input>>>) {
     let inputs = Arc::<Mutex<Vec<Input>>>::default();
     let source = inputs.clone();
     let touchpad = device("ASCF1A03&Col02", PX13, PRECISION_TOUCHPAD);
-    let from = move |index: LPARAM| source.lock().unwrap().get(index.0 as usize).cloned();
+    let from = move |index: LPARAM| {
+        if index.0 == BUSY {
+            thread::sleep(TOO_LONG);
+        }
+        source.lock().unwrap().get(index.0 as usize).cloned()
+    };
     (TouchReader::with_source(&touchpad, description(), from).unwrap(), inputs)
+}
+
+/// The same with these reports, after one without a finger.
+fn reader_with(reports: &[Vec<u8>]) -> TouchReader {
+    let (reader, inputs) = reader();
+    let reports = [&[made::report(0, &[])], reports].concat();
+    let input = |data: Vec<u8>| Input { device: 1, size: data.len(), data };
+    inputs.lock().unwrap().extend(reports.into_iter().map(input));
+    post(&reader, WM_INPUT, 1, 0);
+    reader
+}
+
+fn finger_at(x: u32) -> Vec<u8> {
+    made::report(1, &[Finger::at(x, 20)])
 }
 
 fn post(reader: &TouchReader, id: u32, wparam: u32, lparam: isize) {
@@ -381,6 +442,93 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
 
     post(&reader, WM_INPUT, 1, 1);
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))], "a new finger");
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel], "after each silence");
+    end(reader);
+}
+
+/// Otherwise a touch would end in the middle of a turn.
+#[tokio::test]
+async fn reports_that_go_on_are_no_silence() {
+    const ENOUGH: Duration = Duration::from_millis(600);
+    let mut reader = reader_with(&[finger_at(10), finger_at(12)]);
+    // A computer that is too busy for this test makes a real silence. Then once more.
+    for _ in 0..20 {
+        let (start, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
+        let mut touches = Vec::new();
+        while start.elapsed() < ENOUGH {
+            post(&reader, WM_INPUT, 1, 1 + touches.len() as isize % 2);
+            touches.extend(next(&mut reader).await.unwrap());
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if longest < Duration::from_millis(125) {
+            let is_move = |touch: &Touch| matches!(touch, Touch::Move(_));
+            assert!(touches.len() > 4 && touches[1..].iter().all(is_move), "{touches:?}");
+            return end(reader);
+        }
+        post(&reader, WM_INPUT, 1, 0);
+        while !matches!(next(&mut reader).await.unwrap()[..], [Touch::Up | Touch::Cancel]) {}
+    }
+    panic!("the computer is always too busy");
+}
+
+/// Neither may hold the pointer, or keep the next finger from being a new one.
+#[tokio::test]
+async fn broken_and_empty_messages_do_not_keep_a_touch_open() {
+    let broken = finger_at(10)[..20].to_vec();
+    let mut reader = reader_with(&[finger_at(10), broken, vec![]]);
+    for index in [2, 3] {
+        post(&reader, WM_INPUT, 1, 1);
+        assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))], "{index}");
+        let start = Instant::now();
+        let touches = loop {
+            post(&reader, WM_INPUT, 1, index);
+            let waiting = tokio::time::timeout(Duration::from_millis(20), reader.next());
+            if let Ok(touches) = waiting.await {
+                break touches.unwrap();
+            }
+            assert!(start.elapsed() < PATIENCE, "the touch stays open");
+        };
+        assert_eq!(touches, [Touch::Cancel]);
+        // While nobody touches it, one more, and then silence.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        post(&reader, WM_INPUT, 1, index);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    post(&reader, WM_INPUT, 1, 1);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))]);
+    end(reader);
+}
+
+/// The dial did not run for a while.
+#[tokio::test]
+async fn touches_that_waited_for_the_dial_are_left_out() {
+    let mut reader = reader_with(&[finger_at(10), finger_at(12)]);
+    post(&reader, WM_INPUT, 1, 1);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))]);
+    post(&reader, WM_INPUT, 1, 2);
+    thread::sleep(TOO_LONG);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel], "and not the movement");
+    // Also what came last is too old by then.
+    thread::sleep(TOO_LONG);
+    post(&reader, WM_INPUT, 1, 1);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))], "a new finger");
+    end(reader);
+}
+
+/// The thread of the reader did not run for a while, so reports may be missing.
+#[tokio::test]
+async fn reports_that_waited_for_the_reader_are_a_loss() {
+    let mut reader = reader_with(&[finger_at(10), finger_at(12)]);
+    post(&reader, WM_INPUT, 1, 1);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))]);
+    post(&reader, WM_INPUT, 1, BUSY);
+    post(&reader, WM_INPUT, 1, 1);
+    // Until it has looked at the old report, but not until the silence.
+    thread::sleep(TOO_LONG + Duration::from_millis(50));
+    post(&reader, WM_INPUT, 1, 2);
+    assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel], "and not a movement");
     end(reader);
 }
 
@@ -397,9 +545,15 @@ async fn the_reader_fails_when_the_touchpad_is_gone() {
     end(reader);
 }
 
-/// Without a touchpad, too.
 #[test]
 fn the_thread_ends_with_the_reader() {
+    end(reader().0);
+}
+
+/// Windows only tells of its removal once the reader is there.
+#[test]
+fn a_touchpad_that_is_gone_before_the_start_is_an_error() {
     let touchpad = device("ASCF1A03&Col02", PX13, PRECISION_TOUCHPAD);
-    end(TouchReader::new(&touchpad, description()).unwrap());
+    let result = TouchReader::new(&touchpad, description());
+    assert_eq!(result.err().map(|error| error.kind()), Some(std::io::ErrorKind::NotConnected));
 }

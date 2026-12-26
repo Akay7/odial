@@ -22,7 +22,7 @@ On Windows, the system SHALL find the built-in ASUS touchpad among the precision
 - **THEN** the dial works again without help from the user
 
 ### Requirement: Fingers on Windows
-On Windows, the rules for one and for several fingers SHALL be the same as on Linux. As there, a contact SHALL count also if the touchpad marks it as not meant, because it does that to every touch that begins at the corner icon. If reports are missing while a finger is down, the system SHALL cancel the touch.
+On Windows, the rules for one and for several fingers SHALL be the same as on Linux. As there, a contact SHALL count also if the touchpad marks it as not meant, because it does that to every touch that begins at the corner icon. If reports are missing or cannot be read while a finger is down, or have waited for more than a second, the system SHALL cancel the touch.
 
 #### Scenario: Two-finger scrolling
 - **WHEN** two fingers scroll across the dial
@@ -35,6 +35,10 @@ On Windows, the rules for one and for several fingers SHALL be the same as on Li
 #### Scenario: Lift not reported
 - **WHEN** a finger is down and no report has come for a quarter of a second
 - **THEN** the touch is cancelled, and the next touch works normally
+
+#### Scenario: Computer was busy
+- **WHEN** odial could not react to a finger for more than a second
+- **THEN** it does not catch up on what the finger did meanwhile, and the next touch works normally
 
 ## MODIFIED Requirements
 

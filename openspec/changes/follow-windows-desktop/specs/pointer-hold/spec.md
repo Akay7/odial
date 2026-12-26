@@ -26,11 +26,19 @@ On Windows, the system SHALL keep the pointer still and SHALL suppress clicks an
 - **THEN** the pointer moves as usual, without a noticeable delay
 
 ### Requirement: Nothing left held on Windows
-On Windows, holding the pointer SHALL end with odial, however it ends, and SHALL NOT change any setting of the touchpad.
+On Windows, holding the pointer SHALL end with odial, however it ends, SHALL end after a few seconds if odial hangs, and SHALL NOT change any setting of the touchpad. It SHALL NOT leave a mouse button pressed, also if Windows did not tell odial about every press and release.
 
 #### Scenario: Crash
 - **WHEN** odial is killed while a finger is on the dial
 - **THEN** the pointer moves again at once, without starting odial again
+
+#### Scenario: odial hangs
+- **WHEN** odial no longer handles touches while a finger is on the dial
+- **THEN** all mice work again within three seconds, although odial still runs
+
+#### Scenario: Release that odial has not seen
+- **WHEN** a press was suppressed, its release went to a prompt of Windows, and the user clicks a few seconds later
+- **THEN** the click arrives completely, and no button stays pressed
 
 ## MODIFIED Requirements
 

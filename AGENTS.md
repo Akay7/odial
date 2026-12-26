@@ -43,7 +43,7 @@ The same three commands must pass on Windows, where a stable Rust with the MSVC 
 cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 ```
 
-The other way round, `--target x86_64-pc-windows-msvc` should do the same on Linux, but was not tried. GitHub runs the checks on both.
+The other way round, `--target x86_64-pc-windows-msvc` should do the same on Linux, but was not tried. GitHub runs the checks on Linux; the job for Windows waits for a permission, see task 3.4 of `prepare-for-windows`.
 
 A test that starts one of the programs on Windows must not reach an odial that is in use. It sets `ODIAL_PIPES`, which takes the place of `odial` at the beginning of the names of all pipes, and `APPDATA`, `LOCALAPPDATA`, `TMP` and `TEMP` to a folder of its own. Programs pass these on to those that they start. Every program gets a time limit, and ends with its test, also if that fails. On a laptop with the touchpad, a real `odial` would hold the pointer: give it a configuration that it refuses, as `Home` in `tests/program.rs` does, or take its name first.
 

@@ -166,6 +166,11 @@ pub fn shell(command: &str) -> Command {
     shell
 }
 
+/// What a program has written.
+pub fn text(written: &[u8]) -> String {
+    String::from_utf8_lossy(written).into_owned()
+}
+
 /// Runs a shell command and waits for its end, but not longer than `limit`: then it is ended
 /// with everything that it has started, and the error is `TimedOut`.
 pub async fn read(command: &str, limit: Duration) -> io::Result<process::Output> {

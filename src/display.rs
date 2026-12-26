@@ -189,6 +189,6 @@ async fn read_value(command: &str) -> Option<String> {
             return None;
         }
     };
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let text = output::text(&output.stdout).trim().to_owned();
     (!text.is_empty()).then_some(text)
 }

@@ -101,8 +101,9 @@ fn name_of(desktop: HDESK) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&name[..end]))
 }
 
-/// What comes with the messages does not matter, because odial asks again.
-fn follow(news: Arc<Notify>) -> io::Result<MessageThread> {
+/// Tells `news` until the thread is dropped. What comes with the messages does not matter,
+/// because odial asks again.
+pub fn follow(news: Arc<Notify>) -> io::Result<MessageThread> {
     let setup = |window| {
         let desktops = Events::everywhere(window, EVENT_SYSTEM_DESKTOPSWITCH)
             .inspect_err(|error| warn!("no news about a covered desktop: {error}"));

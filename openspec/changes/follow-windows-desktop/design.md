@@ -58,18 +58,23 @@ What to let through is decided by a pure `Gate`, which gets the kind of event, w
 |---|---|---|---|
 | Movement | swallowed | passes | passes |
 | Button pressed | swallowed | swallowed | passes |
-| Button released | passes, unless its press was swallowed | the same | the same, so the hook stays until then |
+| Button released | passes, unless its press was swallowed | the same | the same for three seconds after the touch, so the hook stays until then |
 | Wheel | passes | passes | passes |
 | Anything that a program injected | passes | passes | passes |
 
 - **After the release**, because Windows makes the click of a tap only when the finger has left. By then odial has already let the pointer go. A real click in that short time is lost, which is the price. `TAP_TIME` is 300 ms until task 1.1 has measured it. If more than 500 ms are needed, ask the owner. While the driver of ASUS switches the dial it is 0, because that driver hides taps, so no click is lost there.
 - **Releases pass** unless their press was swallowed. The press may have been before the hook, and a button must not stay down.
+- **What was swallowed is forgotten** when the next touch begins and three seconds after a touch (`MEMORY`). The hook does not see everything: Windows can drop it, and does not call it for a prompt or a program of the administrator. If the release came there, a later one belongs to another press, and swallowing it would leave that button down. The other mistake, a release without a press, does no harm.
 - **The wheel passes**: one finger on the touchpad does not scroll, and scrolling is a function of the dial.
 - **Injected events** (`LLMHF_INJECTED`) pass, because a function can send `BTN_LEFT` and others. The events of the touchpad do not carry the flag. Events with `output::MARK` pass too, so this change does not depend on how `read-windows-touchpad` sends them.
 
-The thread is a `MessageThread`, and Windows calls the hook while it waits for messages. `main` has a `watch::Sender<bool>` for the wish, as on Linux. A task in the runtime (`pointer::follow`) passes the latest value on with `MessageThread::post`, and tries again if the queue is full. `PostThreadMessageW` would not reach the thread's function. With the wish to let go comes the `TAP_TIME` that counts at that moment. A timer (`SetTimer`) removes the hook when the `Gate` no longer needs it. The state is in a thread-local `Cell`, because a hook gets no context. The hook does nothing but ask the `Gate`: no log, no lock, no allocation. For what passes it returns `CallNextHookEx`.
+The thread is a `MessageThread`, and Windows calls the hook while it waits for messages. `main` has a `watch::Sender<bool>` for the wish, as on Linux. A task in the runtime (`pointer::follow`) passes the latest value on with `MessageThread::post`, and tries again if the queue is full. `PostThreadMessageW` would not reach the thread's function. With the wish to let go comes the `TAP_TIME` that counts at that moment. A timer (`SetTimer`) looks every 100 ms whether the `Gate` still needs the hook, and removes it if not. The state is in a thread-local `Cell`, because a hook gets no context. The hook does nothing but ask the `Gate`, with `pointer::passes`: no log, no lock, no allocation. For what passes it returns `CallNextHookEx`.
 
-`pointer::start` gets the function that sets the hook. So the tests can watch when there would be one, without setting a real one.
+- **A tap that is over at once.** Both ends of a fast tap can arrive before `follow` runs, and the channel only keeps the last wish. It still tells that there was a new one. So another wish to let go, while nothing is held, means a whole touch, and gets its hook and its `TAP_TIME`. The channel stays the same on both systems. A touch that began during a pause is treated like that too, which only costs a click in the 300 ms after it.
+- **odial hangs.** The hook is on a thread of its own, which would go on and keep every mouse still. So a wish does not hold for ever: while it lasts, `follow` renews it every 500 ms (`RENEWAL`), and without that the `Gate` opens after two seconds (`HOLD_LIMIT`). `follow` runs on the thread that handles the touches, so it stops together with them. If odial goes on and the finger is still there, the next renewal holds the pointer again, with a new hook.
+- **A resting palm or thumb** on the dial holds the pointer as long as it rests, also that of another mouse. There is no limit for that. A finger that rests while the user reads the menu looks the same, and letting go then would move the pointer, or click, with the next small movement. Unlike with a hanging odial, the user can end it by lifting the hand. The touchpad's own mark for touches that are not meant cannot help, because the PX13 also gives it to touches on the corner icon. Task 7.1 tries it. If it disturbs, the rule belongs into `Dial`, which sees the movements.
+
+`pointer::start` gets the function that sets the hook. So the tests can watch when there would be one and what it would stop, without setting a real one.
 
 Windows removes the hook with the process, so there is no marker file and no recovery. `Desktop::close` ends the thread, which removes the hook.
 
@@ -127,7 +132,7 @@ A `Station` reads four facts, and a pure function decides. Tests use a simulated
 
 The desktop alone is not enough for the lock: there are reports that it stays the user's own while only the picture of the lock screen is shown. It is still needed for the prompt for an administrator, which has a desktop of its own.
 
-If the session cannot be read, `check` is an error and odial ends, as it does on Linux without the login manager.
+If the session cannot be read, that counts as away, with the error as the reason. So odial waits and asks again, instead of ending because Windows did not answer once.
 
 The pure function is `presence::why_away`. The lock is looked at before the desktop, because it says more. `presence::Watcher` asks a `Station`, which is `session::Computer` outside of tests.
 
@@ -153,7 +158,7 @@ After a pause the dial is off, as on Linux when another user was there. With the
 
 Which driver a device has is asked with `CM_Get_Device_ID_ListW` and the name of the driver. It is not compared with the touchpad that odial has opened: that driver is only for this touchpad, and there is one.
 
-A thread waits with `RegNotifyChangeKeyValue` for the key `Parameters` with all that is in it, which ordinary users may read, and reads the values again after each change. If the key is missing or was removed, it looks for it every five seconds, because an update of the driver can remove it and add it again. The thread ends when all receivers are gone.
+A thread waits with `RegNotifyChangeKeyValue` for the key `Parameters` with all that is in it, which ordinary users may read, and reads the values again after each change. An update of the driver can remove the key and add it again. So if the key is gone, the thread looks for a new one at once. As long as the driver has no dial, it looks every five seconds: nobody tells about a new key, or that the touchpad has got the driver. The thread ends when all receivers are gone.
 
 `Dial::follow(Option<bool>)` is new and pure. With `Some`, it switches the dial to that state, a touch that starts on the icon does nothing, and there is no idle time. An unused dial still leaves the screen. With `None`, the dial stays as it is. `operate` calls it after `arrive`, which is also the start, and after each change. Changes during a pause wait for its end: `shut_down` has switched the dial off for the pause.
 
@@ -206,7 +211,8 @@ In the second case ASUS can be up to two seconds ahead. If the user switches its
 - [The state of the driver is not documented by ASUS, so an update can move it] → odial then uses its own gestures, and the log says at the start who switches the dial.
 - [`AsusDialPadService` is stopped, and the driver no longer switches by itself] → Not known. The README says to leave that service on, and the installer does not touch it.
 - [Another program with a mouse hook, or a very busy computer, makes Windows drop the hook] → The pointer moves for the rest of that touch. The next one has a new hook.
-- [odial hangs while the pointer is held] → The hook thread goes on by itself and the mouse stays still until odial is ended. The dial has the same weakness on Linux.
+- [odial hangs while the pointer is held] → The pointer is free again after two seconds, see decision 1. On Linux it is not, but there only the touchpad stands still, and other mice go on.
+- [A palm rests on the dial while another mouse is used] → That mouse stands still until the hand is lifted, see decision 1.
 - [A menu closes for a moment while Alt + Tab is shown, because that belongs to `explorer.exe`] → Accepted: the next window would change the menu anyway.
 - [Asking every two seconds costs power] → A few short calls, below a millisecond together. An idle example took 16 ms of processor time in a minute.
 - [Any program of the user can post the wish to hold the pointer to odial's window] → It could just as well set such a hook itself.
