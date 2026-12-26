@@ -17,11 +17,17 @@ use odial::windows::presence::{Facts, NOBODY, Station, Watcher, why_away};
 use odial::windows::{events, session};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, timeout};
-use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_WTSSESSION_CHANGE};
+use windows::Win32::UI::Accessibility::NotifyWinEvent;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EVENT_SYSTEM_FOREGROUND, GetDesktopWindow, OBJID_WINDOW, WM_APP, WM_WTSSESSION_CHANGE,
+};
 
 const LOCKED: &str = "the screen is locked";
 const COVERED: &str = "Windows covers the desktop";
 const ELSEWHERE: &str = "another session is at the computer's screen";
+const PICTURE: &str = "Windows shows the lock picture";
+/// As the PX13 tells it.
+const LOCK_APP: &str = r"C:\Windows\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\LockApp.exe";
 
 fn at_the_screen() -> Facts {
     Facts {
@@ -30,6 +36,7 @@ fn at_the_screen() -> Facts {
         is_unlocked: true,
         desktop: "Default".into(),
         input_desktop: Some("Default".into()),
+        front: Some(r"C:\Program Files\Mozilla Firefox\firefox.exe".into()),
     }
 }
 
@@ -58,6 +65,31 @@ fn a_covered_desktop_belongs_to_windows() {
     // A locked screen has another desktop too, but the lock says more.
     let facts = Facts { is_unlocked: false, input_desktop: None, ..at_the_screen() };
     assert_eq!(why_away(&facts), Some(LOCKED));
+}
+
+/// After sleeping, Windows can show it and still say that the screen is not locked.
+#[test]
+fn the_lock_picture_counts_as_locked() {
+    let with = |front: &str| Facts { front: Some(front.into()), ..at_the_screen() };
+    // Windows does not care about case in paths, and can be on another drive.
+    let small = LOCK_APP.to_lowercase().replace("c:", "d:");
+    for picture in [LOCK_APP, &small] {
+        assert_eq!(why_away(&with(picture)), Some(PICTURE), "{picture}");
+    }
+    let others = [
+        r"C:\Tools\LockApp.exe",
+        r"C:\Windows\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\Other.exe",
+        r"C:\Windows\SystemApps\Microsoft.LockApp_cw5n1h2txyewy\More\LockApp.exe",
+        "LockApp.exe",
+        "",
+    ];
+    for other in others {
+        assert_eq!(why_away(&with(other)), None, "{other}");
+    }
+    // For a moment while windows change, or if the display is off.
+    assert_eq!(why_away(&Facts { front: None, ..at_the_screen() }), None);
+    // A lock that Windows knows about says more.
+    assert_eq!(why_away(&Facts { is_unlocked: false, ..with(LOCK_APP) }), Some(LOCKED));
 }
 
 /// What the computer says, which a test can change.
@@ -168,9 +200,27 @@ async fn what_windows_tells_about_the_session_is_news() {
         thread.post(message, 0, 0).unwrap();
         timeout(Duration::from_secs(5), news.notified()).await.expect("no news");
     }
-    // Anything else is none.
-    thread.post(WM_APP, 0, 0).unwrap();
-    timeout(Duration::from_millis(200), news.notified()).await.unwrap_err();
+    // Anything else is none. More than once, because a window can really come to the front meanwhile.
+    for _ in 0..10 {
+        thread.post(WM_APP, 0, 0).unwrap();
+        if timeout(Duration::from_millis(200), news.notified()).await.is_err() {
+            return;
+        }
+    }
+    panic!("everything is news");
+}
+
+/// Nothing else tells that the lock picture has come or gone.
+#[tokio::test]
+async fn another_window_in_front_is_news() {
+    let news = Arc::new(Notify::new());
+    let _thread = session::follow(news.clone()).unwrap();
+    // SAFETY: always allowed. Programs that listen for this look which window is in front, and
+    // find the same one as before.
+    unsafe {
+        NotifyWinEvent(EVENT_SYSTEM_FOREGROUND, GetDesktopWindow(), OBJID_WINDOW.0, 0);
+    }
+    timeout(Duration::from_secs(5), news.notified()).await.expect("no news");
 }
 
 // The dial with all of this

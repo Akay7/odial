@@ -354,7 +354,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
 - **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
 - **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
 - **A touchpad that is switched off** in the settings of Windows has no dial either. Windows can also do that by itself while a mouse is connected.
-- **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked and while Windows asks for an administrator. Afterwards it is on again if the light is.
+- **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked or shows the lock picture, and while Windows asks for an administrator. Afterwards it is on again if the light is.
 
 ### If something is wrong on Windows
 

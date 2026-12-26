@@ -19,6 +19,7 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] Press the touchpad down beside the dial, slide onto the dial and let go there. No mouse button stays pressed: moving the pointer afterwards marks or drags nothing.
 - [ ] Rest a finger, and once your palm, on the dial and use another mouse. Its pointer stands still, its wheel works, and it moves again when you lift your hand. Note if the palm disturbs you in daily use.
 - [ ] Switch the dial on, lock the screen with Win + L, and turn at the picture and at the password field. Nothing happens; after unlocking, the dial is on if its light is, but only comes to the screen when you touch it.
+- [ ] Switch the dial on and leave the laptop alone until it sleeps, then wake it up. While the picture with the clock is shown, a swipe and turning do nothing; after signing in, the dial works again (`pause-at-lock-picture`).
 - [ ] Turn the dial, meanwhile open a program as administrator with the keyboard (Windows key, its name, Ctrl + Shift + Enter), and go back with another mouse. The dial does nothing during the question and in that program; afterwards it works, the mouse moves, and no key is stuck.
 - [ ] Give the File Explorer a menu, then change between it, Firefox with several tabs, an app from the Store, the settings of Windows, the desktop and the taskbar. The dial always has the menu of the app in front, and on the desktop and the taskbar the one for all other apps.
 - [ ] Start odial after a restart, and use it after a night of sleep. Each time the dial is on if its light is, and a swipe switches both.
@@ -56,3 +57,16 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] Turn each function of the menu for Edge in Edge: it scrolls, switches tabs, zooms, and changes the volume.
 - [ ] Hold the centre of the dial for a second while the settings are closed, behind another window, and minimised. They come to the front each time. While they are minimised, the dial leaves the screen after a few seconds.
 - [ ] Hold the centre in a program that has no menu, best one that is not in the Start menu, such as a game. The settings ask whether to add it, and its menu then works there.
+
+## Installer (`install-on-windows`)
+
+Do this before the first release, from top to bottom. The Setup is the file `windows-installer` of the last run of the checks on GitHub. The whole list is in [releasing.md](releasing.md).
+
+- [ ] Look at the three programs in the Explorer, in the light and in the dark mode. Each one has the icon of odial, also in small sizes.
+- [ ] End the odial that you have used so far, and open Setup with a double click. It asks for an administrator, offers to switch the dial of ASUS off, and says on its last page how to start. odial runs after it, and the Task Manager shows it without the rights of an administrator.
+- [ ] Restart. odial runs, the dial of ASUS does not, and the pointer, scrolling with two fingers and the other functions of ASUS work as before.
+- [ ] Switch odial off under the startup apps of Windows and restart: it does not run. Switch it on again, and it is back after the next restart.
+- [ ] Open the settings, change something without saving, and open Setup again. It waits for your answer. With "Cancel", nothing is changed and odial still runs. It does not offer again to switch the dial of ASUS off.
+- [ ] Type `& "C:\Program Files\odial\odial.exe" --session; $LASTEXITCODE` in a PowerShell that runs as administrator. It says why it does not start, and the number is 2.
+- [ ] Install, use and update odial from a second account without the rights of an administrator.
+- [ ] Remove odial in the settings of Windows. The dial of ASUS works again, at the latest after signing in again, and your menus in `%APPDATA%\odial` are still there.

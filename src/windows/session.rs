@@ -16,13 +16,16 @@ use windows::Win32::System::StationsAndDesktops::{
     OpenInputDesktop, UOI_NAME,
 };
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
-use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_DESKTOPSWITCH, WM_WTSSESSION_CHANGE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, WM_WTSSESSION_CHANGE,
+};
 use windows::core::{Owned, PWSTR};
 
 use super::asus::{self, ServiceState};
 use super::events::{self, Events};
 use super::messages::{Kind, MessageThread};
 use super::presence::{Facts, Station};
+use super::window;
 
 /// Names of desktops are much shorter.
 const LONGEST_NAME: usize = 256;
@@ -34,7 +37,7 @@ pub struct Computer {
 }
 
 impl Computer {
-    /// Tells `news` when the session or the desktop at the screen changes.
+    /// Tells `news` when the session, the desktop at the screen or the window in front changes.
     pub fn new(news: Arc<Notify>) -> io::Result<Self> {
         let mut session = 0;
         // SAFETY: only the number is written.
@@ -67,8 +70,18 @@ impl Station for Computer {
             desktop: name_of(own)?,
             // Refused while Windows covers the desktop with one of its own.
             input_desktop: input.ok().and_then(|desktop| name_of(*desktop).ok()),
+            front: path_in_front(),
         })
     }
+}
+
+fn path_in_front() -> Option<String> {
+    // SAFETY: always allowed.
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_invalid() {
+        return None;
+    }
+    window::path_of(*window::program_of(window)?)
 }
 
 fn is_unlocked(session: u32) -> io::Result<bool> {
@@ -107,9 +120,11 @@ pub fn follow(news: Arc<Notify>) -> io::Result<MessageThread> {
     let setup = |window| {
         let desktops = Events::everywhere(window, EVENT_SYSTEM_DESKTOPSWITCH)
             .inspect_err(|error| warn!("no news about a covered desktop: {error}"));
+        let front = Events::everywhere(window, EVENT_SYSTEM_FOREGROUND)
+            .inspect_err(|error| warn!("no news about the lock picture: {error}"));
         let session = SessionNews::new(window)
             .inspect_err(|error| warn!("no news about the session: {error}"));
-        Ok((desktops.ok(), session.ok()))
+        Ok((desktops.ok(), front.ok(), session.ok()))
     };
     MessageThread::start("session", Kind::MessageOnly, setup, move |_, message| {
         match message.id {

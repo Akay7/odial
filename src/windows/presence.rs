@@ -28,6 +28,8 @@ pub struct Facts {
     /// The desktop of odial, and the one that gets the input, unless Windows refuses to tell.
     pub desktop: String,
     pub input_desktop: Option<String>,
+    /// The path of the program whose window is in front, if there is one and it can be asked.
+    pub front: Option<String>,
 }
 
 /// Why the user is not at the screen, if so. It becomes the start of a sentence in the log.
@@ -40,12 +42,24 @@ pub fn why_away(facts: &Facts) -> Option<&'static str> {
         Some("another session is at the computer's screen")
     } else if !facts.is_unlocked {
         Some("the screen is locked")
+    } else if facts.front.as_deref().is_some_and(is_lock_picture) {
+        Some("Windows shows the lock picture")
     } else if !facts.input_desktop.as_ref().is_some_and(is_own) {
         // It asks for an administrator, for example.
         Some("Windows covers the desktop")
     } else {
         None
     }
+}
+
+/// Whether this program shows the picture before signing in. After sleeping, it can be on the screen
+/// although Windows says that this is not locked. The program itself runs all the time.
+fn is_lock_picture(path: &str) -> bool {
+    let mut parts = path.rsplit('\\');
+    parts.next().is_some_and(|file| file.eq_ignore_ascii_case("LockApp.exe"))
+        && parts
+            .next()
+            .is_some_and(|folder| folder.to_ascii_lowercase().starts_with("microsoft.lockapp_"))
 }
 
 /// Whom to ask.
