@@ -15,9 +15,9 @@ pub const EXAMPLE_COMMAND: &str = "notepad";
 /// The style of the dial with the colours of the desktop.
 pub const DESKTOP_STYLE: &str = "Windows colours";
 
-/// Below the keys Shift, Ctrl and Alt of a function.
-pub const HELD_KEY: &str = "Hold this key and turn the dial to use the function at once, whatever \
-                            the dial shows.";
+/// Below the keys Shift, Ctrl and Alt of a function that has none of them.
+pub const HELD_KEY: &str = "Choose a key to use this function for a moment: hold it and turn, \
+                            whatever the dial shows.";
 
 /// Windows carries out many shortcuts with the Windows key itself, and PrtScn, so the window only
 /// sees a part of them. This is said instead of recording that part.

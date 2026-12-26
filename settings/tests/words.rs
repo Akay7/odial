@@ -18,7 +18,7 @@ mod expected {
     pub const PLACE: &str = "in the Start menu.";
     pub const COMMAND: &str = "notepad";
     pub const STYLE: &str = "Windows colours";
-    pub const HELD_KEY: &str = "whatever the dial shows.";
+    pub const HELD_KEY: &str = "for a moment: hold it and turn, whatever the dial shows.";
 }
 
 #[cfg(target_os = "linux")]

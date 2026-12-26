@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use iced::keyboard::key::Physical;
 use iced::widget::scrollable::{self, Scrollbar};
-use iced::widget::text::IntoFragment;
+use iced::widget::text::{IntoFragment, Wrapping};
 use iced::widget::{
     self, Button, Column, Row, Scrollable, Text, TextInput, Toggler, column, container, mouse_area,
     opaque, pick_list, radio, row, rule, space, stack, text,
@@ -603,7 +603,7 @@ impl Window {
                 self.notice = key.zip(other).map(|(key, (group, title))| {
                     let place = group.map(|group| format!(" in the group {group}"));
                     let place = place.unwrap_or_default();
-                    format!("{title}{place} already has the key {}.", key_name(key))
+                    format!("{title}{place} already has the key {}.", key.label())
                 });
                 if self.notice.is_none() {
                     editor.modifier = key;
@@ -919,7 +919,7 @@ impl Window {
             let up = (index > 0).then(|| Message::Move(index, index - 1));
             let down = (index < last).then(|| Message::Move(index, index + 1));
             let key = function.modifier.map(|key| {
-                let key = hint(key_name(key), colours);
+                let key = hint(key.label(), colours);
                 container(key).padding([1, 6]).style(move |_| colours.view())
             });
             // Below a title that leaves no room for it.
@@ -971,12 +971,15 @@ impl Window {
         let add_group = (!is_group)
             .then(|| plain_button(text("Add group"), colours).on_press(Message::AddGroup));
         let add = row![add].push(add_group).spacing(8);
+        // At the end, so that nothing moves when it goes.
+        let tip = (!is_group && needs_tip(&functions)).then(|| hint(TIP, colours));
         Column::new()
             .push(where_it_is)
             .push(heading)
             .push(show)
             .push(list)
             .push(add)
+            .push(tip)
             .spacing(16)
             .into()
     }
@@ -1318,12 +1321,21 @@ fn describe_style(style: Style) -> (&'static str, &'static str) {
     }
 }
 
-fn key_name(key: Modifier) -> &'static str {
-    match key {
-        Modifier::Shift => "Shift",
-        Modifier::Ctrl => "Ctrl",
-        Modifier::Alt => "Alt",
-    }
+/// What a key does that was chosen for a function with this title.
+fn explain(key: Modifier, title: &str) -> String {
+    let (key, title) = (key.label(), title.trim());
+    let title = if title.is_empty() { "this function" } else { title };
+    format!(
+        "Hold {key} and turn to use {title} for a moment. Let {key} go to return to what was open."
+    )
+}
+
+/// Whether a function of this menu or of its groups could have a key, but none has.
+fn needs_tip(functions: &[Function]) -> bool {
+    let grouped = functions.iter().filter_map(|function| function.functions.as_ref()).flatten();
+    let all: Vec<_> = functions.iter().chain(grouped).collect();
+    all.iter().any(|function| function.turns())
+        && all.iter().all(|function| function.modifier.is_none())
 }
 
 /// The programs that can be added.
@@ -1337,6 +1349,8 @@ const MARK: &str = "●";
 const UNFINISHED: &str = "Choose Done or Cancel first.";
 /// So many names have room beside the button.
 const NAMES: usize = 3;
+const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
+                   without opening them. Choose it under Change.";
 const WRONG_TIME: &str = "Enter a whole number of seconds above 0.";
 
 /// The time in the document as it is entered, or `None` if the dial stays.
@@ -1518,11 +1532,10 @@ impl Editor {
             kind: action.as_ref().map_or(ActionKind::Shortcut, ActionKind::of),
             action: action.clone(),
         };
-        let turns = original.clockwise.is_some() || original.counterclockwise.is_some();
         Self {
             index,
             title: original.title.clone(),
-            is_for_pressing: original.press.is_some() && !turns,
+            is_for_pressing: original.press.is_some() && !original.turns(),
             actions: [
                 draft(&original.clockwise),
                 draft(&original.counterclockwise),
@@ -1631,9 +1644,7 @@ impl Editor {
         } else {
             function.clockwise = action(Slot::Right);
             function.counterclockwise = action(Slot::Left);
-            let had_both =
-                self.original.clockwise.is_some() || self.original.counterclockwise.is_some();
-            function.press = function.press.filter(|_| had_both);
+            function.press = function.press.filter(|_| self.original.turns());
         }
         if [&function.clockwise, &function.counterclockwise, &function.press]
             .iter()
@@ -1675,13 +1686,16 @@ impl Editor {
 
     fn view_key(&self, colours: Colours) -> Element<'_, Message> {
         let keys = [None].into_iter().chain(Modifier::ALL.map(Some)).map(|key| {
-            option(key.map_or("None", key_name), key == self.modifier, colours)
+            option(key.map_or("None", Modifier::label), key == self.modifier, colours)
                 .on_press(Message::Modifier(key))
                 .into()
         });
-        column![text("With a key held"), row(keys).spacing(6), hint(words::HELD_KEY, colours)]
-            .spacing(6)
-            .into()
+        let explanation = match self.modifier {
+            // A title can be a single long word.
+            Some(key) => hint(explain(key, &self.title), colours).wrapping(Wrapping::WordOrGlyph),
+            None => hint(words::HELD_KEY, colours),
+        };
+        column![text("With a key held"), row(keys).spacing(6), explanation].spacing(6).into()
     }
 
     /// `is_behind` a dialog, nothing is open.

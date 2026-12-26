@@ -65,6 +65,13 @@ pub struct Function {
     pub functions: Option<Vec<Function>>,
 }
 
+impl Function {
+    /// Whether it does something when the ring is turned.
+    pub fn turns(&self) -> bool {
+        self.clockwise.is_some() || self.counterclockwise.is_some()
+    }
+}
+
 /// What an application is recognised by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct App {
@@ -832,17 +839,15 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     set("icon", old.icon != new.icon, text(&new.icon));
     set("threshold", old.threshold != new.threshold, new.threshold.map(number));
     // One that is not known here, of the kind that the function had before.
-    let turns =
-        |function: &Function| function.clockwise.is_some() || function.counterclockwise.is_some();
-    set("press", !turns(old) && turns(new) && new.press.is_none(), None);
-    let is_for_pressing = old.press.is_none() && new.press.is_some() && !turns(new);
+    set("press", !old.turns() && new.turns() && new.press.is_none(), None);
+    let is_for_pressing = old.press.is_none() && new.press.is_some() && !new.turns();
     set("clockwise", is_for_pressing, None);
     set("counterclockwise", is_for_pressing, None);
     set("value", old.value != new.value, text(&new.value));
     set("unit", old.unit != new.unit, text(&new.unit));
     // odial refuses one without the turning, so then also one that is not known here goes.
-    let key = new.modifier.filter(|_| turns(new));
+    let key = new.modifier.filter(|_| new.turns());
     let is_changed =
-        if turns(new) { old.modifier != new.modifier } else { turns(old) || is_for_pressing };
+        if new.turns() { old.modifier != new.modifier } else { old.turns() || is_for_pressing };
     set("modifier", is_changed, key.map(|key| key.name().into()));
 }

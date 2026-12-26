@@ -15,9 +15,9 @@ pub const EXAMPLE_COMMAND: &str = "konsole";
 /// The style of the dial with the colours of the desktop.
 pub const DESKTOP_STYLE: &str = "KDE colours";
 
-/// Below the keys Shift, Ctrl and Alt of a function.
-pub const HELD_KEY: &str = "Hold this key and turn the dial to use the function at once. This \
-                            needs KDE Plasma 6.6 or newer.";
+/// Below the keys Shift, Ctrl and Alt of a function that has none of them.
+pub const HELD_KEY: &str = "Choose a key: hold it and turn to use this function. This needs KDE \
+                            Plasma 6.6 or newer.";
 
 /// Nothing keeps shortcuts for itself: the window gets every key while it is active.
 pub const KEPT_SHORTCUT: Option<&str> = None;

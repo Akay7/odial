@@ -2310,3 +2310,137 @@ fn a_key_of_a_later_version_stays_until_one_is_chosen() {
     assert_eq!(rig.file().unwrap(), renamed.replace("\"hyper\"", "\"alt\""));
     assert!(!rig.shows("line 8: the modifier `hyper` is not known"));
 }
+
+// What the window says about the keys
+
+const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
+                   without opening them. Choose it under Change.";
+
+fn explained(key: &str, title: &str) -> String {
+    format!(
+        "Hold {key} and turn to use {title} for a moment. Let {key} go to return to what was open."
+    )
+}
+
+#[test]
+fn a_chosen_key_is_explained_with_the_names_of_the_key_and_the_function() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    assert!(rig.shows(words::HELD_KEY));
+    rig.click("Shift");
+    assert!(rig.shows(&explained("Shift", "Undo")) && !rig.shows(words::HELD_KEY));
+    rig.type_into("title", "!");
+    assert!(rig.shows(&explained("Shift", "Undo!")), "while it is typed");
+    rig.click("Alt");
+    rig.send(vec![Message::Title(" Music ".into())]);
+    assert!(rig.shows(&explained("Alt", "Music")));
+    for empty in ["", "  "] {
+        rig.send(vec![Message::Title(empty.into())]);
+        assert!(rig.shows(&explained("Alt", "this function")));
+    }
+    rig.click("None");
+    assert!(rig.shows(words::HELD_KEY) && !rig.shows(&explained("Alt", "this function")));
+}
+
+#[test]
+fn a_key_that_is_refused_is_not_explained() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    assert!(rig.shows("Volume already has the key Shift."));
+    assert!(rig.shows(words::HELD_KEY) && !rig.shows(&explained("Shift", "Zoom")));
+}
+
+#[test]
+fn what_is_said_about_a_key_stays_inside_the_window() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    // As the window opens, and as small as it can be.
+    let sizes = [(860.0, 620.0), (640.0, 620.0)];
+    let place = |rig: &Rig, (width, height), text: &str| {
+        let size = iced::Size::new(width, height);
+        let mut ui = Simulator::with_size(Settings::default(), size, rig.window.view());
+        let place = ui.find(text).unwrap_or_else(|_| panic!("no {text:?}"));
+        place.visible_bounds().unwrap()
+    };
+    let line = place(&rig, sizes[0], KEY_ROW).height;
+    assert!(place(&rig, sizes[0], words::HELD_KEY).height < line * 1.2, "in one line");
+    rig.click("Shift");
+    // A single word has to be broken, or most of it would be cut off.
+    for (title, lines) in [("W".repeat(300), 5.0), ("one two ".repeat(40).trim().into(), 2.0)] {
+        rig.send(vec![Message::Title(title.clone())]);
+        for size in sizes {
+            let place = place(&rig, size, &explained("Shift", &title));
+            assert!(place.x + place.width < size.0 - 8.0, "{place:?} in {size:?}");
+            assert!(place.height > line * lines, "all of it can be read: {place:?}");
+        }
+    }
+}
+
+#[test]
+fn a_menu_without_keys_has_a_tip_below_its_buttons() {
+    let mut rig = Rig::new(KATE);
+    assert!(rig.shows(TIP), "the normal menu");
+    rig.click("Kate");
+    let places = |rig: &Rig| {
+        let mut ui = rig.ui();
+        ["Undo", "Terminal", "Add function", "Add group"]
+            .map(|text| ui.find(text).unwrap().visible_bounds().unwrap())
+    };
+    let before = places(&rig);
+    let tip = rig.ui().find(TIP).unwrap().visible_bounds().unwrap();
+    assert!(before.iter().all(|place| place.y + place.height < tip.y), "{tip:?} is the last");
+
+    rig.click_id("change-0".into());
+    assert!(!rig.shows(TIP));
+    rig.click("Shift");
+    rig.click("Done");
+    assert!(!rig.shows(TIP), "somebody who has chosen one knows it");
+    assert_eq!(places(&rig), before, "nothing moves");
+    rig.click("All other apps");
+    assert!(rig.shows(TIP), "each menu for itself");
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click("None");
+    rig.click("Done");
+    assert!(rig.shows(TIP));
+}
+
+#[test]
+fn the_tip_is_only_where_a_function_could_have_a_key() {
+    let menu = |file: &str| {
+        let mut rig = Rig::new(&format!("[[app]]\nmatch = [\"kate\"]\n{file}"));
+        rig.click("Kate");
+        rig
+    };
+    let turning = "clockwise = { scroll = 1 }";
+    let single = |action: &str| format!("[[app.function]]\ntitle = \"a\"\n{action}\n");
+    let grouped = |action: &str| {
+        format!(
+            "[[app.function]]\ntitle = \"b\"\n[[app.function.function]]\ntitle = \"c\"\n{action}\n"
+        )
+    };
+    let pressing = "press = { command = \"x\" }";
+    let left = "counterclockwise = { scroll = 1 }";
+    let with_key = format!("{turning}\nmodifier = \"alt\"");
+    for (file, has_tip) in [
+        (single(pressing), false),
+        (single(turning), true),
+        (single(left), true),
+        (grouped(pressing), false),
+        (grouped(turning), true),
+        (single(turning) + &grouped(&with_key), false),
+        (single(&with_key) + &grouped(turning), false),
+    ] {
+        assert_eq!(menu(&file).shows(TIP), has_tip, "{file}");
+    }
+    let mut rig = menu(&single(turning));
+    rig.click_id("delete-0".into());
+    assert!(!rig.shows(TIP), "there is no function");
+    let mut rig = menu(&grouped(turning));
+    rig.click_id("change-0".into());
+    assert!(rig.shows("Add function") && !rig.shows(TIP), "not in a group");
+}

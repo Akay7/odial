@@ -165,6 +165,19 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
                 Message::ActionKind(Slot::Press, ActionKind::Command),
             ],
         ),
+        // Krita has no key yet.
+        ("menu-tip", vec![Message::Choose(Menu::App(1))]),
+        ("key-none", vec![app(), Message::Change(0)]),
+        ("key-chosen", vec![app(), Message::Change(0), Message::Modifier(Some(Modifier::Ctrl))]),
+        (
+            "key-chosen-long",
+            vec![
+                app(),
+                Message::Change(1),
+                Message::Title(LONG.into()),
+                Message::Modifier(Some(Modifier::Alt)),
+            ],
+        ),
         ("key-in-use", vec![app(), Message::Change(0), Message::Modifier(Some(Modifier::Shift))]),
         ("key-title", vec![app(), Message::Change(1), Message::Title(LONG.into()), Message::Done]),
         ("name", vec![app(), Message::AddGroup]),
