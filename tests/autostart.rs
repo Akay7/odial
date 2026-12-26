@@ -3,6 +3,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/program.rs"]
+mod program;
+
 use std::path::PathBuf;
 use std::process::{self, Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,7 +39,7 @@ impl Home {
         fs::write(home.dir.path().join("configuration/odial/config.toml"), mistake).unwrap();
         for name in ["odial.exe", "odial-display.exe"] {
             let program = home.dir.path().join("programs").join(name);
-            fs::hard_link(env!("CARGO_BIN_EXE_odial"), program).unwrap();
+            program::put(env!("CARGO_BIN_EXE_odial"), &program);
         }
         home
     }

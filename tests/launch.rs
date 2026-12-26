@@ -3,6 +3,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/program.rs"]
+mod program;
+
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -16,7 +19,7 @@ fn a_session_can_be_started_without_waiting_for_it() {
     // The programs end at once, because only the user can fix this.
     fs::write(folder.join("config.toml"), "[settings]\nthreshold = 0").unwrap();
     for name in ["odial.exe", "odial-display.exe"] {
-        fs::hard_link(env!("CARGO_BIN_EXE_odial"), dir.path().join(name)).unwrap();
+        program::put(env!("CARGO_BIN_EXE_odial"), &dir.path().join(name));
     }
     for variable in ["APPDATA", "LOCALAPPDATA", "TMP", "TEMP"] {
         // SAFETY: always safe on Windows.
