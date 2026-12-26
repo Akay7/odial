@@ -14,7 +14,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CR_SUCCESS,
 };
 use windows::Win32::Foundation::{
-    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_QUERY_VALUE,
@@ -88,7 +88,7 @@ pub fn in_the_way() -> Option<String> {
 const DRIVER: PCWSTR = w!("AsusDialPadDrv");
 const PARAMETERS: &str = r"SYSTEM\CurrentControlSet\Services\AsusDialPadDrv\Parameters";
 
-/// How often to look for settings that are not there.
+/// How often to look for a dial that is not there.
 const RETRY: Duration = Duration::from_secs(5);
 
 /// The part of the registry.
@@ -125,23 +125,29 @@ pub fn switch_in(
         let (reports, stop) = (reports.clone(), stop.clone());
         // Only for the first time, when `main` says who switches the dial.
         let mut started = Some(started);
+        let mut will_tell = false;
         move || loop {
-            // Before reading, so that no change is missed.
-            let is_there = settings.tell(&changed);
+            // Before reading, so that no change is missed. Once for each change, because each
+            // time adds to what Windows keeps.
+            will_tell = will_tell || settings.tell(&changed);
             let state = settings.dial().filter(|_| is_used());
+            let mut before = None;
             reports.send_if_modified(|current| {
-                let before = std::mem::replace(current, state);
-                if started.is_none() && before.is_some() != state.is_some() {
-                    let who = if state.is_some() { "the driver of the touchpad" } else { "odial" };
-                    info!("now {who} switches the dial");
-                }
+                before = std::mem::replace(current, state);
                 before != state
             });
             if let Some(started) = started.take() {
                 let _ = started.send(());
+            } else if before.is_some() != state.is_some() {
+                let who = if state.is_some() { "the driver of the touchpad" } else { "odial" };
+                info!("now {who} switches the dial");
             }
-            if wait(&stop, &changed, if is_there { None } else { Some(RETRY) }) {
-                break;
+            // Nobody tells about a new key, or that the touchpad has got the driver.
+            match wait(&stop, &changed, if state.is_some() { None } else { Some(RETRY) }) {
+                CHANGED => will_tell = false,
+                WAIT_TIMEOUT => {}
+                // An error too, because it would come at once again and again.
+                _ => break,
             }
         }
     };
@@ -172,20 +178,23 @@ unsafe impl Send for Settings {}
 impl Settings {
     /// Lets Windows set the event with the next change. Tells whether there are settings.
     fn tell(&mut self, changed: &OwnedHandle) -> bool {
-        if self.key.is_none() {
-            self.key = self.open();
-        }
-        let Some(key) = &self.key else { return false };
-        // SAFETY: the key and the event are open.
-        let result = unsafe {
-            let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
-            RegNotifyChangeKeyValue(**key, true, what, Some(handle(changed)), true)
-        };
-        // It fails if the key was removed. There can be another one later.
-        if result.is_err() {
+        // It fails if the key was removed, and there can be a new one already.
+        for _ in 0..2 {
+            if self.key.is_none() {
+                self.key = self.open();
+            }
+            let Some(key) = &self.key else { return false };
+            // SAFETY: the key and the event are open.
+            let result = unsafe {
+                let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+                RegNotifyChangeKeyValue(**key, true, what, Some(handle(changed)), true)
+            };
+            if result.is_ok() {
+                return true;
+            }
             self.key = None;
         }
-        result.is_ok()
+        false
     }
 
     fn open(&self) -> Option<Owned<HKEY>> {
@@ -251,13 +260,14 @@ fn handle(event: &OwnedHandle) -> HANDLE {
     HANDLE(event.as_raw_handle())
 }
 
-/// Waits for one of the events, but not longer than `limit`. Tells whether it is time to stop.
-fn wait(stop: &OwnedHandle, changed: &OwnedHandle, limit: Option<Duration>) -> bool {
+/// What `wait` returns for its second event.
+const CHANGED: WAIT_EVENT = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
+
+/// Waits for one of the events, but not longer than `limit`.
+fn wait(stop: &OwnedHandle, changed: &OwnedHandle, limit: Option<Duration>) -> WAIT_EVENT {
     let limit = limit.map_or(INFINITE, |limit| limit.as_millis() as u32);
     // SAFETY: both events are open.
-    let first = unsafe { WaitForMultipleObjects(&[handle(stop), handle(changed)], false, limit) };
-    // An error too, because it would come at once again and again.
-    first == WAIT_OBJECT_0 || first == WAIT_FAILED
+    unsafe { WaitForMultipleObjects(&[handle(stop), handle(changed)], false, limit) }
 }
 
 struct SetOnDrop(Arc<OwnedHandle>);

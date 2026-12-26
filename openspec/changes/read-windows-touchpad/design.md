@@ -17,9 +17,9 @@ This adds to the table in `prepare-for-windows`. Only reading was tried.
 | Input report | Number 4, 48 bytes. Contact count and scan time, five contacts with tip, confidence, id 0 to 5, X and Y, and some fields of the maker on page 0xFF01 |
 | Longest feature report | 257 bytes. Report 0x0D has four bytes after its number |
 | Brightness by WMI | 101 levels. The first question takes about 80 ms, later ones 4 ms |
-| Starting `cmd` | About 35 ms. With `output::read`, `echo 1` takes 75 to 100 ms |
+| Starting `cmd` | About 35 ms. With `output::read`, `echo 1` takes 75 to 100 ms, most of it for finding the thread, see decision 6 |
 | `odial --value`, both names | 45 to 65 ms. The numbers were those of Windows |
-| Fields of the maker in a report | Arrays at its end, bytes 29 to 47 |
+| Fields of the maker in a report | Eight numbers at its end, bytes 29 to 47 |
 
 `tests/dial.rs` has the same far corner, 4010 and 2443, from the touchpad on Linux.
 
@@ -63,6 +63,8 @@ As on Linux, an ASUS touchpad that odial does not know is found too, and then ne
 - The tests give the reader another source of reports with `with_source`, because a `WM_INPUT` that they post has no data.
 - `HidP_*` reads a report with the description from `RIDI_PREPARSEDDATA`: `HidP_GetUsages` for tip (0x42), and `HidP_GetUsageValue` for id (0x51), X, Y, contact count (0x54) and scan time (0x56). The contacts are the link collections that have X. The far corner is `LogicalMax` of X and Y. Only the first contacts, as many as the count says, are valid; the rest is zero.
 - A message is outdated if it is more than a second older than now, as `MAX_AGE` on Linux. `GetMessageTime` and `GetTickCount` start again at zero after 49.7 days, so the difference is taken with `wrapping_sub`.
+- The age is asked twice. The thread asks when it reads a message, because reports may be missing if it did not run. `next` asks when the dial takes the touches, because the dial has a thread of its own that can be busy: `Backlog` then ends the touch and leaves out the rest until the next one starts, as on Linux.
+- After registering, the reader looks whether the touchpad is still there. Windows does not tell of a removal before that.
 - If Windows reports the removal of the touchpad (`WM_INPUT_DEVICE_CHANGE`), `next` returns an error, and odial ends as on Linux. In `connect-windows-programs`, `odial --session` then starts it again. If the touchpad stays registered during sleep, which is expected, reading just goes on. Task 2.5 finds out which it is.
 
 Alternatives: Windows refuses to open the collection for reading. Pointer messages (`WM_POINTER`) only go to the active window. A driver would need a signature.
@@ -80,8 +82,8 @@ Windows cannot be asked whether a finger is down now, as `read_state` does on Li
 
 | Event | Effect |
 |---|---|
-| Start, an outdated message, an incomplete frame | The touch is cancelled. All fingers are ignored until none is down, or until the touchpad is silent |
-| Silence: no report for 250 ms | The touch is cancelled, and the next finger is a new one |
+| Start, an outdated message, an incomplete frame, a report that cannot be read | The touch is cancelled. All fingers are ignored until none is down, or until the touchpad is silent |
+| Silence: no report for 250 ms. A message without any report does not count as one | The touch is cancelled, and the next finger is a new one |
 
 The silence is important: without it, a lift that odial does not get would leave the pointer held. That can happen when a program of the administrator or a prompt comes up. The kernel of Linux does the same for these touchpads after 100 ms, because they must keep sending while a finger rests. The PX13 sends about every 4 ms while a finger rests, which was tried. A `SetTimer` of the reader's window measures the time. `WM_TIMER` comes only when no other message waits, so a busy computer does not end a touch.
 
@@ -99,7 +101,7 @@ A pure function turns `Action::Keys` into a list of events, and one other functi
 | Pause, volume, media, browser and program keys, Help, Sleep, and Hangul and Hanja | Virtual key, because they mean a function and not a place |
 | `BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE` | Mouse button |
 | `BTN_SIDE` and `BTN_BACK`, `BTN_EXTRA` and `BTN_FORWARD` | `XBUTTON1` and `XBUTTON2` |
-| `KEY_BRIGHTNESSUP`, `KEY_BRIGHTNESSDOWN` | A step of decision 7 |
+| `KEY_BRIGHTNESSUP`, `KEY_BRIGHTNESSDOWN` | A step of decision 7. The other keys of the shortcut are not pressed: Win or Alt without another key would open a menu |
 | All others, such as `BTN_TASK`, `KEY_FN` or `KEY_POWER` | No match: nothing of that shortcut is sent |
 
 `KEY_KATAKANA`, `KEY_HIRAGANA`, `KEY_KPEQUAL` and `KEY_KPJPCOMMA` have scan codes, but no layout of Windows gives them the right meaning. So they have no match either.
@@ -118,17 +120,21 @@ Every event has `output::MARK`, `0x6f64_6961`, in `dwExtraInfo`. The mouse hook 
 
 ### 6. Commands
 
-`output::shell` builds `cmd /D /S /C "<command>"` with the full path of `cmd.exe` in the system folder. The command is added with `raw_arg`: the usual quoting of Rust is not understood by `cmd`. `/S` removes only the outer quotes, and `/D` keeps `AutoRun` entries of the registry out. The process gets `CREATE_NO_WINDOW`, no input, and the folder of odial in front of `PATH`. It starts in the user's folder, because `cmd` looks for programs first where it was started. `cmd` only reads the first line of a command, which the default configuration says.
+`output::shell` builds `cmd /D /S /C "<command>"` with the full path of `cmd.exe` in the system folder. The command is added with `raw_arg`: the usual quoting of Rust is not understood by `cmd`. `/S` removes only the outer quotes, and `/D` keeps `AutoRun` entries of the registry out. The process gets `CREATE_NO_WINDOW`, no input, and the folder of odial in front of `PATH`. It starts in the user's folder. `cmd` would look for programs there first, so a file `odial.cmd` in it would win over odial, which was tried. The variable `NoDefaultCurrentDirectoryInExePath` prevents that. `cmd` only reads the first line of a command, which the default configuration says.
 
 `run_command` stays shared: it starts, does not wait, and logs a failure. These commands go on when odial ends.
 
-Value commands must be stopped with everything they started. `read_value` in `display` does that with a process group. So starting and stopping them is in the part `output`, as `output::read(command, limit)`, which `prepare-for-windows` has already moved there for Linux; what the text means stays in `display`. Its tests are in `tests/commands.rs` and run on both systems. On Windows it uses a job object: `cmd` starts with `CREATE_SUSPENDED`, is assigned to the job and then resumed, so that no child can escape. The standard library does not give the thread, so it is found with `CreateToolhelp32Snapshot`. After the limit, `TerminateJobObject` ends all of them. What a command has started in the background goes on if the command itself ends in time, as on Linux.
+Value commands must be stopped with everything they started. `read_value` in `display` does that with a process group. So starting and stopping them is in the part `output`, as `output::read(command, limit)`, which `prepare-for-windows` has already moved there for Linux; what the text means stays in `display`. Its tests are in `tests/commands.rs` and run on both systems. On Windows it uses a job object: `cmd` starts with `CREATE_SUSPENDED`, is assigned to the job and then resumed, so that no child can escape. The standard library does not give the thread, so it is found with `CreateToolhelp32Snapshot`. That goes through all threads of the computer, which takes about 60 ms with 6,300 of them. The dial has only one thread, so `spawn_blocking` does it on another one. After the limit, `TerminateJobObject` ends all of them. What a command has started in the background goes on if the command itself ends in time, as on Linux. A program that keeps the output open counts as the command, and what `start /b` starts always does, even with `>nul`.
+
+Creating the process directly in the job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) would need no search, but then odial would have to make the pipes and the command line itself.
+
+`cmd` writes in the older code page of the terminal, and many programs in UTF-8. `output::text` takes what is no UTF-8 for the first, so that a value can be `20 °C`.
 
 PowerShell was the alternative for all commands. It takes longer to start than a value may.
 
 ### 7. Brightness and `odial --value`
 
-The brightness uses WMI (`root\WMI`): `WmiMonitorBrightness` for reading and `WmiSetBrightness` for changing. An ordinary user may read it, which was tried; changing is known to work and is tried in task 5.3. WMI wants to act with the rights of the user (`CoSetProxyBlanket` with `RPC_C_IMP_LEVEL_IMPERSONATE`) for each of its objects, or says that access is denied. If several screens are built in, the first one that is on counts. The change has no `Timeout`, because the next step may already wait. A thread that starts with the first step keeps the connection. It takes all steps that wait, applies them one after another within 0 to 100, and sets only the result. During a rotation it goes on from its own value, because the screen can lag behind. After a second without steps it asks for the real one again. Without a built-in screen, WMI has no active instance, or says that it does not support this; that is logged. Windows has no texts for the errors of WMI, so odial has its own for the likely ones.
+The brightness uses WMI (`root\WMI`): `WmiMonitorBrightness` for reading and `WmiSetBrightness` for changing. An ordinary user may read it, which was tried; changing is known to work and is tried in task 5.3. WMI wants to act with the rights of the user (`CoSetProxyBlanket` with `RPC_C_IMP_LEVEL_IMPERSONATE`) for each of its objects, or says that access is denied. If several screens are built in, the first one that is on counts. The change has no `Timeout`, because the next step may already wait. A thread that starts with the first step keeps the connection. It takes all steps that wait, applies them one after another within 0 to 100, and sets only the result. During a rotation it goes on from its own value, because the screen can lag behind. After a second without steps it asks for the real one again. Without a built-in screen, WMI has no active instance, or says that it does not support this; that is logged. An answer that takes too long is no error for WMI, so odial makes one of it. Windows has no texts for the errors of WMI, so odial has its own for the likely ones.
 
 `odial --value volume|brightness` exists only on Windows, and not together with other options. It prints a whole number and ends with status 0, or explains on the error output and ends with status 1. It runs before any device or configuration is opened. The volume comes from Core Audio: `GetDefaultAudioEndpoint` and `GetMasterVolumeLevelScalar`. As on Linux, it does not say whether the sound is muted.
 
@@ -149,6 +155,8 @@ Every program of a user can use Raw Input, so odial cannot keep the touchpad to 
 - [Another touchpad sends nothing while a finger rests, so holding the icon fails] → The PX13 does send. For another one, the time would have to be longer.
 - [A palm on the dial counts as a finger] → The same as on Linux. The dial has to be on for it to do anything.
 - [A finger comes from the window of an administrator to the dial without lifting, and is taken for a new touch] → Accepted. It needs the dial to be on and the finger to be there at that moment.
+- [The user holds Ctrl, and a function of the dial also presses and releases it] → Not tried. Windows has one state for all keyboards, so Ctrl should then be up for programs until the keyboard repeats it or the user presses it again. On Linux the virtual device has a state of its own. Task 3.7 looks at it.
+- [Programs that a command starts inherit `NoDefaultCurrentDirectoryInExePath`, so a script of the user no longer finds programs in its own folder without `.\`] → Accepted. Only what the dial starts has it, and the default configuration says it.
 - [Windows opens a program that the dial starts behind the others, because odial is not the active program] → Task 4.3 looks at it. An empty mouse event with `SendInput` before the start is the known remedy.
 - [The reports in the tests are made by hand from the real description, because nobody was there to touch the touchpad] → Their order, marks and times are those seen in stage 1. Task 2.7 records real ones.
 - [The description of the reports in the tests is a format that Windows does not document] → It has been stable for many versions. If another version on GitHub refuses it, that test runs on the laptop only.

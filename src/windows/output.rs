@@ -10,9 +10,11 @@ use std::time::Duration;
 use std::{env, io, process};
 
 use tokio::process::{Child, Command};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use tracing::{debug, warn};
 use windows::Win32::Foundation::{HANDLE, MAX_PATH};
+use windows::Win32::Globalization::{CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -132,10 +134,11 @@ pub fn shell_beside(folder: Option<&Path>, command: &str) -> Command {
         }
         shell.env("PATH", path);
     }
-    // `cmd` looks for programs first where it was started.
     if let Some(home) = env::home_dir().filter(|home| home.is_dir()) {
         shell.current_dir(home);
     }
+    // Otherwise `cmd` looks for programs there first, and one with the name of odial would win.
+    shell.env("NoDefaultCurrentDirectoryInExePath", "1");
     shell
 }
 
@@ -146,9 +149,35 @@ fn system_folder() -> PathBuf {
     OsString::from_wide(path.get(..length).unwrap_or_default()).into()
 }
 
+/// What a program has written. Many write UTF-8, but `cmd` itself uses the older code page that
+/// Windows has for the terminal.
+pub fn text(written: &[u8]) -> String {
+    if let Ok(text) = str::from_utf8(written) {
+        return text.to_owned();
+    }
+    // There are never more letters than bytes.
+    let mut letters = vec![0; written.len()];
+    let how = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+    // SAFETY: both have the length that they say.
+    let length = unsafe { MultiByteToWideChar(CP_OEMCP, how, written, Some(&mut letters)) };
+    letters.truncate(usize::try_from(length).unwrap_or_default());
+    String::from_utf16_lossy(&letters)
+}
+
 /// Runs a shell command and waits for its end, but not longer than `limit`: then it is ended
 /// with everything that it has started, and the error is `TimedOut`.
 pub async fn read(command: &str, limit: Duration) -> io::Result<process::Output> {
+    let command = command.to_owned();
+    // The dial has only one thread, and would stand still for most of the time that this takes.
+    let (child, mut job) = spawn_blocking(move || start(&command)).await??;
+    let output = timeout(limit, child.wait_with_output()).await??;
+    job.ends_all = false;
+    Ok(output)
+}
+
+/// Starts a command whose output is wanted, in a job of its own. Looking for its thread takes
+/// about 60 ms.
+fn start(command: &str) -> io::Result<(Child, Job)> {
     let mut child = shell(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -156,16 +185,13 @@ pub async fn read(command: &str, limit: Duration) -> io::Result<process::Output>
         // So that it cannot start anything before it is in the job.
         .creation_flags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0)
         .spawn()?;
-    let mut job = match Job::start(&child) {
-        Ok(job) => job,
+    match Job::start(&child) {
+        Ok(job) => Ok((child, job)),
         Err(error) => {
             let _ = child.start_kill();
-            return Err(error);
+            Err(error)
         }
-    };
-    let output = timeout(limit, child.wait_with_output()).await??;
-    job.ends_all = false;
-    Ok(output)
+    }
 }
 
 /// A process with everything that it starts. Unless told otherwise, all of it ends with this.
@@ -211,7 +237,6 @@ impl Drop for Job {
 fn resume(process: u32) -> io::Result<()> {
     let mut entry =
         THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
-    let mut was_found = false;
     // SAFETY: `entry` has the size that it says, and the handles are open.
     unsafe {
         let all = OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)?.0);
@@ -224,10 +249,10 @@ fn resume(process: u32) -> io::Result<()> {
                 if ResumeThread(HANDLE(thread.as_raw_handle())) == u32::MAX {
                     return Err(io::Error::last_os_error());
                 }
-                was_found = true;
+                return Ok(());
             }
             next = Thread32Next(all, &mut entry);
         }
     }
-    if was_found { Ok(()) } else { Err(io::Error::other("the command has no thread")) }
+    Err(io::Error::other("the command has no thread"))
 }

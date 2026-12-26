@@ -2,7 +2,7 @@
 //! reports, whichever program is active, and takes nothing from Windows.
 
 use std::ffi::c_void;
-use std::mem::offset_of;
+use std::mem::{self, offset_of};
 use std::time::Duration;
 use std::{io, slice};
 
@@ -119,6 +119,11 @@ impl Device {
         })
     }
 
+    /// Whether it is still connected, and the same one.
+    fn is_there(&self) -> bool {
+        Self::read(HANDLE(self.handle as *mut c_void)).as_ref() == Some(self)
+    }
+
     /// What Windows knows about its reports, for `Description`.
     pub fn description(&self) -> io::Result<Vec<u8>> {
         let device = Some(HANDLE(self.handle as *mut c_void));
@@ -133,6 +138,12 @@ impl Device {
         };
         if result == u32::MAX { Err(io::Error::last_os_error()) } else { Ok(data) }
     }
+}
+
+/// The clock that messages have their time from, in milliseconds.
+fn now() -> u32 {
+    // SAFETY: always allowed.
+    unsafe { GetTickCount() }
 }
 
 /// Whether a message was sent too long before `now`. Both are milliseconds of the clock that
@@ -198,14 +209,20 @@ impl Reading {
         Self { description, fingers: Fingers::new() }
     }
 
-    /// `data` has reports of this `size`. If they are outdated, the fingers may be others now.
+    /// `data` has reports of this `size`. If they are outdated, or one of them cannot be read,
+    /// the fingers may be others now.
     pub fn read(&mut self, data: &[u8], size: usize, is_outdated: bool) -> Vec<Touch> {
         if is_outdated {
             return self.fingers.lose().into_iter().collect();
         }
-        let reports =
-            data.chunks_exact(size.max(1)).filter_map(|bytes| self.description.read(bytes));
-        reports.flat_map(|report| self.fingers.report(report)).collect()
+        let mut touches = Vec::new();
+        for bytes in data.chunks(size.max(1)) {
+            match self.description.read(bytes) {
+                Some(report) => touches.extend(self.fingers.report(report)),
+                None => touches.extend(self.fingers.lose()),
+            }
+        }
+        touches
     }
 
     /// No report has come for `SILENCE`.
@@ -214,17 +231,51 @@ impl Reading {
     }
 }
 
+/// Leaves out touches that waited too long for the dial, because it did not run or was busy.
+#[derive(Debug, Default)]
+pub struct Backlog {
+    /// Whether the dial has the start of a touch, and not yet its end.
+    is_down: bool,
+}
+
+impl Backlog {
+    /// Outdated touches only end the one that the dial has. What follows is left out until the
+    /// next start.
+    pub fn take(&mut self, touches: Vec<Touch>, are_outdated: bool) -> Vec<Touch> {
+        if are_outdated {
+            let was_down = mem::take(&mut self.is_down);
+            return was_down.then_some(Touch::Cancel).into_iter().collect();
+        }
+        let mut belongs_to_a_start = |touch: &Touch| {
+            let was_down = self.is_down;
+            self.is_down = match touch {
+                Touch::Down(_) => true,
+                Touch::Move(_) => was_down,
+                Touch::Up | Touch::Cancel => false,
+            };
+            was_down || self.is_down
+        };
+        touches.into_iter().filter(|touch| belongs_to_a_start(touch)).collect()
+    }
+}
+
+/// Touches with the time of the message that they are from, or an error for good.
+type Sent = io::Result<(i32, Vec<Touch>)>;
+
 /// Reads touches from the real touchpad, without keeping them from Windows. Only one can do that
 /// in a program at a time: Windows sends the reports to the window that has asked last.
 pub struct TouchReader {
-    touches: mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>,
+    touches: mpsc::UnboundedReceiver<Sent>,
+    backlog: Backlog,
     far_corner: Point,
     thread: MessageThread,
 }
 
 impl TouchReader {
     pub fn new(touchpad: &Device, description: Description) -> io::Result<Self> {
-        Self::with_source(touchpad, description, input)
+        let reader = Self::with_source(touchpad, description, input)?;
+        // From now on Windows tells of its removal, but not of one before.
+        if touchpad.is_there() { Ok(reader) } else { Err(gone()) }
     }
 
     /// Reads the messages with `source`, so that tests can make them.
@@ -260,7 +311,7 @@ impl TouchReader {
             None
         };
         let thread = MessageThread::start("touchpad", Kind::MessageOnly, setup, handle)?;
-        Ok(Self { touches, far_corner, thread })
+        Ok(Self { touches, backlog: Backlog::default(), far_corner, thread })
     }
 
     /// The window that gets the messages.
@@ -278,7 +329,13 @@ impl Touches for TouchReader {
     /// After an error the current touch is lost without a `Touch::Cancel`, and there are only
     /// errors. Shut the dial down and open a new reader.
     async fn next(&mut self) -> io::Result<Vec<Touch>> {
-        self.touches.recv().await.unwrap_or_else(|| Err(gone()))
+        loop {
+            let (sent, touches) = self.touches.recv().await.unwrap_or_else(|| Err(gone()))?;
+            let touches = self.backlog.take(touches, is_outdated(sent, now()));
+            if !touches.is_empty() {
+                return Ok(touches);
+            }
+        }
     }
 }
 
@@ -291,20 +348,20 @@ struct Listener {
     device: isize,
     reading: Reading,
     /// Nothing after an error.
-    touches: Option<mpsc::UnboundedSender<io::Result<Vec<Touch>>>>,
+    touches: Option<mpsc::UnboundedSender<Sent>>,
     _registration: Registration,
 }
 
 impl Listener {
     fn read(&mut self, window: HWND, input: &Input) {
-        if input.device != self.device {
+        // Without a report it says nothing about the fingers, so the silence goes on.
+        if input.device != self.device || input.data.is_empty() {
             return;
         }
-        // SAFETY: these are always allowed, and the first is about the message that this thread
-        // has taken last.
-        let (sent, now) = unsafe { (GetMessageTime(), GetTickCount()) };
-        let touches = self.reading.read(&input.data, input.size, is_outdated(sent, now));
-        self.send(touches);
+        // SAFETY: always allowed. It is about the message that this thread has taken last.
+        let sent = unsafe { GetMessageTime() };
+        let touches = self.reading.read(&input.data, input.size, is_outdated(sent, now()));
+        self.send(sent, touches);
         wait_for_silence(window);
     }
 
@@ -314,13 +371,13 @@ impl Listener {
             debug!("cannot stop the timer of the touchpad: {error}");
         }
         let touches = self.reading.silence();
-        self.send(touches);
+        self.send(now() as i32, touches);
     }
 
-    fn send(&self, touches: Vec<Touch>) {
+    fn send(&self, sent: i32, touches: Vec<Touch>) {
         if let Some(sender) = self.touches.as_ref().filter(|_| !touches.is_empty()) {
             // The reader is just being dropped if nobody takes them.
-            let _ = sender.send(Ok(touches));
+            let _ = sender.send(Ok((sent, touches)));
         }
     }
 

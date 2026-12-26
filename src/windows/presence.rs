@@ -86,12 +86,13 @@ impl<S: Station> Presence for Watcher<S> {
         if let Some(reason) = asus::why_in_the_way(self.station.dial_of_asus()) {
             return Ok(Standing::Away(reason));
         }
-        let facts = self.station.facts().map_err(|error| {
-            io::Error::new(error.kind(), format!("cannot tell who is at the screen: {error}"))
-        })?;
-        Ok(match why_away(&facts) {
-            Some(reason) => Standing::Away(reason.into()),
-            None => Standing::Here,
+        Ok(match self.station.facts() {
+            Ok(facts) => match why_away(&facts) {
+                Some(reason) => Standing::Away(reason.into()),
+                None => Standing::Here,
+            },
+            // It is asked again soon.
+            Err(error) => Standing::Away(format!("cannot tell who is at the screen ({error})")),
         })
     }
 }

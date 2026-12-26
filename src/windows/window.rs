@@ -176,9 +176,18 @@ pub(super) fn settings_program() -> Option<String> {
 
 /// Reports the active window until the thread is dropped.
 pub fn follow() -> io::Result<(MessageThread, watch::Receiver<Active>)> {
+    // SAFETY: always allowed.
+    follow_with(|| unsafe { GetForegroundWindow() })
+}
+
+/// The same with somebody else who says which window is active.
+pub fn follow_with(
+    active: impl FnMut() -> HWND + Send + 'static,
+) -> io::Result<(MessageThread, watch::Receiver<Active>)> {
     let (reports, windows) = watch::channel(Active::default());
     let setup = |own| {
         let mut follower = Follower {
+            active,
             settings: settings_program().unwrap_or_default(),
             reports,
             window: HWND::default(),
@@ -194,7 +203,9 @@ pub fn follow() -> io::Result<(MessageThread, watch::Receiver<Active>)> {
     Ok((thread?, windows))
 }
 
-struct Follower {
+struct Follower<Ask> {
+    /// Says which window is active.
+    active: Ask,
     settings: String,
     reports: watch::Sender<Active>,
     /// The active one.
@@ -208,7 +219,7 @@ struct Follower {
     _com: Com,
 }
 
-impl Follower {
+impl<Ask: FnMut() -> HWND> Follower<Ask> {
     fn handle(&mut self, message: Message) -> Option<LRESULT> {
         match message.id {
             events::NEWS => {
@@ -226,8 +237,7 @@ impl Follower {
     }
 
     fn look(&mut self, own: HWND) {
-        // SAFETY: always allowed.
-        let window = unsafe { GetForegroundWindow() };
+        let window = (self.active)();
         // There is none for a moment while the user changes windows.
         let mut is_waiting = window.is_invalid();
         if !is_waiting {

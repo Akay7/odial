@@ -15,9 +15,9 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WBEM_E_ACCESS_DENIED, WBEM_E_INVALID_CLASS,
     WBEM_E_NOT_FOUND, WBEM_E_NOT_SUPPORTED, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
-    WBEM_FLAG_RETURN_WBEM_COMPLETE, WBEMSTATUS, WbemLocator,
+    WBEM_FLAG_RETURN_WBEM_COMPLETE, WBEM_S_TIMEDOUT, WBEMSTATUS, WbemLocator,
 };
-use windows::core::{BSTR, IUnknown, PCWSTR, Param, w};
+use windows::core::{BSTR, HRESULT, IUnknown, PCWSTR, Param, w};
 
 use super::com::Com;
 
@@ -148,12 +148,10 @@ impl Panel {
             let how = WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY;
             let objects = self.services.ExecQuery(&BSTR::from("WQL"), &query, how, None)?;
             act_as_the_user(&objects)?;
-            objects.Next(PATIENCE, &mut found, &mut 0).ok()?;
+            let result = objects.Next(PATIENCE, &mut found, &mut 0);
+            let [object] = found;
+            first(result, object)
         }
-        let [object] = found;
-        object.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "there is no built-in screen that is on")
-        })
     }
 
     /// What Windows gets for a change: which object, and the arguments of its method.
@@ -174,6 +172,18 @@ impl Panel {
             Ok((path, arguments))
         }
     }
+}
+
+/// The answer of Windows when it was asked for the first object.
+pub fn first<T>(result: HRESULT, object: Option<T>) -> io::Result<T> {
+    // Windows does not count it as an error.
+    if result.0 == WBEM_S_TIMEDOUT.0 {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "Windows does not answer in time"));
+    }
+    result.ok()?;
+    object.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "there is no built-in screen that is on")
+    })
 }
 
 const METHOD: PCWSTR = w!("WmiSetBrightness");
