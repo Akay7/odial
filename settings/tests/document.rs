@@ -2,7 +2,7 @@ use odial::config::{
     Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Modifier, Size, Style, Window,
 };
 use odial_settings::document::{Action, App, Document, Function, Menu};
-use odial_settings::presets;
+use odial_settings::{layouts, presets};
 
 const FILE: &str = r#"# My dial
 [settings]
@@ -1025,4 +1025,83 @@ fn two_functions_with_the_same_key_are_not_saved() {
     let error = document.text().unwrap_err();
     assert!(error.contains("Undo") && error.contains("Level"), "{error}");
     assert_eq!(document.draft(KATE), None);
+}
+
+#[test]
+fn a_menu_has_a_default_if_odial_brings_one() {
+    let built_in = Document::parse("").unwrap().functions(Menu::Normal);
+    let app = |patterns: &str| {
+        let text = format!(
+            "[[app]]\n{patterns}\n[[app.function]]\ntitle = \"A\"\n[[app.function.function]]\ntitle = \"B\"\nclockwise = {{ scroll = 1 }}\n"
+        );
+        Document::parse(&text).unwrap()
+    };
+    let default = |patterns: &str| app(patterns).default_functions(Menu::App(0));
+    assert_eq!(app("match = [\"x\"]").default_functions(Menu::Normal), built_in);
+    let firefox = layouts::for_program(&["firefox".into()]);
+    assert!(!firefox.is_empty());
+    for patterns in
+        ["match = [\"firefox\"]", "match = [\"other\", \"=Firefox\"]", "match = [\"=msedge\"]"]
+    {
+        assert_eq!(default(patterns), firefox, "{patterns}");
+    }
+    // Not known, only for some windows of a known one, and a group.
+    assert_eq!(default("match = [\"kate\"]"), []);
+    assert_eq!(default("match = [\"firefox\"]\ntitle = [\"YouTube\"]"), []);
+    assert_eq!(app("match = [\"firefox\"]").default_functions(Menu::App(0).group(0)), []);
+    assert_eq!(built_in, Document::parse(FILE).unwrap().default_functions(Menu::Normal));
+}
+
+#[test]
+fn a_function_has_the_default_of_its_menu_or_of_the_list() {
+    let text = "[[app]]\nmatch = [\"krita\"]\n[[app.function]]\ntitle = \"A\"\n[[app.function.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"C\"\nclockwise = { scroll = 1 }\n";
+    let document = Document::parse(text).unwrap();
+    let named = |functions: Vec<Function>, title: &str| {
+        functions.into_iter().find(|function| function.title == title)
+    };
+    let krita = named(layouts::for_program(&["krita".into()]), "Zoom");
+    let list = named(presets::all(), "Zoom");
+    assert!(krita.is_some() && list.is_some() && krita != list);
+    for (menu, title, expected) in [
+        (Menu::App(0), "Zoom", &krita),
+        (Menu::App(0).group(0), "Zoom", &krita),
+        (Menu::App(1), "Zoom", &list),
+        (Menu::Normal, "Zoom", &list),
+        (Menu::App(0), "Something", &None),
+        (Menu::App(0), "", &None),
+    ] {
+        assert_eq!(document.default_function(menu, title), *expected, "{menu:?} {title}");
+    }
+}
+
+#[test]
+fn a_reset_menu_leaves_the_rest_of_the_file_alone() {
+    let text = "# Mine\n[settings]\nhide_after = 4 # short\n\n[default]\nlater = 1\n\n[[default.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n\n# The browser\n[[app]]\nmatch = [\"firefox\"]\nshow = false\nfunction = [{ title = \"B\", clockwise = { scroll = 1 } }]\n\n# The editor\n[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"C\" # third\nclockwise = { scroll = 1 }\n";
+    let mut document = Document::parse(text).unwrap();
+    document.reset(Menu::App(0));
+    let app = document.text().unwrap();
+    assert_eq!(document.functions(Menu::App(0)), document.default_functions(Menu::App(0)));
+    let (start, end) = (text.find("function = [").unwrap(), text.find("\n# The editor").unwrap());
+    assert!(app.starts_with(&text[..start]) && app.ends_with(&text[end..]), "{app}");
+
+    document.reset(Menu::Normal);
+    let both = document.text().unwrap();
+    assert_eq!(document.functions(Menu::Normal), document.default_functions(Menu::Normal));
+    let start = text.find("\n[[default.function]]").unwrap();
+    assert!(both.starts_with(&text[..start]), "{both}");
+    assert!(both.ends_with(&app[app.find("# The browser").unwrap()..]), "{both}");
+    assert!(Config::parse(&both).is_ok());
+
+    // One that has no default, and one that is not there.
+    for menu in [Menu::App(1), Menu::App(0).group(0), Menu::App(7)] {
+        document.reset(menu);
+        assert_eq!(document.text().unwrap(), both, "{menu:?}");
+    }
+}
+
+#[test]
+fn a_menu_that_is_the_default_is_not_changed_by_a_reset() {
+    let mut document = Document::parse("").unwrap();
+    document.reset(Menu::Normal);
+    assert!(!document.is_changed());
 }

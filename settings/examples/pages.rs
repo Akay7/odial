@@ -180,6 +180,8 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
         ),
         ("key-in-use", vec![app(), Message::Change(0), Message::Modifier(Some(Modifier::Shift))]),
         ("key-title", vec![app(), Message::Change(1), Message::Title(LONG.into()), Message::Done]),
+        ("menu-reset", vec![Message::PickPreset(3)]),
+        ("function-reset", vec![Message::Change(1), Message::Modifier(Some(Modifier::Ctrl))]),
         ("name", vec![app(), Message::AddGroup]),
         ("dial", vec![Message::OpenScreen]),
         ("dial-off", vec![Message::OpenScreen, Message::ShowDial(false)]),

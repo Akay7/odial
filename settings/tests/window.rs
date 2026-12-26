@@ -17,8 +17,10 @@ use odial::config::{self, Action, Config, Display, Modifier, Size, Style, Window
 use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
-use odial_settings::document::Menu;
+use odial_settings::document::{Document, Menu};
+use odial_settings::layouts;
 use odial_settings::platform::words;
+use odial_settings::presets;
 use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
 
 struct Rig {
@@ -70,6 +72,18 @@ impl Rig {
         ui.click(text).unwrap_or_else(|_| panic!("no {text:?} to click"));
         let messages = ui.into_messages().collect();
         self.send(messages);
+    }
+
+    /// The button that ends a form.
+    fn finish(&mut self) {
+        let is_new = self.shows("Add to menu");
+        self.click(if is_new { "Add to menu" } else { "Keep changes" });
+    }
+
+    fn can_click(&self, text: &str) -> bool {
+        let mut ui = self.ui();
+        ui.click(text).unwrap_or_else(|_| panic!("no {text:?} to click"));
+        ui.into_messages().count() > 0
     }
 
     /// For buttons that exist once per function.
@@ -374,7 +388,7 @@ fn an_own_function_gets_recorded_shortcuts() {
     assert!(rig.shows("Ctrl + Shift + ."));
     rig.click_id("record-left".into());
     rig.press_keys(&[Code::Escape]);
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Right: Ctrl + Shift + .   Left: Esc"));
     rig.click("Save");
     let functions = rig.saved("kate");
@@ -396,7 +410,7 @@ fn keys_only_count_while_recording() {
     rig.send(vec![Message::KeyPressed(Physical::Code(Code::KeyB))]);
     rig.click("Cancel recording");
     assert!(!rig.window.is_recording());
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     assert_eq!(rig.file().unwrap(), KATE);
 }
@@ -414,7 +428,7 @@ fn a_function_can_run_a_command_when_pressed() {
         odial_settings::window::ActionKind::Command,
     )]);
     rig.type_into("command-press", "dolphin");
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     let function = &rig.saved("kate")[2];
     assert_eq!(function.press, Some(Action::Command("dolphin".into())));
@@ -427,7 +441,7 @@ fn changing_a_function_keeps_what_the_window_does_not_show() {
     rig.click("Kate");
     rig.click_id("change-0".into());
     rig.type_into("title", "!");
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     let expected = KATE.replace("title = \"Undo\"", "title = \"Undo!\"");
     assert_eq!(rig.file().unwrap(), expected);
@@ -444,10 +458,10 @@ fn a_function_needs_a_name_and_something_to_do() {
     let mut rig = Rig::new("");
     rig.click("Add function");
     rig.click("Own function");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Give the function a name."));
     rig.type_into("title", "Empty");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Choose what the function does."));
 }
 
@@ -565,8 +579,8 @@ fn a_function_in_the_works_is_not_lost() {
     rig.type_into("title", "Font");
     for text in ["All other apps", "Add app"] {
         rig.click(text);
-        assert!(rig.shows("Choose Done or Cancel first."), "{text}");
-        assert!(rig.shows("Done"));
+        assert!(rig.shows("Choose Add to menu or Cancel first."), "{text}");
+        assert!(rig.shows("Add to menu"));
     }
     rig.send(vec![Message::CloseRequested]);
     assert_eq!(rig.effects, []);
@@ -684,7 +698,7 @@ fn a_group_is_made_and_filled() {
     rig.click("Kate");
     rig.click("Add group");
     rig.type_into("title", "Views");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Views") && rig.shows("No functions yet."), "it is open");
     assert!(!rig.shows("Undo") && !rig.shows("Add group"), "no groups in a group");
     for preset in ["Zoom", "Switch tab"] {
@@ -710,7 +724,7 @@ fn the_functions_of_a_group_are_edited_like_others() {
     rig.click_id("down-0".into());
     rig.click_id("change-0".into());
     rig.type_into("title", "!");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Files!") && rig.shows("Terminal"), "back in the group");
     rig.click_id("delete-1".into());
     rig.click("Save");
@@ -725,7 +739,7 @@ fn a_group_is_renamed_moved_and_deleted() {
     rig.click_id("change-1".into());
     rig.click("Rename");
     rig.type_into("title", "!");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Programs!") && rig.shows("Terminal"), "still in the group");
     rig.click("Rename");
     rig.type_into("title", "?");
@@ -759,7 +773,7 @@ fn the_name_of_a_group_is_tidy() {
     rig.click("Add group");
     assert!(rig.shows("New group"));
     rig.type_into("title", " Views ");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Views") && rig.shows("A group in the menu for Kate"));
     rig.click("Back");
     rig.click_id("change-1".into());
@@ -777,10 +791,10 @@ fn an_empty_group_is_named_and_not_saved() {
         let mut rig = Rig::new(KATE);
         rig.click(app);
         rig.click("Add group");
-        rig.click("Done");
+        rig.finish();
         assert!(rig.shows("Give the group a name."));
         rig.type_into("title", "Views");
-        rig.click("Done");
+        rig.finish();
         rig.click("Save");
         let notice = rig.window.notice().unwrap();
         assert!(notice.contains("Views") && notice.contains("no functions"), "{notice}");
@@ -799,7 +813,7 @@ fn the_name_of_a_group_is_not_lost() {
     rig.click("Add group");
     rig.type_into("title", "Views");
     rig.click("All other apps");
-    assert!(rig.shows("Choose Done or Cancel first."));
+    assert!(rig.shows("Choose Add to menu or Cancel first."));
     rig.send(vec![Message::Save]);
     assert_eq!(rig.file().unwrap(), GROUP, "it is not finished");
     rig.send(vec![Message::CloseRequested]);
@@ -988,7 +1002,7 @@ fn the_page_for_the_dial_is_apart_from_the_apps() {
     rig.click("Change");
     rig.type_into("title", "x");
     rig.click(DIAL_PAGE);
-    assert!(rig.shows("Choose Done or Cancel first."));
+    assert!(rig.shows("Choose Keep changes or Cancel first."));
 }
 
 /// What the colours of the desktop are called here, and what the other system calls them.
@@ -1101,7 +1115,7 @@ fn the_window_stays_if_something_cannot_be_saved() {
     rig.click("Own function");
     rig.type_into("title", "Font");
     rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
-    assert!(!rig.shows(ASKS) && rig.shows("Done") && rig.window.notice().is_some());
+    assert!(!rig.shows(ASKS) && rig.shows("Add to menu") && rig.window.notice().is_some());
     assert_eq!((rig.file().unwrap().as_str(), rig.effects.len()), (KATE, 0));
 
     rig.click("Cancel");
@@ -1139,8 +1153,8 @@ fn nothing_else_reacts_while_the_window_asks() {
     ]);
     assert!(rig.window.is_asking() && rig.effects.is_empty());
     rig.click_id("ask-cancel".into());
-    assert!(!rig.shows(ASKS) && rig.shows("Done"));
-    rig.click("Done");
+    assert!(!rig.shows(ASKS) && rig.shows("Keep changes"));
+    rig.finish();
     assert!(rig.shows("Undo!"));
 }
 
@@ -1247,7 +1261,7 @@ fn what_has_no_functions_yet_is_not_on_the_dial() {
     rig.click("Kate");
     rig.click("Add group");
     rig.type_into("title", "More");
-    rig.click("Done");
+    rig.finish();
     assert_eq!(previewed(&mut rig), ["Undo", "Terminal"]);
     rig.send(vec![Message::PickPreset(0)]);
     assert_eq!(previewed(&mut rig), ["Undo", "Terminal", "More"]);
@@ -1293,7 +1307,7 @@ fn a_click_on_the_dial_changes_to_the_menu_of_the_current_app() {
     rig.click_id("change-0".into());
     rig.type_into("title", "x");
     recall(&mut rig, config::Menu::Others);
-    assert!(rig.shows("Choose Done or Cancel first."));
+    assert!(rig.shows("Choose Keep changes or Cancel first."));
     rig.click("Cancel");
     recall(&mut rig, config::Menu::Others);
     assert!(rig.shows("The menu for all other apps"));
@@ -1311,7 +1325,7 @@ fn a_click_on_the_dial_leaves_an_open_form_alone() {
     rig.click("Own function");
     rig.click_id("record-right".into());
     rig.send(vec![recalled(config::Menu::App(0))]);
-    assert!(rig.window.is_recording() && rig.shows("Choose Done or Cancel first."));
+    assert!(rig.window.is_recording() && rig.shows("Choose Add to menu or Cancel first."));
     rig.click("Cancel");
     rig.click("Add group");
     rig.send(vec![recalled(config::Menu::App(0))]);
@@ -1366,7 +1380,7 @@ fn what_is_not_saved_is_marked_and_named() {
 
     rig.click_id("change-0".into());
     rig.type_into("title", "!");
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows(MARK) && rig.shows("Not saved: Kate"));
     rig.click(DIAL_PAGE);
     assert!(rig.shows(DOT), "at the tab");
@@ -1395,7 +1409,7 @@ fn a_changed_group_and_its_new_functions_are_marked() {
     rig.click("Kate");
     rig.click("Add group");
     rig.type_into("title", "More");
-    rig.click("Done");
+    rig.finish();
     rig.send(vec![Message::PickPreset(0), Message::Save]);
     assert!(!rig.shows("Not saved"));
     rig.send(vec![Message::PickPreset(1)]);
@@ -1620,7 +1634,7 @@ fn a_form_is_finished_before_the_window_asks() {
     rig.click("Add group");
     recall(&mut rig, game());
     assert!(rig.shows("New group") && !rig.shows(ADDS));
-    assert!(rig.shows("Choose Done or Cancel first."));
+    assert!(rig.shows("Choose Add to menu or Cancel first."));
 
     let mut rig = Rig::new(KATE);
     rig.click(DIAL_PAGE);
@@ -1766,7 +1780,7 @@ fn an_app_without_functions_of_a_later_version_does_not_shift_the_others() {
     // Also with a change, and after saving it
     rig.click_id("change-0".into());
     rig.window.update(Message::Title("Other".into()));
-    rig.click("Done");
+    rig.finish();
     assert_eq!(shown(&mut rig), (config::Menu::App(1), "Other".into()));
     rig.click("Save");
     assert_eq!(rig.window.notice(), Some("Saved."));
@@ -1832,7 +1846,7 @@ fn new_colours_keep_everything_that_was_entered() {
     assert!(rig.shows(ASKS));
     assert_eq!(rig.window.theme().palette(), Colours::BREEZE_LIGHT.theme().palette());
     rig.send(vec![Message::KeepEditing]);
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Undo!") && rig.shows("Right: Ctrl + U   Left: Ctrl + Z"));
 }
 
@@ -2099,9 +2113,9 @@ fn a_function_gets_a_key_and_loses_it_again() {
     assert!(!rig.shows("Shift"));
     rig.click_id("change-0".into());
     assert!(rig.shows(KEY_ROW));
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert!(!rig.window.notice().is_some_and(|notice| notice.contains("already")));
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Undo") && rig.shows("Shift"), "in the list");
     assert!(rig.shows("Not saved"));
     rig.click("Save");
@@ -2110,12 +2124,12 @@ fn a_function_gets_a_key_and_loses_it_again() {
     assert_eq!(rig.file().unwrap(), expected);
 
     rig.click_id("change-0".into());
-    rig.click("Alt");
-    rig.click("Done");
+    rig.click_id("key-alt".into());
+    rig.finish();
     assert!(rig.shows("Alt") && !rig.shows("Shift"));
     rig.click_id("change-0".into());
-    rig.click("None");
-    rig.click("Done");
+    rig.click_id("key-none".into());
+    rig.finish();
     assert!(!rig.shows("Alt"));
     rig.click("Save");
     assert_eq!(rig.file().unwrap(), KATE);
@@ -2141,21 +2155,21 @@ fn a_key_that_another_function_has_is_refused() {
     let mut rig = Rig::new(KEYS);
     rig.click("Kate");
     rig.click_id("change-1".into());
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert!(rig.shows("Volume already has the key Shift."));
-    rig.click("Ctrl");
+    rig.click_id("key-ctrl".into());
     assert!(rig.shows("Rotate in the group Views already has the key Ctrl."));
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     assert_eq!(rig.file().unwrap(), KEYS, "Zoom has no key");
 
     // A key that is free ends the refusal, and is not lost by the next one.
     rig.click_id("change-1".into());
-    rig.click("Shift");
-    rig.click("Alt");
+    rig.click_id("key-shift".into());
+    rig.click_id("key-alt".into());
     assert_eq!(rig.window.notice(), None);
-    rig.click("Shift");
-    rig.click("Done");
+    rig.click_id("key-shift".into());
+    rig.finish();
     assert!(rig.shows("Alt"));
 
     // From within the group, and for a new function.
@@ -2166,14 +2180,14 @@ fn a_key_that_another_function_has_is_refused() {
         ("Ctrl", "Rotate in the group Views already has the key Ctrl."),
         ("Alt", "Zoom already has the key Alt."),
     ] {
-        rig.click(key);
+        rig.click_id(format!("key-{}", key.to_lowercase()));
         assert!(rig.shows(other), "{key}: {:?}", rig.window.notice());
     }
     rig.click("Cancel");
     rig.click("Back");
     rig.click("Add function");
     rig.click("Own function");
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert!(rig.shows("Volume already has the key Shift."));
     rig.click("Cancel");
     rig.click("Save");
@@ -2187,19 +2201,19 @@ fn a_function_can_keep_or_get_back_its_own_key() {
     let mut rig = Rig::new(KEYS);
     rig.click("Kate");
     rig.click_id("change-0".into());
-    rig.click("None");
-    rig.click("Shift");
+    rig.click_id("key-none".into());
+    rig.click_id("key-shift".into());
     assert_eq!(rig.window.notice(), None);
-    rig.click("Done");
+    rig.finish();
     assert!(!rig.window.is_changed());
 
     // One that gives its key away, and one that takes it.
     rig.click_id("change-0".into());
-    rig.click("None");
-    rig.click("Done");
+    rig.click_id("key-none".into());
+    rig.finish();
     rig.click_id("change-1".into());
-    rig.click("Shift");
-    rig.click("Done");
+    rig.click_id("key-shift".into());
+    rig.finish();
     rig.click("Save");
     let keys: Vec<_> = rig.saved("kate").iter().map(|function| function.modifier).collect();
     assert_eq!(keys, [None, Some(Modifier::Shift), None]);
@@ -2209,9 +2223,9 @@ fn a_function_can_keep_or_get_back_its_own_key() {
 fn the_same_key_can_be_in_the_menus_of_two_apps() {
     let mut rig = Rig::new(KEYS);
     rig.click_id("change-1".into());
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert_eq!(rig.window.notice(), None);
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     assert_eq!(rig.saved("any")[1].modifier, Some(Modifier::Shift));
     assert_eq!(rig.saved("kate")[0].modifier, Some(Modifier::Shift));
@@ -2226,7 +2240,7 @@ fn only_a_function_that_turns_can_have_a_key() {
     assert!(!rig.shows(KEY_ROW));
     rig.click_id("for-turning".into());
     assert!(rig.shows(KEY_ROW));
-    rig.click("Done");
+    rig.finish();
     assert!(rig.shows("Shift"), "nothing was changed");
 
     rig.click_id("change-0".into());
@@ -2235,13 +2249,13 @@ fn only_a_function_that_turns_can_have_a_key() {
     let command = odial_settings::window::ActionKind::Command;
     rig.send(vec![Message::ActionKind(press, command)]);
     rig.type_into("command-press", "mute");
-    rig.click("Done");
+    rig.finish();
     assert!(!rig.shows("Shift"));
     // Its key is free now.
     rig.click_id("change-1".into());
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert_eq!(rig.window.notice(), None);
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     let functions = rig.saved("kate");
     assert_eq!(functions[0].press, Some(Action::Command("mute".into())));
@@ -2251,11 +2265,11 @@ fn only_a_function_that_turns_can_have_a_key() {
     rig.click("Add function");
     rig.click("Own function");
     rig.type_into("title", "Files");
-    rig.click("Alt");
+    rig.click_id("key-alt".into());
     rig.click_id("for-pressing".into());
     rig.send(vec![Message::ActionKind(press, command)]);
     rig.type_into("command-press", "files");
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     assert_eq!(rig.saved("kate")[3].modifier, None);
 }
@@ -2265,8 +2279,8 @@ fn a_key_works_on_the_dial_before_it_is_saved() {
     let mut rig = Rig::new(KATE);
     rig.click("Kate");
     rig.click_id("change-0".into());
-    rig.click("Shift");
-    rig.click("Done");
+    rig.click_id("key-shift".into());
+    rig.finish();
     let Draft { text, menu } = rig.window.draft().unwrap();
     let config = Config::parse(&text.expect("something has changed")).unwrap();
     let profile = config.profile(menu);
@@ -2280,9 +2294,9 @@ fn a_key_that_was_only_chosen_is_not_lost() {
     let mut rig = Rig::new(KATE);
     rig.click("Kate");
     rig.click_id("change-0".into());
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     rig.click("All other apps");
-    assert!(rig.shows("Choose Done or Cancel first."));
+    assert!(rig.shows("Choose Keep changes or Cancel first."));
     rig.send(vec![Message::CloseRequested]);
     assert!(rig.window.is_asking());
     rig.click_id("ask-cancel".into());
@@ -2297,15 +2311,15 @@ fn a_key_of_a_later_version_stays_until_one_is_chosen() {
     assert!(rig.shows("line 8: the modifier `hyper` is not known"));
     rig.click("Kate");
     rig.click_id("change-0".into());
-    rig.click("None");
+    rig.click_id("key-none".into());
     rig.type_into("title", "!");
-    rig.click("Done");
+    rig.finish();
     rig.click("Save");
     let renamed = file.replace("\"Volume\"", "\"Volume!\"");
     assert_eq!(rig.file().unwrap(), renamed);
     rig.click_id("change-0".into());
-    rig.click("Alt");
-    rig.click("Done");
+    rig.click_id("key-alt".into());
+    rig.finish();
     rig.click("Save");
     assert_eq!(rig.file().unwrap(), renamed.replace("\"hyper\"", "\"alt\""));
     assert!(!rig.shows("line 8: the modifier `hyper` is not known"));
@@ -2329,18 +2343,18 @@ fn a_chosen_key_is_explained_with_the_names_of_the_key_and_the_function() {
     rig.click("Kate");
     rig.click_id("change-0".into());
     assert!(rig.shows(words::HELD_KEY));
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert!(rig.shows(&explained("Shift", "Undo")) && !rig.shows(words::HELD_KEY));
     rig.type_into("title", "!");
     assert!(rig.shows(&explained("Shift", "Undo!")), "while it is typed");
-    rig.click("Alt");
+    rig.click_id("key-alt".into());
     rig.send(vec![Message::Title(" Music ".into())]);
     assert!(rig.shows(&explained("Alt", "Music")));
     for empty in ["", "  "] {
         rig.send(vec![Message::Title(empty.into())]);
         assert!(rig.shows(&explained("Alt", "this function")));
     }
-    rig.click("None");
+    rig.click_id("key-none".into());
     assert!(rig.shows(words::HELD_KEY) && !rig.shows(&explained("Alt", "this function")));
 }
 
@@ -2349,7 +2363,7 @@ fn a_key_that_is_refused_is_not_explained() {
     let mut rig = Rig::new(KEYS);
     rig.click("Kate");
     rig.click_id("change-1".into());
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     assert!(rig.shows("Volume already has the key Shift."));
     assert!(rig.shows(words::HELD_KEY) && !rig.shows(&explained("Shift", "Zoom")));
 }
@@ -2369,7 +2383,7 @@ fn what_is_said_about_a_key_stays_inside_the_window() {
     };
     let line = place(&rig, sizes[0], KEY_ROW).height;
     assert!(place(&rig, sizes[0], words::HELD_KEY).height < line * 1.2, "in one line");
-    rig.click("Shift");
+    rig.click_id("key-shift".into());
     // A single word has to be broken, or most of it would be cut off.
     for (title, lines) in [("W".repeat(300), 5.0), ("one two ".repeat(40).trim().into(), 2.0)] {
         rig.send(vec![Message::Title(title.clone())]);
@@ -2397,16 +2411,16 @@ fn a_menu_without_keys_has_a_tip_below_its_buttons() {
 
     rig.click_id("change-0".into());
     assert!(!rig.shows(TIP));
-    rig.click("Shift");
-    rig.click("Done");
+    rig.click_id("key-shift".into());
+    rig.finish();
     assert!(!rig.shows(TIP), "somebody who has chosen one knows it");
     assert_eq!(places(&rig), before, "nothing moves");
     rig.click("All other apps");
     assert!(rig.shows(TIP), "each menu for itself");
     rig.click("Kate");
     rig.click_id("change-0".into());
-    rig.click("None");
-    rig.click("Done");
+    rig.click_id("key-none".into());
+    rig.finish();
     assert!(rig.shows(TIP));
 }
 
@@ -2444,4 +2458,189 @@ fn the_tip_is_only_where_a_function_could_have_a_key() {
     let mut rig = menu(&grouped(turning));
     rig.click_id("change-0".into());
     assert!(rig.shows("Add function") && !rig.shows(TIP), "not in a group");
+}
+
+const USED: &str =
+    "The dial then uses your changes while this window is open. Save makes them permanent.";
+const RESET: &str = "Reset to default";
+
+#[test]
+fn a_form_says_what_its_buttons_do() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    // For an existing function, a new one, a new group and an existing one.
+    let pages: [(&[Message], &str, &str); 4] = [
+        (&[Message::Change(0)], "Keep changes", "Add to menu"),
+        (&[Message::AddFunction, Message::OwnFunction], "Add to menu", "Keep changes"),
+        (&[Message::AddGroup], "Add to menu", "Keep changes"),
+        (&[Message::Choose(Menu::App(0).group(2)), Message::Rename], "Keep changes", "Add to menu"),
+    ];
+    for (messages, name, other) in pages {
+        rig.send(messages.to_vec());
+        assert!(rig.shows(name) && !rig.shows(other), "{messages:?}");
+        assert!(rig.shows("Cancel") && rig.shows(USED) && !rig.shows("Done"), "{messages:?}");
+        rig.type_into("title", "x");
+        rig.click("All other apps");
+        assert_eq!(rig.window.notice(), Some(&*format!("Choose {name} or Cancel first.")));
+        rig.click("Cancel");
+        assert!(!rig.shows(USED));
+    }
+}
+
+#[test]
+fn the_keys_look_like_the_other_choice_and_not_like_buttons() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    let mut ui = rig.ui();
+    let mut height =
+        |id: &str| ui.find(selector::id(id.to_owned())).unwrap().visible_bounds().unwrap().height;
+    let choice = height("for-turning");
+    for key in ["key-none", "key-shift", "key-ctrl", "key-alt"] {
+        assert!((height(key) - choice).abs() < 0.01, "{key}");
+    }
+}
+
+/// Firefox has a layout, and Kate has none.
+const FIREFOX: &str = r#"# Mine
+[[default.function]]
+title = "Volume"
+clockwise = { scroll = 5 }
+
+[[app]]
+name = "Browser"
+match = ["firefox"]
+show = false
+[[app.function]]
+title = "Zoom"
+icon = "mine.svg"
+threshold = 7
+clockwise = { scroll = 3 }
+value = "echo 1"
+unit = "%"
+modifier = "ctrl"
+[[app.function]]
+title = "Mine"
+clockwise = { scroll = 2 }
+
+[[app]]
+match = ["kate"]
+[[app.function]]
+title = "Volume"
+clockwise = { scroll = 4 }
+[[app.function]]
+title = "Views"
+[[app.function.function]]
+title = "Undo and redo"
+clockwise = { scroll = 2 }
+"#;
+
+#[test]
+fn a_menu_can_be_reset_if_it_has_a_default() {
+    let mut rig = Rig::new(FIREFOX);
+    rig.click("Browser");
+    assert!(rig.shows("Mine"));
+    rig.click(RESET);
+    assert!(!rig.shows("Mine") && rig.shows("Switch tab"));
+    assert!(!rig.can_click(RESET), "there is nothing left to reset");
+    assert_eq!(rig.file().unwrap(), FIREFOX, "it is not saved yet");
+    assert!(rig.shows("Not saved: Browser"));
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("firefox"), ["Scroll", "Switch tab", "Zoom", "Volume"]);
+    let file = rig.file().unwrap();
+    assert!(file.contains("name = \"Browser\"\nmatch = [\"firefox\"]\nshow = false\n"), "{file}");
+    assert!(
+        file.starts_with("# Mine\n")
+            && file.ends_with(&FIREFOX[FIREFOX.rfind("[[app]]").unwrap()..])
+    );
+
+    rig.click("All other apps");
+    rig.click(RESET);
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("any"), ["Scroll", "Volume", "Brightness"]);
+
+    rig.click("Kate");
+    assert!(!rig.shows(RESET), "it has no default");
+    rig.click_id("change-1".into());
+    assert!(!rig.shows(RESET), "nor has a group");
+}
+
+#[test]
+fn a_menu_that_is_as_at_first_cannot_be_reset() {
+    let mut rig = Rig::new("");
+    assert!(rig.shows(RESET) && !rig.can_click(RESET));
+    rig.send(vec![Message::ResetMenu]);
+    assert!(!rig.window.is_changed());
+    for (index, name) in ["Firefox", "Visual Studio Code"].into_iter().enumerate() {
+        rig.click("Add app");
+        rig.click(name);
+        rig.send(vec![Message::Choose(Menu::App(index))]);
+        assert!(!rig.can_click(RESET), "{name}");
+        rig.click_id("delete-0".into());
+        assert!(rig.can_click(RESET), "{name}");
+    }
+}
+
+#[test]
+fn a_function_can_be_reset_with_what_the_page_does_not_show() {
+    let mut rig = Rig::new(FIREFOX);
+    rig.click("Browser");
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.click(RESET);
+    assert!(!rig.can_click(RESET));
+    assert!(!rig.shows("Not saved: Browser"), "the page is not finished");
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), FIREFOX);
+    rig.finish();
+    rig.click("Save");
+    let layout = layouts::for_program(&["firefox".into()]);
+    let document = Document::parse(&rig.file().unwrap()).unwrap();
+    assert_eq!(document.functions(Menu::App(0))[0], layout[2], "that of the layout");
+    assert_eq!(rig.saved_titles("firefox"), ["Zoom", "Mine"], "the other one stays");
+}
+
+#[test]
+fn a_reset_function_can_be_cancelled_or_changed_further() {
+    let mut rig = Rig::new(FIREFOX);
+    rig.click_id("change-0".into());
+    rig.click(RESET);
+    // It counts as something that was entered.
+    rig.click("Kate");
+    assert_eq!(rig.window.notice(), Some("Choose Keep changes or Cancel first."));
+    rig.click("Cancel");
+    assert!(!rig.window.is_changed());
+
+    rig.click_id("change-0".into());
+    rig.click(RESET);
+    rig.click_id("key-alt".into());
+    assert!(rig.can_click(RESET));
+    rig.finish();
+    rig.click("Save");
+    let mut volume = presets::all().into_iter().find(|preset| preset.title == "Volume").unwrap();
+    volume.modifier = Some(Modifier::Alt);
+    let document = Document::parse(&rig.file().unwrap()).unwrap();
+    assert_eq!(document.functions(Menu::Normal), [volume]);
+}
+
+#[test]
+fn only_a_function_with_the_name_of_a_ready_made_one_can_be_reset() {
+    let mut rig = Rig::new(FIREFOX);
+    rig.click("Browser");
+    rig.click_id("change-1".into());
+    assert!(!rig.shows(RESET));
+    rig.click("Cancel");
+    rig.click("Add function");
+    rig.click("Own function");
+    rig.type_into("title", "Zoom");
+    assert!(!rig.shows(RESET), "it is new");
+    rig.click("Cancel");
+    // From the list, in an app without a layout and in its group.
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    assert!(rig.can_click(RESET));
+    rig.click("Cancel");
+    rig.click_id("change-1".into());
+    rig.click_id("change-0".into());
+    assert!(rig.can_click(RESET));
 }

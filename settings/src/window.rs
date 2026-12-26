@@ -4,6 +4,7 @@
 //! How things look is in `colours`, and what they are called on each system in `platform::words`.
 
 use std::fmt;
+use std::mem;
 use std::path::PathBuf;
 
 use iced::keyboard::key::Physical;
@@ -106,6 +107,9 @@ pub enum Message {
     KeyReleased(Physical),
     Done,
     Cancel,
+    /// Back to what odial brings: the open function, only on its page, or the open menu.
+    ResetFunction,
+    ResetMenu,
     Save,
     /// Whether odial uses what was saved, or why that failed.
     Applied(Result<bool, String>),
@@ -311,7 +315,21 @@ impl Window {
         self.is_form() || self.is_time_wrong()
     }
 
-    /// Whether the page ends with Done or Cancel.
+    /// What the button says that finishes the form.
+    fn finish(&self) -> &'static str {
+        let is_new = match &self.page {
+            Page::Edit(editor) => editor.index.is_none(),
+            Page::NameGroup { original, .. } => original.is_none(),
+            _ => false,
+        };
+        if is_new { "Add to menu" } else { "Keep changes" }
+    }
+
+    fn unfinished(&self) -> String {
+        format!("Choose {} or Cancel first.", self.finish())
+    }
+
+    /// Whether the page ends with a button that finishes it, and one to cancel.
     fn is_form(&self) -> bool {
         matches!(self.page, Page::Edit(_) | Page::NameGroup { .. })
     }
@@ -347,7 +365,7 @@ impl Window {
                 let is_other_menu = menu != self.menu.outer();
                 if self.is_form() {
                     if is_other_menu || addition.is_some() {
-                        self.notice = Some(UNFINISHED.into());
+                        self.notice = Some(self.unfinished());
                     }
                     return None;
                 }
@@ -475,8 +493,8 @@ impl Window {
             && self.is_editing()
         {
             let is_time = matches!(self.page, Page::Screen { .. });
-            let first = if is_time { WRONG_TIME } else { UNFINISHED };
-            self.notice = Some(first.into());
+            let first = if is_time { WRONG_TIME.into() } else { self.unfinished() };
+            self.notice = Some(first);
             return None;
         }
         let document = self.document.as_mut()?;
@@ -594,6 +612,17 @@ impl Window {
                 _ => {}
             },
             Message::Cancel => self.open(self.menu),
+            Message::ResetFunction => {
+                let Page::Edit(editor) = &mut self.page else { return None };
+                editor.reset(document.default_function(self.menu, &editor.original.title)?);
+                self.notice = None;
+            }
+            Message::ResetMenu => {
+                if matches!(self.page, Page::Functions) {
+                    document.reset(self.menu);
+                    self.notice = None;
+                }
+            }
             Message::Save => return self.save(),
             Message::StartAtSignIn(on) => return Some(Effect::StartAtSignIn(on)),
             Message::Modifier(key) => {
@@ -800,11 +829,14 @@ impl Window {
             Page::Functions => self.view_functions(document),
             Page::AddApp => self.view_programs(document),
             Page::AddFunction => view_presets(self.colours),
-            Page::Edit(editor) => editor.view(self.colours, self.is_asking),
+            Page::Edit(editor) => {
+                let default = document.default_function(self.menu, &editor.original.title);
+                editor.view(self.finish(), default.as_ref(), self.colours, self.is_asking)
+            }
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
                 let heading = if original.is_none() { "New group" } else { "Rename group" };
-                view_name(heading, title, self.colours)
+                view_name(heading, title, self.finish(), self.colours)
             }
         };
         let page = container(page).padding(24).width(Fill);
@@ -960,7 +992,11 @@ impl Window {
             }
             _ => None,
         };
-        let heading = row![heading(name, colours).width(Fill)].push(change).align_y(Center);
+        let default = document.default_functions(self.menu);
+        let reset = (!default.is_empty())
+            .then(|| reset_button(Message::ResetMenu, default != functions, colours));
+        let heading = row![heading(name, colours).width(Fill)].push(reset).push(change);
+        let heading = heading.spacing(8).align_y(Center);
         let where_it_is = is_group.then(|| {
             let back = plain_button(text("Back"), colours);
             let back = back.on_press(Message::Choose(self.menu.outer()));
@@ -1347,7 +1383,9 @@ const STARTS_NOT: &str = "odial does not start when you sign in. It runs until y
 const UNSAVED: &str = "There are changes that are not saved.";
 /// Beside a menu that is not saved.
 const MARK: &str = "●";
-const UNFINISHED: &str = "Choose Done or Cancel first.";
+/// Below the buttons that end a form.
+const USED: &str = "The dial then uses your changes while this window is open. Save makes them \
+                    permanent.";
 /// So many names have room beside the button.
 const NAMES: usize = 3;
 const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
@@ -1426,15 +1464,33 @@ fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
     column![heading("What should the dial do?", colours), list, buttons].spacing(16).into()
 }
 
-fn view_name<'a>(name: &'a str, title: &'a str, colours: Colours) -> Element<'a, Message> {
+fn view_name<'a>(
+    name: &'a str,
+    title: &'a str,
+    finish: &'a str,
+    colours: Colours,
+) -> Element<'a, Message> {
     let title = field("Name", title, colours).id("title").on_input(Message::Title);
-    column![heading(name, colours), title, done_and_cancel(colours)].spacing(16).into()
+    let end = view_end(finish, None, colours);
+    column![heading(name, colours), title, end].spacing(16).into()
 }
 
-fn done_and_cancel<'a>(colours: Colours) -> Element<'a, Message> {
-    let done = main_button(text("Done"), colours).on_press(Message::Done);
+/// The buttons that end a form. `reset` is one more, at the other side.
+fn view_end<'a>(
+    finish: &'a str,
+    reset: Option<Button<'a, Message>>,
+    colours: Colours,
+) -> Element<'a, Message> {
+    let finish = main_button(text(finish), colours).on_press(Message::Done);
     let cancel = plain_button(text("Cancel"), colours).on_press(Message::Cancel);
-    row![done, cancel].spacing(8).into()
+    let buttons = row![finish, cancel, space().width(Fill)].push(reset).spacing(8);
+    column![buttons, hint(USED, colours)].spacing(8).into()
+}
+
+/// It can only be clicked if something differs from the default.
+fn reset_button<'a>(message: Message, is_different: bool, colours: Colours) -> Button<'a, Message> {
+    let button = plain_button(text("Reset to default"), colours);
+    button.on_press_maybe(is_different.then_some(message))
 }
 
 fn describe(function: &Function) -> String {
@@ -1511,12 +1567,19 @@ struct Editor {
     /// Its place, unless it is new.
     index: Option<usize>,
     original: Function,
+    /// What the page does not show is from this one: the original, or the default after a reset.
+    base: Function,
     title: String,
     is_for_pressing: bool,
     /// One for each `Slot`.
     actions: [Draft; 3],
     modifier: Option<Modifier>,
     recording: Option<(Slot, Recorder)>,
+}
+
+/// What the page does not show of a function.
+fn hidden(function: &Function) -> impl PartialEq {
+    (function.icon.clone(), function.threshold, function.value.clone(), function.unit.clone())
 }
 
 struct Draft {
@@ -1543,9 +1606,15 @@ impl Editor {
                 draft(&original.press),
             ],
             modifier: original.modifier,
+            base: original.clone(),
             original,
             recording: None,
         }
+    }
+
+    fn reset(&mut self, default: Function) {
+        let Self { index, original, .. } = mem::replace(self, Self::new(Some((0, default))));
+        (self.index, self.original) = (index, original);
     }
 
     /// Returns what the user should know about it.
@@ -1621,6 +1690,7 @@ impl Editor {
             || of(&left.action) != self.original.counterclockwise
             || of(&press.action) != self.original.press
             || self.modifier != self.original.modifier
+            || hidden(&self.base) != hidden(&self.original)
     }
 
     /// The function as it is now, or what is missing.
@@ -1637,7 +1707,7 @@ impl Editor {
         };
         // The document leaves the key out if the function does not turn.
         let mut function =
-            Function { title: title.to_owned(), modifier: self.modifier, ..self.original.clone() };
+            Function { title: title.to_owned(), modifier: self.modifier, ..self.base.clone() };
         if self.is_for_pressing {
             function.clockwise = None;
             function.counterclockwise = None;
@@ -1645,7 +1715,7 @@ impl Editor {
         } else {
             function.clockwise = action(Slot::Right);
             function.counterclockwise = action(Slot::Left);
-            function.press = function.press.filter(|_| self.original.turns());
+            function.press = function.press.filter(|_| self.base.turns());
         }
         if [&function.clockwise, &function.counterclockwise, &function.press]
             .iter()
@@ -1656,7 +1726,14 @@ impl Editor {
         Ok(function)
     }
 
-    fn view(&self, colours: Colours, is_behind: bool) -> Element<'_, Message> {
+    /// `finish` is what the button says that ends the page.
+    fn view<'a>(
+        &'a self,
+        finish: &'a str,
+        default: Option<&Function>,
+        colours: Colours,
+        is_behind: bool,
+    ) -> Element<'a, Message> {
         let title = field("Name", &self.title, colours).id("title").on_input(Message::Title);
         let when = |name, is_for_pressing| {
             let choice =
@@ -1672,6 +1749,10 @@ impl Editor {
         }
         let key = (!self.is_for_pressing).then(|| self.view_key(colours));
         let name = if self.index.is_some() { "Change function" } else { "Own function" };
+        let reset = default.map(|default| {
+            let is_different = self.function().as_ref() != Ok(default);
+            reset_button(Message::ResetFunction, is_different, colours)
+        });
         column![
             heading(name, colours),
             title,
@@ -1680,23 +1761,25 @@ impl Editor {
         ]
         .push(key)
         .push(space().height(4))
-        .push(done_and_cancel(colours))
+        .push(view_end(finish, reset, colours))
         .spacing(16)
         .into()
     }
 
     fn view_key(&self, colours: Colours) -> Element<'_, Message> {
         let keys = [None].into_iter().chain(Modifier::ALL.map(Some)).map(|key| {
-            option(key.map_or("None", Modifier::label), key == self.modifier, colours)
-                .on_press(Message::Modifier(key))
-                .into()
+            let name = key.map_or("None", Modifier::label);
+            let choice = radio(name, key, Some(self.modifier), Message::Modifier);
+            let choice = choice.size(colours.sizes().choice);
+            let choice = choice.style(move |_, status| colours.radio(status));
+            container(choice).id(format!("key-{}", name.to_lowercase())).into()
         });
         let explanation = match self.modifier {
             // A title can be a single long word.
             Some(key) => hint(explain(key, &self.title), colours).wrapping(Wrapping::WordOrGlyph),
             None => hint(words::HELD_KEY, colours),
         };
-        column![text("With a key held"), row(keys).spacing(6), explanation].spacing(6).into()
+        column![text("With a key held"), row(keys).spacing(24), explanation].spacing(6).into()
     }
 
     /// `is_behind` a dialog, nothing is open.

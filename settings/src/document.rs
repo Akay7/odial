@@ -9,6 +9,7 @@ use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::applications::bare;
+use crate::{layouts, presets};
 
 /// Whose functions: an application of the file, by its place, or all others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,6 +400,49 @@ impl Document {
             }
             None => Vec::new(),
         }
+    }
+
+    /// What the menu has at first. Empty if odial brings nothing for it.
+    pub fn default_functions(&self, menu: Menu) -> Vec<Function> {
+        match menu {
+            Menu::Normal => tables(&built_in_functions()).into_iter().map(read_function).collect(),
+            Menu::App(index) => {
+                let app = self.apps().into_iter().nth(index);
+                // One that is only for some windows of a program is not its usual menu.
+                let app = app.filter(|app| app.titles.is_empty()).unwrap_or_default();
+                let name = |pattern: &String| {
+                    let pattern = pattern.trim();
+                    pattern.strip_prefix('=').unwrap_or(pattern).to_owned()
+                };
+                layouts::for_program(&app.patterns.iter().map(name).collect::<Vec<_>>())
+            }
+            Menu::Group { .. } => Vec::new(),
+        }
+    }
+
+    /// The ready-made function with this title: as the menu has it at first, or else as it is in
+    /// the list.
+    pub fn default_function(&self, menu: Menu, title: &str) -> Option<Function> {
+        let own = self.default_functions(menu.outer());
+        own.into_iter().chain(presets::all()).find(|function| function.title == title)
+    }
+
+    /// Gives the menu the functions that it has at first, if there are any.
+    pub fn reset(&mut self, menu: Menu) {
+        let functions = self.default_functions(menu);
+        if functions.is_empty() || functions == self.functions(menu) {
+            return;
+        }
+        if menu == Menu::Normal {
+            // With the comments, as when the user changes this menu for the first time.
+            self.functions_mut(menu);
+            as_table(&mut self.toml["default"]).insert("function", built_in_functions());
+        } else {
+            let tables = self.functions_mut(menu);
+            tables.clear();
+            tables.extend(functions.iter().map(new_table));
+        }
+        self.number();
     }
 
     /// Whether there is such a menu, and not for example a function at the place of a group.
