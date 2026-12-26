@@ -2,6 +2,7 @@
 //! modules. The others are only for these, except `value`, which is for `main`.
 
 pub mod asus;
+pub mod autostart;
 pub mod brightness;
 pub mod com;
 pub mod commands;

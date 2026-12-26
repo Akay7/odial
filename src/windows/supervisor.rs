@@ -21,12 +21,15 @@ use windows::Win32::System::Threading::DETACHED_PROCESS;
 use super::ending::Ending;
 use super::log;
 use super::pipe::{Connection, Listener, Names, PATIENCE, Program};
+use super::privilege::Rights;
 use super::requests::{self, Answer, Client, MAX_LENGTH, Request};
 use crate::restart::{Next, Restarts, Rules};
 
-const NAME: &str = "odial-session";
+pub const NAME: &str = "odial-session";
 const STOP_LIMIT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(50);
+/// For what only the user can fix, as in `main`.
+const EXIT_USER: u8 = 2;
 
 /// A program that is kept running.
 #[derive(Debug, Clone)]
@@ -54,9 +57,21 @@ pub enum Outcome {
 }
 
 /// Runs odial and its display until they have ended for good or somebody stops them. If the user
-/// already has a session, that one starts what has ended, and this returns at once.
+/// already has a session, that one starts what has ended, and this returns at once. Refuses the
+/// rights of an administrator, see `Rights`.
 pub fn session() -> ExitCode {
     log::start(NAME, false);
+    match Rights::own().map(|rights| rights.refusal()) {
+        Ok(None) => {}
+        Ok(Some(reason)) => {
+            log::problem(NAME, reason);
+            return ExitCode::from(EXIT_USER);
+        }
+        Err(error) => {
+            log::problem(NAME, error);
+            return ExitCode::FAILURE;
+        }
+    }
     match run_session() {
         Ok(Outcome::NothingLeft { failed: true }) => ExitCode::FAILURE,
         Ok(_) => ExitCode::SUCCESS,

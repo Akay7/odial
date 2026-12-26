@@ -2,7 +2,8 @@
 """Prints the notices and licence texts of everything that is built into the programs.
 
 Run it in the workspace: packaging/notices.py > THIRD-PARTY.txt
-Fails if a library comes without a licence text.
+Fails if a library comes without a licence text. One that is missing can be added to
+missing-licences, with the address that it is from.
 """
 
 import html
@@ -15,6 +16,8 @@ import textwrap
 from pathlib import Path
 
 CARGO = os.environ.get("CARGO", "cargo")
+# A text for each library that has none, with the name of the library
+ADDED = Path(__file__).with_name("missing-licences")
 # A text by itself: LICENSE, LICENSE-MIT.txt, MIT-LICENSE.md, COPYING, NOTICE and the like
 FILE = re.compile(
     r"(.*[-_.])?(licen[cs]es?|copying|copyright|notice|unlicense|attributions?)([-_.].*)?", re.I
@@ -39,7 +42,8 @@ NAMES = re.compile(r"SPDX-FileCopyrightText:|<copyright>")
 
 
 def run(*command):
-    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
+    # Windows would take it for another encoding.
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
 
 def read(file):
@@ -107,6 +111,7 @@ def main():
 
     by_text = {read(Path(__file__).with_name("rust-standard-library.txt")): ["Rust standard library"]}
     missing = []
+    not_needed = []
     for key in sorted(used):
         found = own_texts(packages[key])
         if not any(map(PERMISSION.search, found)) and packages[key]["repository"]:
@@ -117,12 +122,19 @@ def main():
                     if any(map(PERMISSION.search, theirs)):
                         found += theirs
                         break
+        added = ADDED / f"{key[0]}.txt"
+        if added.is_file():
+            if any(map(PERMISSION.search, found)):
+                not_needed.append(" ".join(key))
+            found.append(read(added))
         if not any(map(PERMISSION.search, found)):
             missing.append(" ".join(key))
         for text in filter(None, dict.fromkeys([*found, *texts_of_parts(packages[key])])):
             by_text.setdefault(text, []).append(" ".join(key))
     if missing:
         sys.exit("no licence text found for: " + ", ".join(missing))
+    if not_needed:
+        sys.exit("not needed any more in missing-licences: " + ", ".join(not_needed))
 
     print("The programs contain the libraries below. Their notices and licence texts follow.")
     print("Where a library offers a choice of licences, any of them may be used.\n")
@@ -134,5 +146,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     main()

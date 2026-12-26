@@ -18,6 +18,10 @@ toml_edit = "0.25.22"
 iced = { version = "0.14", default-features = false, features = ["wayland", "x11", "linux-theme-detection"] }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 
+# For the icon and the name in the program. Windows is the computer that builds here.
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [dev-dependencies]
 iced_test = "0.14"
 tempfile = "3.27.0"
