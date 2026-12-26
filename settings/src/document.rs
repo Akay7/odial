@@ -2,7 +2,9 @@
 
 use std::mem;
 
-use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, Window, fits};
+use odial::config::{
+    self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Modifier, Size, Style, Window, fits,
+};
 use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
@@ -57,6 +59,8 @@ pub struct Function {
     pub press: Option<Action>,
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// `None` also for one that only a later version knows. That stays in the file.
+    pub modifier: Option<Modifier>,
     /// Its own functions, if it is a group.
     pub functions: Option<Vec<Function>>,
 }
@@ -569,6 +573,33 @@ impl Document {
         apps.filter(|(index, _)| self.is_drafted(*index)).map(|(_, app)| app).collect()
     }
 
+    /// Which other function in the menu and its groups has the key, with the title of its group
+    /// if it is in one. odial refuses a key twice there. `index` is the place of the function that
+    /// wants it, or `None` for a new one.
+    pub fn other_with_key(
+        &self,
+        menu: Menu,
+        index: Option<usize>,
+        key: Modifier,
+    ) -> Option<(Option<String>, String)> {
+        let outer = menu.outer();
+        let is_other = |function: &Function, its_menu, place| {
+            function.modifier == Some(key) && (its_menu, Some(place)) != (menu, index)
+        };
+        for (place, function) in self.functions(outer).into_iter().enumerate() {
+            if is_other(&function, outer, place) {
+                return Some((None, function.title));
+            }
+            let group = outer.group(place);
+            for (place, inner) in function.functions.into_iter().flatten().enumerate() {
+                if is_other(&inner, group, place) {
+                    return Some((Some(function.title), inner.title));
+                }
+            }
+        }
+        None
+    }
+
     /// The functions as `[[...]]` tables, written out if the menu does not have any yet.
     fn functions_mut(&mut self, menu: Menu) -> &mut ArrayOfTables {
         let (_, is_converted) = self.function_tables(menu);
@@ -709,6 +740,9 @@ fn read_function(table: &dyn TableLike) -> Function {
         press: action("press"),
         value: text("value"),
         unit: text("unit"),
+        modifier: Modifier::ALL
+            .into_iter()
+            .find(|key| table.get("modifier").and_then(Item::as_str) == Some(key.name())),
         functions: table
             .get("function")
             .map(|functions| tables(functions).into_iter().map(read_function).collect()),
@@ -806,4 +840,9 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     set("counterclockwise", is_for_pressing, None);
     set("value", old.value != new.value, text(&new.value));
     set("unit", old.unit != new.unit, text(&new.unit));
+    // odial refuses one without the turning, so then also one that is not known here goes.
+    let key = new.modifier.filter(|_| turns(new));
+    let is_changed =
+        if turns(new) { old.modifier != new.modifier } else { turns(old) || is_for_pressing };
+    set("modifier", is_changed, key.map(|key| key.name().into()));
 }
