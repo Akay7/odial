@@ -7,10 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use odial::files;
-use odial_display::picture::strips;
-use odial_display::settings::Opener;
-
-const SIZE: u32 = 236;
+use odial::opener::Opener;
 
 /// A program that one test starts briefly holds the open files of all others, such as a lock or
 /// a script that is being written. So they take turns.
@@ -83,25 +80,6 @@ fn a_missing_program_is_an_error_and_not_the_end() {
     fs::write(dir.path().join("close"), "").unwrap();
 }
 
-#[test]
-fn the_dial_takes_clicks_and_its_corners_do_not() {
-    let strips = strips(SIZE);
-    let takes = |x: f64, y: f64| {
-        strips.iter().any(|strip| {
-            let [left, top, width, height] = strip.map(f64::from);
-            (left..left + width).contains(&x) && (top..top + height).contains(&y)
-        })
-    };
-    let middle = f64::from(SIZE) / 2.0;
-    for degrees in (0..360).step_by(5) {
-        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
-        assert!(takes(middle + 106.0 * sin, middle + 106.0 * cos), "{degrees} degrees, inside");
-        assert!(!takes(middle + 114.0 * sin, middle + 114.0 * cos), "{degrees} degrees, outside");
-    }
-    assert!(takes(middle, middle) && !takes(1.0, 1.0));
-    assert!(strips.len() <= 64, "{}", strips.len());
-}
-
 /// Saving restarts the display, which then does not remember the window any more.
 #[test]
 fn a_window_opened_by_someone_else_counts_too() {
@@ -149,4 +127,24 @@ fn a_window_that_did_not_start_does_not_count() {
     let mut opener = Opener::new(dir.path().join("missing"), lock.clone());
     assert!(opener.open().is_err());
     assert!(!files::is_settings_open(&lock));
+}
+
+/// Whoever looks at the lock holds it for an instant.
+#[test]
+fn a_look_at_the_lock_is_no_open_window() {
+    let _turn = my_turn();
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("lock");
+    let look = fs::File::create(&lock).unwrap();
+    look.lock().unwrap();
+    let looking = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_micros(500));
+        drop(look);
+    });
+    let mut opener = Opener::new(program(dir.path()), lock);
+    opener.open().unwrap();
+    looking.join().unwrap();
+    wait_until(|| starts(dir.path()) == 1);
+    assert_eq!(raises(dir.path()), 0);
+    fs::write(dir.path().join("close"), "").unwrap();
 }

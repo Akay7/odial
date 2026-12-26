@@ -45,7 +45,11 @@ pub trait Machine {
     /// Called after `use_config` when the user is at the screen, unless they arrive just then.
     fn renew(&mut self) -> io::Result<()>;
     fn perform(&mut self, effect: Effect) -> io::Result<()>;
-    /// Whether the user has a settings window open. The dial then stays, used or not.
+    /// Whether the settings window or another one is the active one now. Only called if the
+    /// desktop tells it, and it has changed.
+    fn use_front(&mut self, is_settings: bool);
+    /// Whether the user has a settings window open. The dial then stays, used or not, unless the
+    /// desktop tells that the window is hidden.
     fn is_settings_open(&mut self) -> bool;
 }
 
@@ -73,6 +77,11 @@ pub async fn operate(
     let mut check = true;
     let mut is_new = false;
     let mut find_profile = false;
+    let mut front = None;
+    let mut hidden = windows.borrow().are_settings_hidden;
+    if *windows.borrow() != Active::default() {
+        find_front(&mut front, &windows, machine);
+    }
     let result = loop {
         // Ask before doing anything. The news that the user left can be late, above all when
         // odial was stopped for a while, which any user can do to their own programs.
@@ -124,7 +133,7 @@ pub async fn operate(
             () = &mut stop => break Ok(()),
             () = timer => {
                 let now = now();
-                stay_with_settings(&mut dial, machine, now);
+                stay_with_settings(&mut dial, machine, hidden, now);
                 effects = dial.tick(now);
             }
             touches = touches.next() => match touches {
@@ -132,7 +141,7 @@ pub async fn operate(
                 Ok(_) if !here => {}
                 Ok(touches) => {
                     let now = now();
-                    stay_with_settings(&mut dial, machine, now);
+                    stay_with_settings(&mut dial, machine, hidden, now);
                     touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
@@ -142,7 +151,15 @@ pub async fn operate(
                 Ok(()) => check = true,
                 Err(error) => break Err(error),
             },
-            Ok(()) = windows.changed() => find_profile = true,
+            Ok(()) = windows.changed() => {
+                find_front(&mut front, &windows, machine);
+                let was_hidden = std::mem::replace(&mut hidden, windows.borrow().are_settings_hidden);
+                if hidden && !was_hidden {
+                    // Until now, the time could end at any moment.
+                    dial.stay(now());
+                }
+                find_profile = true;
+            }
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();
                 machine.use_config(&setup.config);
@@ -153,7 +170,8 @@ pub async fn operate(
             }
         }
         if std::mem::take(&mut find_profile) {
-            let functions = setup.profile_for(&windows.borrow_and_update());
+            // Not marked as seen: there may be more news in it than the window.
+            let functions = setup.profile_for(&windows.borrow());
             if *functions != *profile {
                 profile = Arc::new(functions.clone());
                 machine.use_profile(&profile);
@@ -169,9 +187,26 @@ pub async fn operate(
     result
 }
 
-/// Lets the dial stay if it is only about to go because nobody uses it.
-fn stay_with_settings(dial: &mut Dial, machine: &mut impl Machine, now: std::time::Instant) {
-    if dial.is_unused(now) && machine.is_settings_open() {
+/// Not for every window or title, because each time the picture is sent again.
+fn find_front(
+    front: &mut Option<bool>,
+    windows: &watch::Receiver<Active>,
+    machine: &mut impl Machine,
+) {
+    let is_settings = windows.borrow().is_settings;
+    if front.replace(is_settings) != Some(is_settings) {
+        machine.use_front(is_settings);
+    }
+}
+
+/// Lets the dial stay if it is only about to go because nobody uses it. Not with `hidden` settings.
+fn stay_with_settings(
+    dial: &mut Dial,
+    machine: &mut impl Machine,
+    hidden: bool,
+    now: std::time::Instant,
+) {
+    if !hidden && dial.is_unused(now) && machine.is_settings_open() {
         dial.stay(now);
     }
 }

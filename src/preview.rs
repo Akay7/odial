@@ -13,7 +13,7 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, interface, proxy};
 
-use crate::config::{Active, Config, Menu};
+use crate::config::{Active, Config, Menu, Window};
 use crate::setup::Setup;
 
 const PATH: &str = "/org/odial/Settings";
@@ -39,6 +39,14 @@ pub struct Draft {
     pub menu: Menu,
 }
 
+/// What the user came from.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Current {
+    pub menu: Menu,
+    /// Empty if odial does not tell it.
+    pub window: Window,
+}
+
 /// A window, by its name on the bus, and the task that waits for its end.
 struct Owner {
     name: String,
@@ -60,6 +68,12 @@ impl Desk {
     /// The menu for the window that was used last.
     fn current(&self) -> i32 {
         to_number(self.setups.borrow().config.menu_for(&self.windows.borrow().window))
+    }
+
+    /// The class, executable and title of the window that was used last.
+    fn window(&self) -> (String, String, String) {
+        let Window { class, executable, title } = self.windows.borrow().window.clone();
+        (class, executable, title)
     }
 
     /// Whether the settings window is the active one.
@@ -157,6 +171,7 @@ pub fn serve(
 )]
 trait Settings {
     fn current(&self) -> zbus::Result<i32>;
+    fn window(&self) -> zbus::Result<(String, String, String)>;
     fn show(&self, text: &str, menu: i32) -> zbus::Result<()>;
     fn is_active(&self) -> zbus::Result<bool>;
     fn recall(&self) -> zbus::Result<()>;
@@ -174,13 +189,13 @@ pub async fn recall(connection: &Connection) -> zbus::Result<()> {
     SettingsProxy::new(connection).await?.recall().await
 }
 
-/// The settings window's end: tells `opened` the menu to begin with, if odial runs, and then
-/// odial the latest draft until the sender is gone. `recalled` gets the menu to change to after
-/// each click on the dial.
+/// The settings window's end: tells `opened` what to begin with, if odial runs, and then odial
+/// the latest draft until the sender is gone. `recalled` gets what to change to after each click
+/// on the dial.
 pub async fn send(
     builder: Builder<'_>,
-    opened: impl FnOnce(Menu),
-    recalled: impl Fn(Menu),
+    opened: impl FnOnce(Current),
+    recalled: impl Fn(Current),
     mut drafts: watch::Receiver<Option<Draft>>,
 ) -> zbus::Result<()> {
     let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
@@ -188,7 +203,7 @@ pub async fn send(
     let mut owners = odial.inner().receive_owner_changed().await?;
     let mut recalls = odial.receive_recalled().await?;
     match odial.current().await {
-        Ok(menu) => opened(to_menu(menu)),
+        Ok(menu) => opened(with_window(&odial, menu).await),
         // So that nobody waits for it.
         Err(_) => drop(opened),
     }
@@ -209,9 +224,17 @@ pub async fn send(
                 return Ok(());
             },
             Some(_) = owners.next() => sent = None,
-            Some(signal) = recalls.next() => recalled(to_menu(signal.args()?.menu)),
+            Some(signal) = recalls.next() => {
+                recalled(with_window(&odial, signal.args()?.menu).await);
+            }
         }
     }
+}
+
+/// An older odial does not tell the window.
+async fn with_window(odial: &SettingsProxy<'_>, menu: i32) -> Current {
+    let (class, executable, title) = odial.window().await.unwrap_or_default();
+    Current { menu: to_menu(menu), window: Window { class, executable, title } }
 }
 
 fn to_menu(number: i32) -> Menu {

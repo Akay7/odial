@@ -3,7 +3,7 @@
 use odial::config::{Size, Style};
 use odial_display::look::Look;
 use odial_display::message::{Slice, View};
-use odial_display::picture::Painter;
+use odial_display::picture::{Painter, strips};
 use resvg::tiny_skia::Pixmap;
 
 const SIZE: u32 = 236;
@@ -246,4 +246,23 @@ fn nothing_is_drawn_outside_the_dial() {
 fn lines_of_a_value_are_kept_apart() {
     let picture = |value: &str| paint(&function("", Some(value)));
     assert_eq!(picture("40\n41").data(), picture("40 41").data());
+}
+
+#[test]
+fn the_dial_takes_clicks_and_its_corners_do_not() {
+    let strips = strips(SIZE);
+    let takes = |x: f64, y: f64| {
+        strips.iter().any(|strip| {
+            let [left, top, width, height] = strip.map(f64::from);
+            (left..left + width).contains(&x) && (top..top + height).contains(&y)
+        })
+    };
+    let middle = f64::from(SIZE) / 2.0;
+    for degrees in (0..360).step_by(5) {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        assert!(takes(middle + 106.0 * sin, middle + 106.0 * cos), "{degrees} degrees, inside");
+        assert!(!takes(middle + 114.0 * sin, middle + 114.0 * cos), "{degrees} degrees, outside");
+    }
+    assert!(takes(middle, middle) && !takes(1.0, 1.0));
+    assert!(strips.len() <= 64, "{}", strips.len());
 }

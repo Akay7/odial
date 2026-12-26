@@ -479,6 +479,10 @@ fn a_finger_on_the_dial_keeps_it_on_the_screen() {
     for (functions, point) in [(ONE, at(0.0)), (MENU, at(45.0)), (MENU, BUTTON)] {
         let mut rig = Rig::open(functions);
         rig.down(point);
+        if point == BUTTON {
+            // That opens the settings.
+            rig.wait(1.0);
+        }
         assert_eq!(rig.dial.deadline(), None);
         assert_eq!(rig.wait(60.0), []);
         rig.touch(if point == BUTTON { Touch::Cancel } else { Touch::Up });
@@ -1384,4 +1388,89 @@ fn shutting_down_ends_a_press_and_an_icon_touch() {
     rig.down(ICON);
     rig.dial.shut_down();
     assert_eq!(rig.wait(5.0), []);
+}
+
+// Holding the centre
+
+fn opens_settings(effects: &[Effect]) -> usize {
+    effects.iter().filter(|effect| **effect == Effect::OpenSettings).count()
+}
+
+#[test]
+fn holding_the_centre_opens_the_settings_once() {
+    let mut rig = Rig::open(ONE);
+    rig.down(BUTTON);
+    assert_eq!(rig.wait(0.99), []);
+    assert_eq!(rig.dial.deadline(), Some(rig.now + Duration::from_millis(10)));
+    let effects = rig.wait(0.01);
+    assert_eq!(effects, [Effect::Feedback(Feedback::Press(false)), Effect::OpenSettings]);
+    assert_eq!(rig.wait(5.0), []);
+    assert_eq!(rig.up(), [Effect::HoldPointer(false)], "it is no press");
+    assert_eq!(scrolls(&rig.press()), [50], "the next one is");
+}
+
+#[test]
+fn a_late_timer_still_counts_the_held_centre() {
+    let mut rig = Rig::open(ONE);
+    rig.down(BUTTON);
+    rig.now += Duration::from_secs(2);
+    let effects = rig.up();
+    assert_eq!((opens_settings(&effects), scrolls(&effects)), (1, vec![]));
+}
+
+#[test]
+fn holding_the_centre_leaves_the_dial_as_it_is() {
+    let hold = |rig: &mut Rig| {
+        rig.down(BUTTON);
+        let mut effects = rig.wait(1.0);
+        effects.extend(rig.slide(at(45.0)));
+        effects.extend(rig.up());
+        effects
+    };
+    // Something is selected, and could be run.
+    let mut rig = Rig::open(MENU);
+    rig.down(at(225.0));
+    rig.up();
+    let effects = hold(&mut rig);
+    assert_eq!((opens_settings(&effects), scrolls(&effects)), (1, vec![]));
+    assert_eq!(views(&effects), []);
+    assert_eq!(scrolls(&rig.press()), [3], "it is still selected");
+
+    // It is closed.
+    let mut rig = Rig::on(MENU);
+    let effects = hold(&mut rig);
+    assert_eq!(opens_settings(&effects), 1);
+    assert_eq!(views(&effects), []);
+    assert_eq!(views(&rig.press()), [(None, None)], "the press opens it");
+}
+
+#[test]
+fn other_touches_of_the_centre_do_not_open_the_settings() {
+    let mut off = Rig::off(MENU);
+    off.down(BUTTON);
+    assert_eq!(off.wait(2.0), []);
+
+    let ways: [fn(&mut Rig); 5] = [
+        |rig| drop(rig.slide(at(0.0))),
+        |rig| drop(rig.touch(Touch::Cancel)),
+        |rig| drop(rig.up()),
+        |rig| drop(rig.dial.set_profile(profile(ONE))),
+        |rig| drop(rig.dial.shut_down()),
+    ];
+    for (number, end) in ways.into_iter().enumerate() {
+        let mut rig = Rig::open(MENU);
+        rig.down(BUTTON);
+        rig.wait(0.9);
+        end(&mut rig);
+        assert_eq!(opens_settings(&rig.wait(1.0)), 0, "{number}");
+    }
+    let mut rig = Rig::open(MENU);
+    rig.down(at(0.0));
+    rig.slide(BUTTON);
+    assert_eq!(opens_settings(&rig.wait(2.0)), 0, "it came from the ring");
+
+    let mut rig = Rig::open(MENU);
+    rig.down(BUTTON);
+    rig.slide(at_radius(90.0, 160.0));
+    assert_eq!(opens_settings(&rig.wait(1.0)), 1, "a finger wobbles");
 }

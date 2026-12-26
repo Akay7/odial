@@ -1,0 +1,98 @@
+# As a later version could write it. What this version knows is the same as in `current.toml`.
+language = "en"
+
+[settings]
+activation_time = 0.5
+idle_timeout = 60
+hide_after = 0
+threshold = 45
+menu_slices = 6
+swipe = false
+vibration = { strength = 3 }
+
+[layout]
+icon_width = 200
+icon_height = 210
+center_x = 500
+center_y = 510
+diameter = 900
+button_diameter = 300
+second_dial = true
+
+[display]
+show = false
+style = "neon"
+size = "huge"
+position = "pointer"
+margin = 8
+opacity = 0.5
+
+[games.wheel]
+key = "KEY_TAB"
+
+[default]
+inherit = true
+
+[[default.function]]
+title = "Undo"
+icon = "/usr/share/icons/undo.svg"
+threshold = 30
+clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"], repeat = 2 }
+counterclockwise = { scroll = -2 }
+value = "echo 7"
+unit = "%"
+colour = "red"
+
+[[default.function]]
+title = "Weapons"
+press = { gamepad = "A" }
+
+[[default.function]]
+title = "Terminal"
+press = { command = "konsole" }
+hold = { command = "xterm" }
+
+[[default.function]]
+title = "Programs"
+icon = "/usr/share/icons/programs.svg"
+
+[[default.function.function]]
+title = "Browser"
+press = { command = "firefox" }
+
+[[default.function.function]]
+title = "Jump"
+clockwise = { gamepad = "B" }
+
+[[default.function]]
+title = "Pads"
+
+[[default.function.function]]
+title = "Fire"
+press = { gamepad = "X" }
+
+[[app]]
+name = "Shooter"
+desktop_file = "shooter.desktop"
+
+[[app.function]]
+title = "Reload"
+press = { keys = ["KEY_R"] }
+
+[[app]]
+name = "Editor"
+show = false
+match = ["Kate", "code"]
+title = ["Notes"]
+priority = 1
+
+[[app.function]]
+title = "Zoom"
+clockwise = { scroll = 1 }
+
+[[app]]
+match = ["racer"]
+
+[[app.function]]
+title = "Steer"
+clockwise = { gamepad = "LX" }

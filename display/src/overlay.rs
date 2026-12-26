@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use odial::config::{Config, Display};
+use odial::opener::Opener;
 use odial::{files, scheme};
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -50,12 +51,11 @@ use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_han
 
 use crate::drag::Drag;
 use crate::look::Look;
-use crate::message::View;
+use crate::message::{Message, View};
 use crate::picture::{Painter, strips};
 use crate::place::{Place, room};
 use crate::receiver::Receiver;
 use crate::reload::{self, Requests};
-use crate::settings::Opener;
 
 const BYTES_PER_PIXEL: u32 = 4;
 /// How often to look whether the settings are open while the dial is on the screen.
@@ -90,6 +90,8 @@ struct Overlay {
     /// While the left button is down.
     drag: Option<Drag>,
     view: View,
+    /// As in `Message`.
+    other_active: Option<bool>,
     /// Exists while the dial is on the screen.
     surface: Option<Surface>,
     /// Once per message, so that it cannot go on forever.
@@ -157,6 +159,7 @@ pub fn run(
         place: files::display_place().ok().and_then(|path| Place::load(&path)),
         drag: None,
         view: View::Off,
+        other_active: None,
         surface: None,
         may_reopen: false,
         error: None,
@@ -173,7 +176,8 @@ pub fn run(
     let messages = Generic::new(receiver, Interest::READ, Mode::Level);
     handle
         .insert_source(messages, |_, receiver, overlay| {
-            if let Some(view) = receiver.latest()? {
+            if let Some(Message { view, other_active }) = receiver.latest()? {
+                overlay.other_active = other_active;
                 overlay.show(view);
             }
             Ok(PostAction::Continue)
@@ -256,7 +260,11 @@ impl Overlay {
 
     /// Above everything else, or where the desktop can put the settings window above the dial.
     fn level(&mut self) -> Layer {
-        if self.settings.is_open() { Layer::Top } else { Layer::Overlay }
+        // The settings are only in the way of the dial while they are the active window. On the
+        // lower layer, a window that fills the screen would cover the dial.
+        let may_be_in_front = self.other_active != Some(true);
+        // Always asked, because that also clears away a window that has ended.
+        if self.settings.is_open() && may_be_in_front { Layer::Top } else { Layer::Overlay }
     }
 
     /// The settings may have been opened or closed while the dial is on the screen.

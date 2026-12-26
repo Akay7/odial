@@ -9,7 +9,6 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Event as KeyEvent, Key};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::{Event, Size, Subscription, Task, event, system, window};
-use odial::config::Menu;
 use odial::preview::Draft;
 use odial::{files, kde, scheme};
 use odial_settings::colours::Colours;
@@ -45,7 +44,7 @@ fn main() -> ExitCode {
         None => files::user_directory("XDG_CONFIG_HOME", ".config")
             .map(|folder| folder.join("config.toml")),
     };
-    // So that a click on the dial does not open a second window, and the dial stays on the
+    // So that the dial does not open a second window, and the dial stays on the
     // screen. Without the lock it still works.
     let lock = File::create(files::settings_lock()).ok();
     // This may have to wait for a moment while odial or the display look at the lock.
@@ -75,7 +74,7 @@ fn run(path: PathBuf, has_preview: bool) -> iced::Result {
         let language = language.find(|value| !value.is_empty()).unwrap_or_default();
         let programs = applications::find(&applications::folders(), &language);
         let mut window =
-            Window::new(path.clone(), programs).opened_on(opened.unwrap_or(Menu::Others));
+            Window::new(path.clone(), programs).opened_on(opened.clone().unwrap_or_default());
         show(&first, window.draft());
         let recalled = recalled.lock().ok().and_then(|mut recalled| recalled.take());
         let recalls = recalled.map_or_else(Task::none, |mut recalled| {
@@ -142,11 +141,26 @@ fn update(window: &mut Window, message: Message) -> Task<Message> {
 fn subscription(window: &Window) -> Subscription<Message> {
     let closing = window::close_requests().map(|_| Message::CloseRequested);
     if window.is_asking() {
-        // As in every dialog.
+        // As in every dialog. A key that is held must not also answer the next one.
         let answers = event::listen_with(|event, _, _| match event {
-            Event::Keyboard(KeyEvent::KeyPressed { key: Key::Named(key), .. }) => match key {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
                 Named::Enter => Some(Message::SaveAndClose),
                 Named::Escape => Some(Message::KeepEditing),
+                _ => None,
+            },
+            _ => None,
+        });
+        return Subscription::batch([closing, answers]);
+    }
+    if window.is_adding() {
+        let answers = event::listen_with(|event, _, _| match event {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
+                Named::Enter => Some(Message::AddCurrent),
+                Named::Escape => Some(Message::NotNow),
                 _ => None,
             },
             _ => None,

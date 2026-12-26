@@ -37,6 +37,7 @@ const LAYOUT: Layout = Layout {
 
 const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
 const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
+const CENTRE: Touch = Touch::Down(Point { x: 500.0, y: 500.0 });
 /// 45 degrees clockwise from `TOP`.
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
 
@@ -45,7 +46,8 @@ fn setup(text: &str) -> Arc<Setup> {
 }
 
 fn window(class: &str, is_settings: bool) -> Active {
-    Active { window: Window { class: class.into(), ..Default::default() }, is_settings }
+    let window = Window { class: class.into(), ..Default::default() };
+    Active { window, is_settings, are_settings_hidden: false }
 }
 
 struct Script(mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>);
@@ -80,6 +82,7 @@ struct Recorder {
     log: Arc<Mutex<Vec<String>>>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
+    fronts: Arc<Mutex<Vec<bool>>>,
     broken: bool,
 }
 
@@ -112,9 +115,14 @@ impl Machine for Recorder {
             Effect::Run(Action::Scroll(_)) if self.broken => return Err(io::Error::other("gone")),
             Effect::Run(Action::Scroll(steps)) => log.push(format!("scroll {steps}")),
             Effect::Feedback(Feedback::Closed) => log.push("closed".into()),
+            Effect::OpenSettings => log.push("settings".into()),
             _ => {}
         }
         Ok(())
+    }
+
+    fn use_front(&mut self, is_settings: bool) {
+        self.fronts.lock().unwrap().push(is_settings);
     }
 
     fn is_settings_open(&mut self) -> bool {
@@ -130,6 +138,7 @@ struct Rig {
     news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
+    fronts: Arc<Mutex<Vec<bool>>>,
     stop: oneshot::Sender<()>,
     log: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<io::Result<()>>,
@@ -141,11 +150,15 @@ impl Rig {
     }
 
     fn start_at(broken: bool, at_the_screen: bool) -> Self {
+        Self::start_in(Active::default(), broken, at_the_screen)
+    }
+
+    fn start_in(active: Active, broken: bool, at_the_screen: bool) -> Self {
         let setup = setup(CONFIG);
         let config = setup.config.clone();
         let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
-        let (windows, active) = watch::channel(Active::default());
+        let (windows, active) = watch::channel(active);
         let present = Arc::new(AtomicBool::new(at_the_screen));
         let (news, receiver) = mpsc::unbounded_channel();
         let mut seat = Seat { present: present.clone(), news: receiver };
@@ -153,6 +166,7 @@ impl Rig {
         let mut machine = Recorder { broken, ..Default::default() };
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let settings_open = machine.settings_open.clone();
+        let fronts = machine.fronts.clone();
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
             let dial =
@@ -161,7 +175,19 @@ impl Rig {
             daemon::operate(setup, dial, &mut Script(script), active, &mut seat, &mut machine, stop)
                 .await
         });
-        Self { touches, windows, setups, present, news, arrivals, settings_open, stop, log, task }
+        Self {
+            touches,
+            windows,
+            setups,
+            present,
+            news,
+            arrivals,
+            settings_open,
+            fronts,
+            stop,
+            log,
+            task,
+        }
     }
 
     /// Another user, or ours again. The news follows with `announce`.
@@ -171,6 +197,12 @@ impl Rig {
 
     async fn announce(&self) {
         self.news.send(()).unwrap();
+        self.wait(0.01).await;
+    }
+
+    /// Minimises the settings, or shows them again.
+    async fn hide_settings(&self, hide: bool) {
+        self.windows.send_modify(|active| active.are_settings_hidden = hide);
         self.wait(0.01).await;
     }
 
@@ -218,6 +250,50 @@ async fn time_alone_switches_the_dial() {
     assert!(rig.take_log().is_empty());
     rig.wait(1.1).await;
     assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_alone_opens_the_settings_for_a_held_centre() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[CENTRE]).await;
+    rig.wait(0.9).await;
+    assert_eq!(rig.take_log(), ["hold true"]);
+    rig.wait(0.1).await;
+    assert_eq!(rig.take_log(), ["settings"]);
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_settings_of_an_absent_user_do_not_open() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[CENTRE]).await;
+    rig.at_the_screen(false);
+    rig.wait(2.0).await;
+    assert!(!rig.take_log().contains(&"settings".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_only_told_when_the_settings_come_to_the_front_or_leave_it() {
+    let rig = Rig::start(false);
+    rig.wait(0.01).await;
+    assert!(rig.fronts.lock().unwrap().is_empty(), "the desktop has not told anything");
+    for active in [
+        window("kate", false),
+        window("firefox", false),
+        window("firefox", true),
+        window("firefox", false),
+    ] {
+        rig.windows.send_replace(active);
+        rig.wait(0.01).await;
+    }
+    assert_eq!(*rig.fronts.lock().unwrap(), [false, true, false]);
+
+    let rig = Rig::start_in(window("kate", false), false, true);
+    rig.wait(0.01).await;
+    assert_eq!(*rig.fronts.lock().unwrap(), [false], "it was known before the start");
 }
 
 #[tokio::test(start_paused = true)]
@@ -508,6 +584,108 @@ async fn the_dial_stays_while_the_settings_are_open() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_dial_goes_as_usual_while_the_settings_are_hidden() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    // Shortly before the time would start again.
+    rig.wait(19.0).await;
+    rig.take_log();
+    rig.hide_settings(true).await;
+    rig.wait(4.9).await;
+    assert_eq!(rig.take_log(), [""; 0], "it counts from the moment of hiding");
+    rig.wait(0.2).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.wait(4.0).await;
+    // Another window or title does not count as hiding.
+    rig.windows.send_modify(|active| active.window.title = "other".into());
+    rig.wait(1.1).await;
+    assert_eq!(rig.take_log(), ["closed"], "it counts from the last touch");
+    rig.wait(120.0).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_that_were_hidden_before_the_start_do_not_keep_the_dial() {
+    let hidden = Active { are_settings_hidden: true, ..Default::default() };
+    let rig = Rig::start_in(hidden, false, true);
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.wait(5.1).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_touch_does_not_keep_the_dial_with_hidden_settings() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    // Without a pause for the loop in between.
+    rig.touches.send(Ok(vec![TOP, Touch::Up])).unwrap();
+    tokio::time::advance(Duration::from_secs(130)).await;
+    rig.wait(0.01).await;
+    let log = rig.take_log();
+    assert!(log.contains(&"switch false".into()), "{log:?}");
+}
+
+/// The settings end while they are hidden: the menus and the windows change at the same time.
+#[tokio::test(start_paused = true)]
+async fn a_reload_does_not_hide_news_about_the_windows() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.settings_open.store(true, Ordering::Relaxed);
+    // The loop picks one of two things that are ready by chance.
+    for _ in 0..50 {
+        for hide in [true, false] {
+            rig.touch(&[TOP, Touch::Up]).await;
+            rig.take_log();
+            rig.setups.send_replace(setup(CONFIG));
+            rig.hide_settings(hide).await;
+            rig.wait(6.0).await;
+            assert_eq!(rig.take_log().contains(&"closed".into()), hide);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_stays_again_when_the_settings_are_shown() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.wait(4.0).await;
+    rig.hide_settings(false).await;
+    rig.wait(600.0).await;
+    assert_eq!(rig.take_log(), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_that_never_hides_stays_with_hidden_settings() {
+    let rig = Rig::start(false);
+    rig.reload(&format!("[settings]\nhide_after = 0\nidle_timeout = 0\n{CONFIG}")).await;
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    rig.touch(&[Touch::Up]).await;
+    rig.touch(&[TOP, Touch::Up]).await;
+    rig.take_log();
+    rig.settings_open.store(true, Ordering::Relaxed);
+    rig.hide_settings(true).await;
+    rig.wait(600.0).await;
+    assert_eq!(rig.take_log(), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_icon_switches_while_the_settings_are_open() {
     let rig = Rig::start(false);
     rig.settings_open.store(true, Ordering::Relaxed);
@@ -556,6 +734,17 @@ fn check_accepts_defaults_and_the_users_file() {
     let message = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(2));
     assert!(message.contains("config.toml") && message.contains("threshold"), "{message}");
+}
+
+#[test]
+fn check_names_what_is_skipped() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("my.toml");
+    std::fs::write(&file, "[settings]\nthreshhold = 30").unwrap();
+    let output = odial(home.path(), &["--check", "--config", file.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{message}");
+    assert!(message.contains("line 2") && message.contains("threshhold"), "{message}");
 }
 
 #[test]

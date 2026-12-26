@@ -36,6 +36,11 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
 | 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
 | 30 | No picture for an app | The dial can stay off the screen for a single app, such as a game that shows itself what is chosen, and works as before | done |
+| 31 | Adding the app in use | The settings window offers to add the app that was used last if it has no menu, such as a game that is not in the search | done |
+| 32 | Holding the centre | Holding the centre of the dial for a second opens the settings, also in a game that has the mouse, and the dial stays above full-screen windows | done |
+| 33 | Asking to add an app | The settings window asks in a dialog whether to add the app that was used last if it has no menu, with its name filled in | done |
+| 34 | Files of other versions | A setting that odial does not know is skipped and named instead of stopping it, so that going back to an earlier version works | done |
+| 35 | Minimised settings | The dial leaves the screen as usual while the settings window is minimised, and stays while it is shown | done |
 
 ## Later
 
