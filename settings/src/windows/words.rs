@@ -18,6 +18,8 @@ pub const DESKTOP_STYLE: &str = "Windows colours";
 /// Below the keys Shift, Ctrl and Alt of a function that has none of them.
 pub const HELD_KEY: &str = "Choose a key to use this function for a moment: hold it and turn, \
                             whatever the dial shows.";
+/// Behind what a chosen key does.
+pub const KEYS_NEED: &str = "";
 
 /// Windows carries out many shortcuts with the Windows key itself, and PrtScn, so the window only
 /// sees a part of them. This is said instead of recording that part.

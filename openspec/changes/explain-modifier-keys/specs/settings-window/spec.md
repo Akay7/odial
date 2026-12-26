@@ -7,7 +7,7 @@ Below the keys of a function, the window SHALL say what holding the chosen key d
 
 #### Scenario: Chosen key
 - **WHEN** the user chooses Shift for Volume
-- **THEN** the window says that holding Shift and turning uses Volume, and that letting Shift go brings back what was open
+- **THEN** the window says that holding Shift and turning uses Volume, and that letting Shift go brings back what was open, and on Linux which version of KDE Plasma this needs
 
 #### Scenario: Other title
 - **WHEN** the user then changes the title to Music

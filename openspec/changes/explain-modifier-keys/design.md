@@ -35,7 +35,7 @@ What turned out differently while drawing it:
 
 ### 4. The settings window
 
-The hint below the keys has the title from the field above, so it changes while the user types. On Linux, KDE Plasma 6.6 is named where no key is chosen yet, because that is what the user reads before choosing one.
+The hint below the keys has the title from the field above, so it changes while the user types. On Linux, KDE Plasma 6.6 is named in both cases: whoever opens a function that has a key already only sees that one.
 
 The tip is below the buttons of the menu, where nothing follows, so that nothing moves. It is not in groups, and not where every function is only for pressing.
 

@@ -1326,7 +1326,8 @@ fn explain(key: Modifier, title: &str) -> String {
     let (key, title) = (key.label(), title.trim());
     let title = if title.is_empty() { "this function" } else { title };
     format!(
-        "Hold {key} and turn to use {title} for a moment. Let {key} go to return to what was open."
+        "Hold {key} and turn to use {title} for a moment. Let {key} go to return to what was open.{}",
+        words::KEYS_NEED
     )
 }
 

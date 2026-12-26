@@ -329,6 +329,7 @@ mod tests {
             assert!(titles[0].text.starts_with("Move to"), "{titles:?}");
             assert!(titles[2].text.starts_with("xxxxxxx"), "{titles:?}");
             assert_eq!(titles[1].text, "Undo");
+            assert!(titles.iter().all(|title| title.size == titles[0].size), "{titles:?}");
             for (title, is_cut) in titles.into_iter().zip([true, false, true]) {
                 assert_eq!(title.text.ends_with('…'), is_cut, "{title:?}");
                 let end = title.x + title.text.chars().count() as f64 * title.size / 2.0 - MIDDLE;
@@ -338,6 +339,20 @@ mod tests {
     }
 
     const KEYS: [&str; 3] = ["Shift", "Ctrl", "Alt"];
+
+    #[test]
+    fn a_third_key_does_not_make_the_letters_smaller() {
+        let two = menu(r#"[["Shift","Volume"],["Ctrl","Undo"]]"#);
+        let three = menu(r#"[["Shift","Volume"],["Ctrl","Undo"],["Alt","Tabs"]]"#);
+        for ((look, two), (_, three)) in two.iter().zip(&three) {
+            let sizes = [two, three].map(|svg| {
+                let texts = texts(svg);
+                let size = |name| texts.iter().find(|text| text.text == name).unwrap().size;
+                ["Shift", "Volume"].map(size)
+            });
+            assert_eq!(sizes[0], sizes[1], "{}", look.size);
+        }
+    }
 
     #[test]
     fn titles_get_smaller_before_they_are_shortened() {
