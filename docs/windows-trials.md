@@ -6,7 +6,7 @@ Tick what works. If something does not work, start an OpenSpec change for it wit
 
 ## Touchpad and actions (`read-windows-touchpad`, `prepare-for-windows`)
 
-- [ ] Turn the volume and the brightness to about the middle and to both ends. The numbers follow your finger without jumping back, and at the end they are the same as in the quick settings of Windows.
+- [x] Turn the volume and the brightness to about the middle and to both ends. The numbers follow your finger without jumping back, and at the end they are the same as in the quick settings of Windows.
 - [ ] Take over the group "Programs" from the example in the configuration file, and start the calculator with it. It opens in front of the other windows, and no black window appears.
 - [ ] Add functions to the configuration file that send Shift + Right (`KEY_LEFTSHIFT`, `KEY_RIGHT`), the middle mouse button (`BTN_MIDDLE`) and, if you have the German keyboard layout, `KEY_LEFTBRACE`. With Num Lock on, they mark text letter by letter, open a link in one new tab for each step, and type "ü".
 - [ ] Switch the touchpad off in the settings of Windows and touch the dial, then switch it on again. Nothing happens while it is off, and afterwards the dial works without starting odial again.
