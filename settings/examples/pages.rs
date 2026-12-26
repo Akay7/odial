@@ -23,7 +23,7 @@ use odial::scheme::{Contrast, Scheme, Windows};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::Menu;
-use odial_settings::window::{ActionKind, Message, Slot, Window};
+use odial_settings::window::{ActionKind, Message, Slot, Start, Window};
 
 /// As the window opens.
 const SIZE: Size = Size::new(860.0, 620.0);
@@ -185,6 +185,13 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
         ("name", vec![app(), Message::AddGroup]),
         ("dial", vec![Message::OpenScreen]),
         ("dial-off", vec![Message::OpenScreen, Message::ShowDial(false)]),
+        ("start-off-menu", vec![Message::StartsAtSignIn(Some(Start::Off))]),
+        ("start-on", vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::On))]),
+        ("start-off", vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::Off))]),
+        (
+            "start-off-for-all",
+            vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::OffForAll))],
+        ),
         ("dial-wrong-time", vec![Message::OpenScreen, Message::Seconds("soon".into())]),
         ("search", vec![Message::AddApp]),
         ("search-added", vec![Message::AddApp, Message::PickApp(0), Message::Search("e".into())]),

@@ -115,10 +115,22 @@ impl Entry {
 
     /// Whether Windows starts odial at sign-in, and odial then follows the choice of the user.
     pub fn is_in_use(&self) -> bool {
+        self.is_installed() && !self.is_off()
+    }
+
+    /// Whether it would, if an administrator had not switched that off for all accounts.
+    pub fn is_switched_off(&self) -> bool {
+        self.is_installed() && self.is_off()
+    }
+
+    fn is_installed(&self) -> bool {
+        self.command.as_ref().is_some_and(|command| command.trim_end().ends_with(OPTION))
+    }
+
+    fn is_off(&self) -> bool {
         // Windows does not document it: an odd number stands for "off".
-        let is_off = self.approval.as_ref().and_then(|approval| approval.first());
-        let is_off = is_off.is_some_and(|state| state % 2 == 1);
-        self.command.as_ref().is_some_and(|command| command.trim_end().ends_with(OPTION)) && !is_off
+        let state = self.approval.as_ref().and_then(|approval| approval.first());
+        state.is_some_and(|state| state % 2 == 1)
     }
 }
 

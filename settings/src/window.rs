@@ -127,14 +127,24 @@ pub enum Message {
     Programs(Vec<Application>),
     /// Why odial does not react, and what the user can do about it. `None` if it can.
     InTheWay(Option<String>),
-    /// Whether odial starts when the user signs in. `None` if the user cannot change that.
-    StartsAtSignIn(Option<bool>),
+    /// Whether odial starts when the user signs in. `None` if nothing was set up for that here.
+    StartsAtSignIn(Option<Start>),
     /// What was asked for, and why it failed.
     StartChanged(bool, Result<(), String>),
     /// The window is on the screen, or has got or lost the focus. Only for `platform::window`.
     Opened(window::Id),
     Focused(window::Id),
     Unfocused(window::Id),
+}
+
+/// Whether odial starts when the user signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    On,
+    /// The user does not want it for their account.
+    Off,
+    /// An administrator does not want it, so the user cannot change it.
+    OffForAll,
 }
 
 pub struct Window {
@@ -161,8 +171,8 @@ pub struct Window {
     /// The apps in the last draft, which odial means by their places.
     drafted: Vec<App>,
     in_the_way: Option<String>,
-    /// `None` if the user cannot change it here.
-    starts_at_sign_in: Option<bool>,
+    /// `None` if there is nothing to say about it.
+    starts_at_sign_in: Option<Start>,
     /// The window that was used last.
     current: config::Window,
     /// While the window asks whether to add that one.
@@ -453,15 +463,18 @@ impl Window {
                 return None;
             }
             Message::StartChanged(on, result) => {
-                self.notice = Some(match result {
-                    Ok(()) => {
-                        self.starts_at_sign_in = Some(on);
-                        let what = if on { STARTS } else { STARTS_NOT };
-                        format!("{SAVED} {what}")
-                    }
-                    Err(error) => format!("Not saved: {error}"),
-                });
-                return None;
+                if let Err(error) = result {
+                    self.notice = Some(format!("Not saved: {error}"));
+                    return None;
+                }
+                self.starts_at_sign_in = Some(if on { Start::On } else { Start::Off });
+                self.notice = Some(format!("{SAVED} {}", if on { STARTS } else { STARTS_NOT }));
+                if !on {
+                    return None;
+                }
+                // It starts odial if it does not run now.
+                self.applying += 1;
+                return Some(Effect::Apply);
             }
             Message::Opened(_) | Message::Focused(_) | Message::Unfocused(_) => return None,
             // Such as keys, which a field behind the dialog still gets.
@@ -1083,12 +1096,16 @@ impl Window {
         if self.is_time_wrong() {
             leave = leave.push(text(WRONG_TIME).color(colours.negative));
         }
-        let start = self.starts_at_sign_in.map(|starts| {
+        let start = self.starts_at_sign_in.map(|start| {
             let change = Some(Message::StartAtSignIn as fn(bool) -> Message);
-            column![
-                switch("start", "Start odial when I sign in", starts, change),
-                hint("This is only for your own account.", colours),
-            ]
+            let own = |is_on| switch("start", "Start odial when I sign in", is_on, change);
+            match start {
+                Start::On => column![own(true), hint(OWN_START, colours)],
+                Start::Off => {
+                    column![own(false), hint(format!("{OWN_START} {OWN_START_OFF}"), colours)]
+                }
+                Start::OffForAll => column![NEVER_STARTS, hint(OFF_FOR_ALL, colours)],
+            }
         });
         column![
             column![
@@ -1224,7 +1241,10 @@ impl Window {
                 others => format!("Not saved: {first} and {others} more"),
             })
         };
-        let news = self.notice.clone().or_else(unsaved).unwrap_or_default();
+        // The page of the dial says more about it.
+        let is_off = matches!(self.starts_at_sign_in, Some(Start::Off | Start::OffForAll));
+        let start_off = || (is_off && has_button).then(|| START_OFF.into());
+        let news = self.notice.clone().or_else(unsaved).or_else(start_off).unwrap_or_default();
         let bar = row![text(news).width(Fill)].push(save);
         // As high with a button as without.
         let height = colours.sizes().bar;
@@ -1381,7 +1401,15 @@ fn needs_tip(functions: &[Function]) -> bool {
 pub const SEARCH_LIST: &str = "programs";
 const SAVED: &str = "Saved.";
 const STARTS: &str = "odial starts when you sign in.";
-const STARTS_NOT: &str = "odial does not start when you sign in. It runs until you sign out.";
+const STARTS_NOT: &str = "odial does not start when you sign in. If it runs now, it goes on until \
+                          you sign out.";
+/// At the bottom of the window, if there is nothing else to say.
+const START_OFF: &str = "odial does not start when you sign in, see Dial on the screen.";
+const OWN_START: &str = "This is only for your own account.";
+const OWN_START_OFF: &str = "While it is off, odial starts when you save a change in this window.";
+const NEVER_STARTS: &str = "odial does not start when you sign in.";
+const OFF_FOR_ALL: &str = "It is switched off for all accounts, in the settings of Windows under \
+                           Apps, Startup. An administrator can switch it on there.";
 const UNSAVED: &str = "There are changes that are not saved.";
 /// Beside a menu that is not saved.
 const MARK: &str = "●";

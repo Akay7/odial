@@ -21,7 +21,7 @@ use odial_settings::document::{Document, Function, Menu};
 use odial_settings::layouts;
 use odial_settings::platform::words;
 use odial_settings::presets;
-use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
+use odial_settings::window::{Effect, Message, SEARCH_LIST, Start, Window};
 
 struct Rig {
     dir: tempfile::TempDir,
@@ -2073,9 +2073,9 @@ fn the_start_at_sign_in_is_only_offered_if_there_is_one() {
     let mut rig = Rig::new("");
     rig.click(DIAL_PAGE);
     assert!(!has_start(&rig));
-    rig.send(vec![Message::StartsAtSignIn(Some(false))]);
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::Off))]);
     assert!(has_start(&rig) && !is_start_on(&rig));
-    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::On))]);
     assert!(is_start_on(&rig));
     rig.click("Apps");
     assert!(!has_start(&rig), "it belongs to the other page");
@@ -2084,31 +2084,94 @@ fn the_start_at_sign_in_is_only_offered_if_there_is_one() {
     assert!(!has_start(&rig), "it was uninstalled meanwhile");
 }
 
+const START_OFF: &str = "odial does not start when you sign in, see Dial on the screen.";
+
+#[test]
+fn a_start_that_is_switched_off_is_told_on_the_pages_for_the_menus() {
+    let mut rig = Rig::new(KATE);
+    for start in [None, Some(Start::On)] {
+        rig.send(vec![Message::StartsAtSignIn(start)]);
+        assert!(!rig.shows(START_OFF), "{start:?}");
+    }
+    for start in [Start::Off, Start::OffForAll] {
+        rig.send(vec![Message::StartsAtSignIn(Some(start))]);
+        rig.click("Kate");
+        assert!(rig.shows(START_OFF), "{start:?}");
+        rig.click(DIAL_PAGE);
+        assert!(!rig.shows(START_OFF), "this page explains it: {start:?}");
+        rig.click("Apps");
+        // What the user does comes first.
+        rig.click_id("down-0".into());
+        assert!(rig.shows("Not saved: Kate") && !rig.shows(START_OFF), "{start:?}");
+        rig.click("Save");
+        assert!(rig.shows("Saved.") && !rig.shows(START_OFF), "{start:?}");
+        rig.click("All other apps");
+        assert!(rig.shows(START_OFF), "{start:?}");
+    }
+    // It was switched on again outside, and the window has the focus again.
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::On))]);
+    assert!(!rig.shows(START_OFF));
+}
+
+#[test]
+fn the_page_of_the_dial_explains_a_start_that_is_switched_off() {
+    let own = "This is only for your own account.";
+    let off = "This is only for your own account. While it is off, odial starts when you save a \
+               change in this window.";
+    let title = "odial does not start when you sign in.";
+    let for_all = "It is switched off for all accounts, in the settings of Windows under Apps, \
+                   Startup. An administrator can switch it on there.";
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    for (start, has_switch, shown) in [
+        (None, false, &[][..]),
+        (Some(Start::On), true, &[own][..]),
+        (Some(Start::Off), true, &[off][..]),
+        (Some(Start::OffForAll), false, &[title, for_all][..]),
+    ] {
+        rig.send(vec![Message::StartsAtSignIn(start)]);
+        assert_eq!(has_start(&rig), has_switch, "{start:?}");
+        for text in [own, off, title, for_all] {
+            assert_eq!(rig.shows(text), shown.contains(&text), "{start:?}: {text}");
+        }
+    }
+}
+
 #[test]
 fn the_start_at_sign_in_is_switched_at_once() {
     let mut rig = Rig::new("");
     rig.click(DIAL_PAGE);
-    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::On))]);
     rig.click_id("start".into());
     assert_eq!(rig.effects, [Effect::StartAtSignIn(false)]);
     assert!(is_start_on(&rig), "nobody has said yet that it worked");
     assert!(rig.file().is_none(), "it is not in the configuration");
     rig.send(vec![Message::StartChanged(false, Ok(()))]);
     assert!(!is_start_on(&rig));
-    assert!(rig.shows("Saved. odial does not start when you sign in. It runs until you sign out."));
+    let said = "Saved. odial does not start when you sign in. If it runs now, it goes on until you \
+                sign out.";
+    assert!(rig.shows(said));
     assert!(!rig.window.is_changed());
+
+    assert_eq!(rig.effects.len(), 1, "odial goes on as it is");
 
     rig.click_id("start".into());
     assert_eq!(rig.effects.last(), Some(&Effect::StartAtSignIn(true)));
     rig.send(vec![Message::StartChanged(true, Ok(()))]);
+    // It may not run now, and nobody wants to sign out for that.
+    assert_eq!(rig.effects.last(), Some(&Effect::Apply));
+    rig.send(vec![Message::Applied(Ok(true))]);
     assert!(is_start_on(&rig) && rig.shows("Saved. odial starts when you sign in."));
+
+    rig.send(vec![Message::StartChanged(true, Ok(())), Message::Applied(Err("why".into()))]);
+    assert!(is_start_on(&rig) && rig.shows("Saved, but odial does not use it yet: why"));
 }
 
 #[test]
 fn a_start_that_cannot_be_switched_is_told() {
     let mut rig = Rig::new("[display]\nshow = false\n");
     rig.click(DIAL_PAGE);
-    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::On))]);
     // It does not depend on the picture.
     rig.click_id("start".into());
     rig.send(vec![Message::StartChanged(false, Err("the disk is full".into()))]);

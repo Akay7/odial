@@ -50,6 +50,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 49 | Pausing at the lock picture (`pause-at-lock-picture`) | On Windows, the dial also does nothing while the lock picture is shown after sleeping, even if Windows does not count that as locked | done |
 | 50 | Clearer page for a function (`clearer-function-page`) | In the settings, the keys of a function are round choices, and the button that ends the page says what it does, with a sentence about when the dial uses the changes | in progress |
 | 51 | Reset to default (`reset-to-default`) | In the settings, a ready-made menu or function can be brought back as odial came with it | in progress |
+| 52 | Telling when the start is off (`tell-when-start-is-off`) | On Windows, the settings say so if odial does not start at sign-in, because the user or an administrator has switched that off | in progress |
 
 ## Windows 11 on the ProArt PX13
 

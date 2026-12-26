@@ -1,0 +1,14 @@
+# Tasks
+
+## 1. Window
+
+- [x] 1.1 Write failing tests in `tests/start_at_sign_in.rs` for telling a start that is switched off for all from one that nobody has set up. Then add it to `src/windows/autostart.rs`
+- [x] 1.2 Write failing tests in `settings/tests/window.rs` for the message at the bottom, what comes before it, the page of the dial with both kinds of "off", and starting odial by switching it on; and one in `settings/tests/windows_service.rs` for what the window learns. Then change `settings/src/window.rs` and `settings/src/windows/service.rs`
+- [x] 1.3 Add pages to the example `pages`, and look at them in the looks of both systems, also at the smallest width
+- [x] 1.4 The README and docs/features.md
+
+## 2. Checks and review
+
+- [ ] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
+- [ ] 2.2 On the PX13 with Windows, with the owner: switch the start off in the window, and then among the startup apps; each time the window says so
+- [x] 2.3 Independent review done and findings resolved

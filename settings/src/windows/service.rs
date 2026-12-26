@@ -10,6 +10,7 @@ use odial::windows::supervisor::{beside, launch};
 use tokio::time::sleep;
 
 use super::link::runtime;
+use crate::window::Start;
 
 /// How long odial may take to start.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -22,11 +23,19 @@ pub fn apply() -> Result<bool, String> {
     apply_with(&names, || launch(&beside("odial")?), PATIENCE)
 }
 
-/// Whether odial starts when the user signs in. Nothing if Windows does not start it at all, as
+/// Whether odial starts when the user signs in. Nothing if Windows was never told to start it, as
 /// without the installer: the choice of the user would change nothing then.
-pub fn starts_at_sign_in() -> Option<bool> {
-    let is_in_use = Entry::read().is_ok_and(|entry| entry.is_in_use());
-    is_in_use.then(|| Choice::own().map_or(true, |choice| choice.is_on()))
+pub fn starts_at_sign_in() -> Option<Start> {
+    // If nobody can say where the choice is, odial starts as for everybody.
+    start(&Entry::read().ok()?, Choice::own().map_or(true, |choice| choice.is_on()))
+}
+
+/// The same from what Windows has, and whether the user wants the start for their account.
+pub fn start(entry: &Entry, is_wanted: bool) -> Option<Start> {
+    if entry.is_switched_off() {
+        return Some(Start::OffForAll);
+    }
+    entry.is_in_use().then_some(if is_wanted { Start::On } else { Start::Off })
 }
 
 /// Changes it for this account.

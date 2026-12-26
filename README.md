@@ -264,7 +264,7 @@ Get-Item odial-*-setup.exe | ForEach-Object { (Get-FileHash $_).Hash -eq (-split
 
 If a virus scanner complains about odial, please [report it](https://github.com/Akay7/odial/issues).
 
-**To update**, open the Setup of the new version. It ends odial, replaces it and starts it again. If the settings window has changes that are not saved, you are asked first. Other accounts that are signed in get the new odial at their next sign-in.
+**To update**, open the Setup of the new version. It ends odial, replaces it and starts it again. If the settings window has changes that are not saved, you are asked first. Other accounts that are signed in get the new odial at their next sign-in, unless they have switched that off.
 
 ### Accounts and the start on Windows
 
@@ -277,6 +277,7 @@ If a virus scanner complains about odial, please [report it](https://github.com/
   ```
 
 - An administrator can switch it off for all accounts, in the settings of Windows under **Apps**, **Startup**.
+- **Dial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. Switching it on there also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
 - `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **Dial settings**:
 
   ```powershell
