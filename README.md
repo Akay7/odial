@@ -268,6 +268,8 @@ That applies to the source code of all three programs. A finished program also c
 
 `odial-settings` also contains the font Cantarell, which stays under the SIL Open Font License 1.1. The texts of these other licences are in [LICENSES](LICENSES).
 
+On Windows, `odial-display` also contains 25 icons from [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) by Microsoft, under the [MIT licence](display/icons/LICENSE). [SOURCES.md](display/icons/SOURCES.md) lists them.
+
 This only matters if you pass odial on or build something from it. Using it has no conditions.
 
 Releases and packages come with `THIRD-PARTY.txt`, which has the notices and licence texts of all libraries. If you pass on programs that you built yourself, add it: `packaging/notices.py > THIRD-PARTY.txt`.

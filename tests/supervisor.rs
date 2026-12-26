@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use std::{env, fs, io, process, thread};
 
 use odial::restart::Rules;
-use odial::windows::pipe::{Connection, Listener, Names, Program};
+use odial::windows::pipe::{self, Connection, Listener, Names, Program};
 use odial::windows::requests::{self, Answer, Request};
 use odial::windows::supervisor::{Kept, Outcome, Session, claim_or_start};
 use tempfile::TempDir;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
@@ -39,18 +39,27 @@ fn stand_in() {
     if name == "application" {
         return application(&folder);
     }
+    let names = Names { prefix, ..Names::own().unwrap() };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    if name == "session" {
+        let display = env::current_exe().unwrap();
+        runtime.block_on(async {
+            let listener = Listener::claim(&names, Program::Session).unwrap();
+            let session = session(&folder, &names, display);
+            let _ = timeout(LIMIT, session.run(listener, std::future::pending())).await;
+        });
+        return;
+    }
     let file = |suffix: &str| folder.join(format!("{name}.{suffix}"));
     let starts = fs::read_to_string(file("starts")).unwrap_or_default();
     fs::write(file("starts"), starts + &process::id().to_string() + "\n").unwrap();
     if file("application").exists() {
         let mut application = Command::new(env::current_exe().unwrap());
-        application.args(stand_in_arguments(&folder, &prefix, "application"));
+        application.args(stand_in_arguments(&folder, &names.prefix, "application"));
         application.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         application.spawn().unwrap();
     }
-    let names = Names { prefix, ..Names::own().unwrap() };
     let program = if name == "odial" { Program::Odial } else { Program::Display };
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let status = runtime.block_on(async {
         let (stop, stopped) = oneshot::channel();
         let stop = std::sync::Arc::new(std::sync::Mutex::new(Some(stop)));
@@ -58,6 +67,9 @@ fn stand_in() {
         let serving = async {
             if file("slow").exists() {
                 sleep(Duration::from_millis(500)).await;
+            }
+            if file("mute").exists() {
+                std::future::pending().await
             }
             let serving = Listener::claim(&names, program).unwrap().serve(move |_, pipe| {
                 let stop = stop.clone();
@@ -115,6 +127,20 @@ fn stand_in_arguments(folder: &Path, prefix: &str, name: &str) -> Vec<String> {
 
 // The session
 
+/// Stand-ins for odial, and for the display if `display` is this test program.
+fn session(folder: &Path, names: &Names, display: PathBuf) -> Session {
+    let kept = |program, path, name| {
+        let arguments = stand_in_arguments(folder, &names.prefix, name);
+        Kept { program, path, arguments }
+    };
+    let programs = [
+        kept(Program::Odial, env::current_exe().unwrap(), "odial"),
+        kept(Program::Display, display, "display"),
+    ];
+    let rules = Rules { delay: DELAY, failures: 3, interval: Duration::from_secs(60) };
+    Session { names: names.clone(), programs, rules, stop_limit: STOP_LIMIT }
+}
+
 struct Rig {
     dir: TempDir,
     names: Names,
@@ -140,17 +166,7 @@ impl Rig {
     }
 
     fn start_with(&mut self, display: PathBuf) {
-        let kept = |program, path, name| {
-            let arguments = stand_in_arguments(self.dir.path(), &self.names.prefix, name);
-            Kept { program, path, arguments }
-        };
-        let programs = [
-            kept(Program::Odial, env::current_exe().unwrap(), "odial"),
-            kept(Program::Display, display, "display"),
-        ];
-        let rules = Rules { delay: DELAY, failures: 3, interval: Duration::from_secs(60) };
-        let names = self.names.clone();
-        let session = Session { names, programs, rules, stop_limit: STOP_LIMIT };
+        let session = session(self.dir.path(), &self.names, display);
         let listener = Listener::claim(&self.names, Program::Session).unwrap();
         let (ending, ended) = oneshot::channel::<()>();
         self.ending = Some(ending);
@@ -175,7 +191,7 @@ impl Rig {
     async fn runs(&self) {
         for program in [Program::Odial, Program::Display] {
             let reaching = async {
-                while odial::windows::pipe::connect(&self.names, program).await.is_err() {
+                while pipe::connect(&self.names, program).await.is_err() {
                     sleep(Duration::from_millis(10)).await;
                 }
             };
@@ -209,7 +225,7 @@ impl Rig {
         assert_eq!(self.ask(Request::Stop).await.unwrap(), Answer::Done);
         assert_eq!(self.outcome().await, Outcome::Stopped);
         for program in [Program::Odial, Program::Display] {
-            let left = odial::windows::pipe::try_connect(&self.names, program);
+            let left = pipe::try_connect(&self.names, program);
             assert_eq!(left.unwrap_err().kind(), io::ErrorKind::NotFound, "{program} still runs");
         }
         start.elapsed()
@@ -242,7 +258,7 @@ async fn what_only_the_user_can_fix_is_not_tried_again_until_they_ask() {
     sleep(DELAY * 2).await;
     rig.becomes(1, 1).await;
     // As by `odial --session` a second time.
-    assert!(claim_or_start(&rig.names).await.unwrap().is_none());
+    assert!(claim_or_start(&rig.names, LIMIT).await.unwrap().is_none());
     rig.becomes(2, 1).await;
     rig.runs().await;
     rig.end("display", 0).await;
@@ -295,7 +311,7 @@ async fn the_session_ends_when_nothing_is_left_to_do() {
     rig.end("odial", 0).await;
     rig.end("display", 0).await;
     assert_eq!(rig.outcome().await, Outcome::NothingLeft { failed: false });
-    assert!(claim_or_start(&rig.names).await.unwrap().is_some(), "a new one can begin");
+    assert!(claim_or_start(&rig.names, LIMIT).await.unwrap().is_some(), "a new one can begin");
 }
 
 #[tokio::test]
@@ -352,6 +368,58 @@ async fn an_application_from_the_dial_goes_on() {
     }
 }
 
+/// It could keep whoever reads the output waiting, and the folder could not be deleted.
+#[tokio::test]
+async fn the_programs_keep_neither_the_output_nor_the_folder_of_the_session() {
+    let rig = Rig::new();
+    let work = rig.dir.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let (mut printed, output) = io::pipe().unwrap();
+    let mut session = Command::new(env::current_exe().unwrap());
+    session.args(stand_in_arguments(rig.dir.path(), &rig.names.prefix, "session"));
+    session.current_dir(&work).stdin(Stdio::null());
+    session.stdout(output.try_clone().unwrap()).stderr(output);
+    let mut running = session.spawn().unwrap();
+    // It has the output, too.
+    drop(session);
+    rig.runs().await;
+    // The programs go on without it.
+    running.kill().unwrap();
+    running.wait().unwrap();
+    let reading = tokio::task::spawn_blocking(move || io::copy(&mut printed, &mut io::sink()));
+    let is_read = timeout(Duration::from_secs(2), reading).await.is_ok();
+    let is_deleted = fs::remove_dir(&work).is_ok();
+    for program in [Program::Odial, Program::Display] {
+        requests::ask(&rig.names, program, &Request::Stop).await.unwrap();
+    }
+    assert_eq!((is_read, is_deleted), (true, true), "the output ends, the folder is free");
+}
+
+#[tokio::test]
+async fn an_odial_that_somebody_else_has_started_goes_on() {
+    let mut rig = Rig::new();
+    rig.write("odial.mute", "");
+    let other = Listener::claim(&rig.names, Program::Odial).unwrap();
+    let (sender, asked) = watch::channel(0);
+    let other = tokio::spawn(other.serve(move |_, pipe| {
+        let sender = sender.clone();
+        async move {
+            let mut asking = Connection::new(pipe, 1000);
+            while let Ok(Some(_)) = asking.read().await {
+                sender.send_modify(|count| *count += 1);
+                let _ = asking.write(&Answer::Done).await;
+            }
+        }
+    }));
+    rig.start();
+    rig.becomes(1, 1).await;
+    assert_eq!(rig.ask(Request::Stop).await.unwrap(), Answer::Done);
+    assert_eq!(rig.outcome().await, Outcome::Stopped);
+    assert_eq!(*asked.borrow(), 0, "it was asked to stop");
+    assert!(pipe::try_connect(&rig.names, Program::Odial).is_ok());
+    other.abort();
+}
+
 /// Such as when the user signs out.
 #[tokio::test]
 async fn the_programs_end_with_the_session() {
@@ -361,7 +429,7 @@ async fn the_programs_end_with_the_session() {
     rig.ending.take().unwrap().send(()).unwrap();
     assert_eq!(rig.outcome().await, Outcome::Stopped);
     for program in [Program::Odial, Program::Display] {
-        assert!(odial::windows::pipe::try_connect(&rig.names, program).is_err());
+        assert!(pipe::try_connect(&rig.names, program).is_err());
     }
 }
 
@@ -380,11 +448,13 @@ async fn a_new_session_takes_the_place_of_one_that_is_ending() {
         sleep(Duration::from_millis(500)).await;
         ending.abort();
     };
-    let (claimed, ()) = tokio::join!(claim_or_start(&names), end);
+    let (claimed, ()) = tokio::join!(claim_or_start(&names, Duration::from_secs(2)), end);
     assert!(claimed.unwrap().is_some() && start.elapsed() >= Duration::from_millis(500));
 
     let listener = Listener::claim(&names, Program::Session).unwrap();
     let _ending = tokio::spawn(listener.serve(|_, _pipe| async {}));
-    let result = timeout(LIMIT, claim_or_start(&names)).await.expect("it waits for ever");
+    let result = timeout(LIMIT, claim_or_start(&names, Duration::from_secs(2)))
+        .await
+        .expect("it waits for ever");
     assert!(result.is_err());
 }

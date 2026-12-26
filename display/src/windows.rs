@@ -2,8 +2,12 @@
 //! modules.
 
 pub(crate) mod fonts;
+pub(crate) mod icons;
+mod layers;
+pub mod monitor;
 mod overlay;
 pub mod receiver;
+pub mod screen;
 
 pub use overlay::{OwnArguments, is_for_the_user, run};
 /// Here they come together with the pictures.

@@ -1,7 +1,7 @@
 //! Draws the pages of the settings window into files, to look at them and to compare them before
 //! and after a change. It opens no window.
 //!
-//! `cargo run -p odial-settings --example pictures -- FOLDER [PART]` draws all of them, or those with
+//! `cargo run -p odial-settings --example pages -- FOLDER [PART]` draws all of them, or those with
 //! this part in their names. The ones for Windows need its fonts.
 
 use std::io::{self, Write};
@@ -18,7 +18,7 @@ use iced_test::core::theme::Base;
 use iced_test::futures::futures::executor::block_on;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
-use odial::scheme::Scheme;
+use odial::scheme::{Contrast, Scheme, Windows};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::Menu;
@@ -86,51 +86,40 @@ fn main() -> anyhow::Result<()> {
 
 /// With the scales of the screen that matter there.
 fn looks() -> Vec<(&'static str, Colours, &'static [f32])> {
-    let light = Scheme {
-        window: [0xf3; 3],
-        view: [0xfb; 3],
-        button: [0xfb; 3],
-        button_text: [0x1a; 3],
-        text: [0x1a; 3],
-        quiet_text: [0x5c; 3],
-        selection: [0x00, 0x5f, 0xb8],
-        selected_text: [0xff; 3],
-        focus: [0x00, 0x5f, 0xb8],
-        negative: [0xc4, 0x2b, 0x1c],
+    // The standard blue, and a very light yellow.
+    let blue = Windows::Mode {
+        foreground: [0; 3],
+        accent_light: [0x60, 0xcd, 0xff],
+        accent_dark: [0x00, 0x5f, 0xb8],
     };
-    let dark = Scheme {
-        window: [0x20; 3],
-        view: [0x2b; 3],
-        button: [0x2d; 3],
-        button_text: [0xff; 3],
-        text: [0xff; 3],
-        quiet_text: [0xcc; 3],
-        selection: [0x60, 0xcd, 0xff],
-        selected_text: [0; 3],
-        focus: [0x60, 0xcd, 0xff],
-        negative: [0xff, 0x99, 0xa4],
+    let yellow = Windows::Mode {
+        foreground: [0; 3],
+        accent_light: [0xff, 0xf1, 0x9d],
+        accent_dark: [0xff, 0xf1, 0x9d],
     };
-    let yellow = [0xff, 0xf1, 0x9d];
-    let bright = Scheme { selection: yellow, focus: yellow, selected_text: [0; 3], ..light };
+    let dark = Windows::Mode {
+        foreground: [0xff; 3],
+        accent_light: [0x60, 0xcd, 0xff],
+        accent_dark: [0x00, 0x5f, 0xb8],
+    };
     // As the one that is called "Aquatic".
-    let contrast = Scheme {
-        view: [0x20; 3],
+    let contrast = Windows::Contrast(Contrast {
+        window: [0x20; 3],
+        window_text: [0xff; 3],
         button: [0x20; 3],
-        quiet_text: [0xa6; 3],
-        selection: [0x8e, 0xe3, 0xf0],
-        selected_text: [0x26, 0x3b, 0x50],
-        focus: [0x8e, 0xe3, 0xf0],
-        negative: [0xff; 3],
-        ..dark
-    };
-    let windows = |scheme| Colours::windows(scheme, 0.12);
+        button_text: [0xff; 3],
+        grey_text: [0xa6; 3],
+        highlight: [0x8e, 0xe3, 0xf0],
+        highlight_text: [0x26, 0x3b, 0x50],
+    });
+    let windows = |colours| Colours::windows(Scheme::windows(Some(colours)));
     vec![
         ("breeze-light", Colours::BREEZE_LIGHT, &[1.0]),
         ("breeze-dark", Colours::BREEZE_DARK, &[1.0]),
-        ("windows-light", windows(light), &[1.0, 1.5]),
+        ("windows-light", windows(blue), &[1.0, 1.5]),
         ("windows-dark", windows(dark), &[1.0, 1.5]),
-        ("windows-bright", windows(bright), &[1.5]),
-        ("windows-contrast", Colours::windows(contrast, 1.0), &[1.5]),
+        ("windows-bright", windows(yellow), &[1.5]),
+        ("windows-contrast", windows(contrast), &[1.5]),
     ]
 }
 

@@ -132,7 +132,8 @@ impl FontResolver for OneByOne {
 }
 
 fn all_fonts() -> Database {
-    const COMMON: [&str; 5] = ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Cantarell", "Arial"];
+    const COMMON: [&str; 6] =
+        ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Cantarell", "Segoe UI", "Arial"];
 
     let mut fonts = Database::new();
     fonts.load_system_fonts();

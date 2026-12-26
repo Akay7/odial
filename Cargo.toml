@@ -30,6 +30,8 @@ zbus = { version = "6", default-features = false, features = ["proxy", "service"
 [target.'cfg(target_os = "windows")'.dependencies]
 tokio = { version = "1", features = ["io-util"] }
 windows = { version = "0.62", features = [
+    "UI",
+    "UI_ViewManagement",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
@@ -75,6 +77,7 @@ zbus = { version = "6", default-features = false, features = ["p2p"] }
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { version = "0.62", features = [
     "Win32_System_Console",
+    "Win32_System_SystemServices",
 ] }
 
 # Enough for file and line in errors. With all of it, a build is more than twice as large.

@@ -14,8 +14,6 @@ pub const PLACE: &str = "in the Start menu";
 pub const EXAMPLE_COMMAND: &str = "notepad";
 /// The style of the dial with the colours of the desktop.
 pub const DESKTOP_STYLE: &str = "Windows colours";
-/// The file that is used if no other one is named.
-pub const CONFIG_FILE: &str = r"%APPDATA%\odial\config.toml";
 
 /// Windows carries out many shortcuts with the Windows key itself, so the window only sees a part
 /// of them. This is said instead of recording that part.

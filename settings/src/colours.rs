@@ -110,12 +110,11 @@ impl Colours {
         Self::with(scheme, Toolkit::Breeze)
     }
 
-    /// With the controls of Windows. `line` says how strong the lines of the scheme are. If it is
-    /// 1, this is a contrast theme.
-    pub fn windows(scheme: Scheme, line: f32) -> Self {
+    /// With the controls of Windows. Lines of full strength only are in a contrast theme.
+    pub fn windows(scheme: Scheme) -> Self {
         let colours = Self::of(scheme);
         let brightness = Color::relative_luminance;
-        let mode = if line >= 1.0 {
+        let mode = if scheme.line >= 1.0 {
             Mode::Contrast
         } else if brightness(colours.text) > brightness(colours.window) {
             Mode::Dark

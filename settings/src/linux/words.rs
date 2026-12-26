@@ -14,8 +14,6 @@ pub const PLACE: &str = "in the program menu";
 pub const EXAMPLE_COMMAND: &str = "konsole";
 /// The style of the dial with the colours of the desktop.
 pub const DESKTOP_STYLE: &str = "KDE colours";
-/// The file that is used if no other one is named.
-pub const CONFIG_FILE: &str = "~/.config/odial/config.toml";
 
 /// Nothing keeps shortcuts for itself: the window gets every key while it is active.
 pub const KEPT_SHORTCUT: Option<&str> = None;

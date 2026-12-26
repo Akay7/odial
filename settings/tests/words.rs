@@ -18,7 +18,6 @@ mod expected {
     pub const PLACE: &str = "in the Start menu.";
     pub const COMMAND: &str = "notepad";
     pub const STYLE: &str = "Windows colours";
-    pub const FILE: &str = r"%APPDATA%\odial\config.toml";
 }
 
 #[cfg(target_os = "linux")]
@@ -29,7 +28,6 @@ mod expected {
     pub const PLACE: &str = "in the program menu.";
     pub const COMMAND: &str = "konsole";
     pub const STYLE: &str = "KDE colours";
-    pub const FILE: &str = "~/.config/odial/config.toml";
 }
 
 const FILE: &str = r#"
@@ -88,5 +86,4 @@ fn hints_fit_the_system() {
     assert!(dial.iter().any(|text| text.ends_with(expected::PLACE)), "{dial:?}");
     assert_eq!(words::EXAMPLE_COMMAND, expected::COMMAND);
     assert_eq!(words::DESKTOP_STYLE, expected::STYLE);
-    assert_eq!(words::CONFIG_FILE, expected::FILE);
 }

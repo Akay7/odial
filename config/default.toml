@@ -24,7 +24,7 @@ menu_slices = 4         # the menu ring is divided into at least this many parts
 # The dial on the screen
 [display]
 show = true             # false: no picture, while the dial on the touchpad works as before
-style = "classic"       # classic, dusk, kde (the colours of your desktop), light, minimal
+style = "classic"       # classic, dusk, light, minimal, or the colours of your desktop: kde or windows
 size = "normal"         # normal, compact
 position = "center"     # center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right
 margin = 40             # distance from the edges of the screen, or from the panels there

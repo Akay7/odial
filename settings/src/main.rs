@@ -13,12 +13,13 @@ use iced::window::settings::PlatformSpecific;
 use iced::{Event, Size, Subscription, Task, event, system, window};
 use odial::config::Menu;
 use odial::files;
+use odial::platform::files::CONFIG_HELP;
 use odial::platform::log;
 use odial::preview::Draft;
 use odial_settings::applications::in_time;
 use odial_settings::link::Link;
 use odial_settings::platform::window as native;
-use odial_settings::platform::{applications, link, only, service, words};
+use odial_settings::platform::{applications, link, only, service};
 use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
 use tokio::sync::watch;
 
@@ -29,7 +30,7 @@ const PATIENCE: Duration = Duration::from_millis(500);
 #[derive(Parser)]
 #[command(version)]
 struct Arguments {
-    #[arg(long, value_name = "FILE", help = format!("Configuration file [default: {}]", words::CONFIG_FILE))]
+    #[arg(long, value_name = "FILE", help = CONFIG_HELP)]
     config: Option<PathBuf>,
     /// Bring the window that is already open to the front, and open none
     #[arg(long)]
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
     let arguments = Arguments::parse();
     // On Linux, the journal takes what is printed.
     #[cfg(target_os = "windows")]
-    log::start("odial-settings", false);
+    let _log = log::start("odial-settings", false);
     if arguments.raise {
         return finish(link::raise());
     }

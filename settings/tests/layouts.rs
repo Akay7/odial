@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use odial_settings::document::{Action, Document, Function, Menu};
 use odial_settings::layouts;
@@ -122,13 +123,25 @@ fn all_layouts_can_be_saved_together() {
     }
 }
 
+/// Whether its icon is one that the display finds. The files in `display/icons` stand for those of
+/// Breeze, so every name has one there, also if it is only used on Linux.
+fn has_icon(function: &Function) -> bool {
+    let icon = Path::new(function.icon.as_deref().unwrap_or_default());
+    let is_known = icon.file_name().is_some_and(|name| {
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../display/icons").join(name);
+        ours.is_file()
+    });
+    let is_name = icon.components().count() == 1;
+    let is_from_breeze = icon.starts_with("/usr/share/icons/breeze");
+    is_known && if cfg!(target_os = "windows") { is_name } else { is_from_breeze }
+}
+
 #[test]
 fn every_function_turns_both_ways_and_has_an_icon() {
     for (classes, _) in PROGRAMS {
         for function in layout(classes[0]) {
             let name = format!("{} in {}", function.title, classes[0]);
-            // STAND-IN: `show-dial-on-windows` gives the built-in functions icons there too.
-            assert!(function.icon.is_some() || cfg!(target_os = "windows"), "{name}");
+            assert!(has_icon(&function), "{name}: {:?}", function.icon);
             assert!(function.clockwise.is_some(), "{name}");
             assert!(function.counterclockwise.is_some(), "{name}");
             assert_ne!(function.clockwise, function.counterclockwise, "{name}");

@@ -13,7 +13,7 @@ use iced_test::core::widget::operation::scrollable::scroll_to;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{self, Action, Config, Size, Style, Window as ActiveWindow};
+use odial::config::{self, Action, Config, Display, Size, Style, Window as ActiveWindow};
 use odial::preview::Draft;
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
@@ -880,11 +880,11 @@ fn a_time_that_is_no_number_is_not_saved() {
 
 #[test]
 fn what_odial_refuses_or_someone_else_changed_is_not_saved_at_once() {
-    let mut rig = Rig::new("[settings]\nhide_after = 3\n");
+    let mut rig = Rig::new("[settings]\nhide_after = 3\n[display]\nstyle = \"classic\"\n");
     rig.click(DIAL_PAGE);
     rig.enter_seconds("4000000000");
     assert!(rig.window.notice().unwrap().starts_with("Not saved: "));
-    let other = "[settings]\nhide_after = 3\n# mine\n";
+    let other = "[settings]\nhide_after = 3\n[display]\nstyle = \"classic\"\n# mine\n";
     fs::write(rig.dir.path().join("config.toml"), other).unwrap();
     rig.click("Dusk");
     assert!(rig.window.notice().unwrap().contains("changed by another program"));
@@ -955,12 +955,20 @@ fn the_page_for_the_dial_is_apart_from_the_apps() {
     assert!(rig.shows("Choose Done or Cancel first."));
 }
 
+/// What the colours of the desktop are called here, and what the other system calls them.
+const DESKTOP: [(&str, Style); 2] = if cfg!(target_os = "windows") {
+    [("Windows colours", Style::Windows), ("KDE colours", Style::Kde)]
+} else {
+    [("KDE colours", Style::Kde), ("Windows colours", Style::Windows)]
+};
+
 #[test]
 fn a_style_and_a_size_are_chosen_by_their_names() {
     let mut rig = Rig::new("[display]\nmargin = 8 # small\n");
     rig.click(DIAL_PAGE);
-    assert!(rig.shows("Dark and flat."), "Classic is the default");
-    for name in ["Light", "Minimal", "KDE colours", "Classic", "Dusk"] {
+    let is_classic = Display::default().style == Style::Classic;
+    assert_eq!(rig.shows("Dark and flat."), is_classic, "the default");
+    for name in ["Light", "Minimal", DESKTOP[0].0, "Classic", "Dusk"] {
         rig.click(name);
         assert_eq!(rig.shows("Dark and flat."), name == "Classic");
     }
@@ -974,6 +982,31 @@ fn a_style_and_a_size_are_chosen_by_their_names() {
     rig.click("Classic");
     let display = rig.display();
     assert_eq!((display.style, display.size), (Style::Classic, Size::Normal));
+}
+
+#[test]
+fn the_colours_of_the_desktop_are_offered_once() {
+    let hint = "The colours that you have chosen for your desktop.";
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    let is_default = Display::default().style == Style::DESKTOP;
+    assert_eq!(rig.shows(hint), is_default, "without a style in the file");
+
+    let [(own, _), (other, other_style)] = DESKTOP;
+    let file = format!("[display]\nstyle = \"{}\" # from the other system\n", other_style.name());
+    let mut rig = Rig::new(&file);
+    rig.click(DIAL_PAGE);
+    for name in ["Classic", "Dusk", own, "Light", "Minimal"] {
+        assert!(rig.shows(name), "{name}");
+    }
+    assert!(!rig.shows(other), "it is the same");
+    assert!(rig.shows(hint), "it is marked");
+    rig.click(own);
+    assert_eq!(rig.file().unwrap(), file, "it is chosen already, under its other name");
+    rig.click("Dusk");
+    assert!(!rig.shows(hint));
+    rig.click(own);
+    assert_eq!(rig.display().style, Style::DESKTOP);
 }
 
 #[test]
@@ -1434,7 +1467,7 @@ fn controls_are_as_large_as_on_the_desktop() {
     // and how wide a switch is.
     for (colours, heights, width) in [
         (Colours::of(scheme), [26.9, 20.8, 30.8, 30.8], 32.0),
-        (Colours::windows(scheme, 0.0), [32.0, 20.0, 32.0, 32.0], 40.0),
+        (Colours::windows(scheme), [32.0, 20.0, 32.0, 32.0], 40.0),
     ] {
         let is_near = |one: f32, other: f32| (one - other).abs() < 0.01;
         let mut rig = Rig::new(KATE);

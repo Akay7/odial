@@ -9,22 +9,32 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use odial::config::Active;
 use odial::daemon::Control;
 use odial::setup::Setup;
 use odial::windows::commands::stop;
 use odial::windows::link::Link;
-use odial::windows::pipe::{Connection, Listener, Names, Program};
-use odial::windows::requests::{Answer, Request};
+use odial::windows::pipe::{self, Connection, Listener, Names, Program};
+use odial::windows::requests::{self, Answer, Request};
 use tempfile::TempDir;
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::sync::watch;
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
+use windows::core::HSTRING;
 
 const LIMIT: Duration = Duration::from_secs(20);
 
-/// The folders and the pipes of a user who only exists here.
+/// A mistake, so odial ends before it uses the touchpad and the mouse.
+const REFUSED: &str = "[settings]\nthreshold = 0";
+
+/// The folders and the pipes of a user who only exists here. odial refuses their configuration:
+/// it must not hold the pointer of whoever runs the tests, even if the code is broken.
 struct Home {
     dir: TempDir,
     pipes: String,
@@ -37,7 +47,9 @@ impl Home {
         let pipes = format!("odial-test-command-{}-{number}", process::id());
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("odial")).unwrap();
-        Self { dir, pipes }
+        let home = Self { dir, pipes };
+        home.configure(REFUSED);
+        home
     }
 
     fn names(&self) -> Names {
@@ -194,9 +206,12 @@ fn it_opens_no_console() {
     assert!(entry.ends_with(">detached"), "{entry}");
 }
 
-#[test]
-fn it_prints_into_a_pipe_without_a_console() {
+#[tokio::test]
+async fn it_prints_into_a_pipe_without_a_console() {
     let home = Home::new();
+    home.configure("");
+    // If it did more than checking, it would end here and leave the touchpad alone.
+    let _taken = Listener::claim(&home.names(), Program::Odial).unwrap();
     let mut command = home.command(Path::new(env!("CARGO_BIN_EXE_odial")), &["--check"]);
     let output = Running(command.creation_flags(DETACHED_PROCESS.0).spawn().unwrap()).output();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
@@ -218,7 +233,6 @@ fn the_help_names_the_commands() {
 #[test]
 fn a_mistake_is_in_the_log() {
     let home = Home::new();
-    home.configure("[settings]\nthreshold = 0");
     let output = home.odial(&[]);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     let log = home.read("odial.log");
@@ -233,11 +247,21 @@ fn a_mistake_is_in_the_log() {
 #[test]
 fn checking_only_prints() {
     let home = Home::new();
-    home.configure("[settings]\nthreshold = 0");
     let output = home.odial(&["--check"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output.stderr).starts_with("odial: "), "{}", text(&output.stderr));
     assert_eq!(home.read("odial.log"), "");
+}
+
+/// A request to reload that comes while odial reads the file must not be lost.
+#[tokio::test]
+async fn it_can_be_reached_before_it_reads_the_configuration() {
+    let home = Home::new();
+    let _first = Listener::claim(&home.names(), Program::Odial).unwrap();
+    let output = home.odial(&[]);
+    assert_eq!(output.status.code(), Some(2));
+    let message = text(&output.stderr);
+    assert!(message.contains("already running") && !message.contains("threshold"), "{message}");
 }
 
 // Commands to a running odial
@@ -309,6 +333,28 @@ async fn a_program_that_does_not_end_is_named() {
     display.abort();
 }
 
+/// This process has the pipe of the session, but never takes a connection.
+#[tokio::test]
+async fn one_program_that_hangs_does_not_keep_the_others_running() {
+    let home = Home::new();
+    let names = home.names();
+    let mut odial = home.stand_in();
+    let hanging = Listener::claim(&names, Program::Session).unwrap();
+    let first = pipe::connect(&names, Program::Session).await.unwrap();
+    let message = stop(&names, Duration::from_secs(2)).await.unwrap_err().to_string();
+    assert_eq!(message, "still running: odial --session");
+    assert!(odial.0.try_wait().unwrap().is_some(), "odial was not asked");
+    assert_eq!(home.read("asked"), "ready stopped");
+
+    let end = async {
+        // Longer than anybody waits for a connection.
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        drop((hanging, first));
+    };
+    let (result, ()) = tokio::join!(stop(&names, Duration::from_secs(10)), end);
+    result.expect("it has ended after all");
+}
+
 // The session. Its programs end at once here, because the configuration has a mistake.
 
 /// A folder with odial, which also takes the place of the display.
@@ -324,7 +370,6 @@ fn installed(home: &Home) -> std::path::PathBuf {
 #[test]
 fn a_session_ends_when_only_the_user_can_help() {
     let home = Home::new();
-    home.configure("[settings]\nthreshold = 0");
     let program = installed(&home);
     let output = Running(home.command(&program, &["--session"]).spawn().unwrap()).output();
     let log = home.read("odial-session.log");
@@ -351,4 +396,84 @@ async fn a_second_session_leaves_it_to_the_first() {
     assert_eq!(*asked.borrow(), [Request::Start]);
     assert_eq!(home.read("odial.log"), "", "it has started odial");
     first.abort();
+}
+
+/// As after `odial --stop`, if a program did not react for a while.
+#[tokio::test]
+async fn a_new_session_waits_for_the_end_of_the_one_before() {
+    let home = Home::new();
+    let program = installed(&home);
+    let ending = Listener::claim(&home.names(), Program::Session).unwrap();
+    let ending = tokio::spawn(ending.serve(|_, pipe| async move {
+        let mut other = Connection::new(pipe, 1000);
+        while let Ok(Some(_)) = other.read().await {
+            let _ = other.write(&Answer::Refused { reason: "ending".into() }).await;
+        }
+    }));
+    let new = Running(home.command(&program, &["--session"]).spawn().unwrap());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    ending.abort();
+    let _ = ending.await;
+    let output = new.output();
+    let log = home.read("odial-session.log");
+    assert!(log.contains("started odial\n"), "{log}");
+    assert_eq!(output.status.code(), Some(1), "{log}");
+}
+
+/// A pipe that this user may not open, as if it were from another account.
+fn strange_pipe(names: &Names, program: Program) -> NamedPipeServer {
+    let rights = HSTRING::from(format!("O:{}D:P", names.user));
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: the text and the pointers live long enough. The little memory is not given back.
+    unsafe {
+        let to = &mut descriptor;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&rights, SDDL_REVISION_1, to, None)
+            .unwrap();
+        let mut attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        ServerOptions::new()
+            .create_with_security_attributes_raw(names.path(program), (&raw mut attributes).cast())
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_session_says_if_somebody_else_has_its_name() {
+    let home = Home::new();
+    let program = installed(&home);
+    let _other = strange_pipe(&home.names(), Program::Session);
+    let output = Running(home.command(&program, &["--session"]).spawn().unwrap()).output();
+    let message = text(&output.stderr);
+    assert!(message.contains("another account has taken its name"), "{message}");
+    assert_eq!(output.status.code(), Some(2), "only the user can help");
+    assert_eq!(home.read("odial.log"), "", "it has started odial");
+}
+
+/// Such as a terminal in which text is selected. The display is missing, so the session goes on.
+#[tokio::test]
+async fn a_session_does_not_hang_if_nobody_reads_what_it_prints() {
+    let home = Home::new();
+    let program = installed(&home);
+    fs::remove_file(program.with_file_name("odial-display.exe")).unwrap();
+    let (_unread, output) = io::pipe().unwrap();
+    let mut session =
+        Running(home.command(&program, &["--session"]).stderr(output).spawn().unwrap());
+    let names = home.names();
+    let start = Instant::now();
+    // Several times what the pipe takes.
+    while home.read("odial-session.log").len() < 12_000 {
+        assert!(start.elapsed() < LIMIT, "{}", home.read("odial-session.log"));
+        // Lets odial fail once more, which gives three lines.
+        match requests::ask(&names, Program::Session, &Request::Start).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => panic!("{error}"),
+            _ => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    let output = home.odial_beside(&["--stop"]).await;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(session.0.try_wait().unwrap().unwrap().code(), Some(0));
+    assert!(home.read("odial-session.log").ends_with(" stopped\n"), "the last line is missing");
 }

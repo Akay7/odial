@@ -19,7 +19,7 @@ On Windows:
 
 `odial-display` receives everything but draws nothing yet. The settings window does not use its end yet, and starting at sign-in comes with the installer.
 
-Nothing changes on Linux. The Python driver only supports Linux.
+On Linux, one detail changes: a request to reload also counts if it comes while odial reads its file. The Python driver only supports Linux.
 
 ## Capabilities
 

@@ -33,10 +33,6 @@ fn the_colours_of_a_scheme_are_used() {
 
 // Windows
 
-/// Between lines of a contrast theme and what is behind them there is nothing in between.
-const FULL_LINE: f32 = 1.0;
-const USUAL_LINE: f32 = 0.12;
-
 /// Of Windows 11 with its standard blue.
 const LIGHT: Scheme = Scheme {
     window: [0xf3, 0xf3, 0xf3],
@@ -49,6 +45,7 @@ const LIGHT: Scheme = Scheme {
     selected_text: [255, 255, 255],
     focus: [0x00, 0x5f, 0xb8],
     negative: [0xc4, 0x2b, 0x1c],
+    line: 0.12,
 };
 const DARK: Scheme = Scheme {
     window: [0x20, 0x20, 0x20],
@@ -61,6 +58,7 @@ const DARK: Scheme = Scheme {
     selected_text: [0, 0, 0],
     focus: [0x60, 0xcd, 0xff],
     negative: [0xff, 0x99, 0xa4],
+    line: 0.12,
 };
 
 fn windows() -> [(Colours, Color, Color); 2] {
@@ -69,8 +67,8 @@ fn windows() -> [(Colours, Color, Color); 2] {
         Color::from_rgb8(red, green, blue)
     };
     [
-        (Colours::windows(LIGHT, USUAL_LINE), Color::BLACK, accent(LIGHT)),
-        (Colours::windows(DARK, USUAL_LINE), Color::WHITE, accent(DARK)),
+        (Colours::windows(LIGHT), Color::BLACK, accent(LIGHT)),
+        (Colours::windows(DARK), Color::WHITE, accent(DARK)),
     ]
 }
 
@@ -210,7 +208,7 @@ fn the_text_on_the_main_button_is_readable_on_every_accent_colour() {
         let selected_text = better(Color::from_rgb8(red, green, blue));
         for scheme in [LIGHT, DARK] {
             let scheme = Scheme { selection: accent, focus: accent, selected_text, ..scheme };
-            let colours = Colours::windows(scheme, USUAL_LINE);
+            let colours = Colours::windows(scheme);
             // The last one is only seen for a moment.
             for (status, least) in
                 [(Status::Active, 4.5), (Status::Hovered, 4.5), (Status::Pressed, 3.0)]
@@ -240,8 +238,10 @@ fn a_contrast_theme_has_strong_lines_and_its_own_colour_for_what_is_chosen() {
         selected_text: [0x26, 0x3b, 0x50],
         focus: [0x8e, 0xe3, 0xf0],
         negative: [255, 255, 255],
+        // Between those of a contrast theme and what is behind them there is nothing in between.
+        line: 1.0,
     };
-    let colours = Colours::windows(scheme, FULL_LINE);
+    let colours = Colours::windows(scheme);
     let (text, behind) = (colours.text, colours.window);
     let button = colours.button(Status::Active);
     assert_eq!((background(button.background), button.border.color), (colours.button, text));

@@ -20,7 +20,7 @@
 
 ## 3. Display
 
-- [ ] 3.1 `display::feed` has the way to the display from `prepare-for-windows` (design decision 4); `tests/display.rs` and `display/tests/feed.rs`, which now run on both systems, and `tests/vm/run.sh` pass on Linux
+- [x] 3.1 `display::feed` has the way to the display from `prepare-for-windows` (design decision 4); `tests/display.rs` and `display/tests/feed.rs`, which now run on both systems, and `tests/vm/run.sh` pass on Linux
 - [x] 3.2 Let these tests run on Windows, apart from value commands, which need `read-windows-touchpad`, and see them fail. Add failing ones for a display that ends and comes back, and one with another owner. Then add the way on Windows, and they pass
 - [x] 3.3 Write failing tests for `Receiver`: the last of several pictures, nonsense, `reload`, `stop`, `Off` when odial's connection ends, a second display, and a free name after it is dropped; then add it, and they pass
 - [x] 3.4 Write failing tests that start `odial-display`: a second one and one with a mistake in the file end with status 2, `stop` ends it with status 0, and a reload with a mistake does not end it; then use the receiver in its `main`, and they pass
@@ -29,7 +29,7 @@
 
 - [x] 4.1 Write failing tests that each of the three programs has the entry of design decision 9 in its file, and that `odial --check` ends with status 0 without a console and prints into a pipe; then add the manifest and the build scripts, and they pass. On the laptop, `odial --check && echo ok` works in cmd, and `odial-display` has no terminal if a program without one starts it through the shell, as Win + R does
 - [x] 4.2 Write failing tests for `LogFile` with a small limit: a full file, an older one that exists, two instances on one path, a file that cannot be renamed, and a message that is too long; then add it, and they pass
-- [ ] 4.3 Write failing tests that a mistake in the file is in the log with time, file and problem but without colours, for odial and the display, and that turning the dial leaves no positions there; then add `log::start` and `log::problem` and use them in all three programs. They pass, and `tests/vm/run.sh` passes on Linux
+- [x] 4.3 Write failing tests that a mistake in the file is in the log with time, file and problem but without colours, for odial and the display, and that turning the dial leaves no positions there; then add `log::start` and `log::problem` and use them in all three programs. They pass, and `tests/vm/run.sh` passes on Linux
 - [x] 4.4 Write failing tests for `--reload` and `--stop`: nobody runs, only the display runs, a stand-in for odial with the real `Link` in a process of its own, and that this process has ended when `--stop` returns; then add both, and they pass. `odial --help` names them on Windows and not on Linux
 - [x] 4.5 Add to AGENTS.md that the programs stay console programs, and where their log is; both match a program that was started
 
@@ -45,4 +45,4 @@
 ## 6. Checks and review
 
 - [ ] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
-- [ ] 6.2 Independent review by a subagent done and findings resolved
+- [x] 6.2 Independent review by a subagent done and findings resolved. Write failing tests for them: a session whose output nobody reads, `--stop` with a program that hangs, a connection with low integrity, what the programs keep of the session, a second session while the first ends, a name that somebody else has, a request during the start, and the help on both systems; then resolve them, and the tests pass. No test can start an odial that would use the touchpad, even with broken code

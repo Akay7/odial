@@ -95,7 +95,7 @@ impl Look {
         let look = match style {
             Style::Classic => Self::classic(),
             Style::Dusk => Self::dusk(),
-            Style::Kde => Self::kde(&scheme().unwrap_or(Scheme::BREEZE_LIGHT)),
+            Style::Kde | Style::Windows => Self::desktop(&scheme().unwrap_or(Scheme::BREEZE_LIGHT)),
             Style::Light => Self::light(),
             Style::Minimal => Self::minimal(),
         };
@@ -173,8 +173,9 @@ impl Look {
         }
     }
 
-    fn kde(scheme: &Scheme) -> Self {
-        let edge = line(scheme.text, 0.25, 1.0);
+    /// Flat, in the colours of KDE or Windows.
+    fn desktop(scheme: &Scheme) -> Self {
+        let edge = line(scheme.text, scheme.line, 1.0);
         Self {
             glow: 0.3,
             ground: flat(scheme.window),

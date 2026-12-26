@@ -2,7 +2,6 @@
 
 use std::f64::consts::TAU;
 use std::fmt::Write;
-use std::fs::{self, File};
 use std::io::Read;
 
 use resvg::tiny_skia::{Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
@@ -13,6 +12,7 @@ use odial::scheme::Rgb;
 use crate::fonts;
 use crate::look::{Fill, Line, Look, Shades};
 use crate::message::{Slice, View};
+use crate::platform::icons;
 
 /// The dial is described with this width and height, and then drawn in the size of its style.
 const SIZE: f64 = 236.0;
@@ -45,9 +45,9 @@ impl Painter {
     }
 
     /// `scale` is the number of pixels per point.
-    pub fn paint(&self, view: &View, look: &Look, scale: u32) -> Pixmap {
-        let mut picture = new_pixmap(look.size * scale);
-        let scale = f64::from(look.size * scale) / SIZE;
+    pub fn paint(&self, view: &View, look: &Look, scale: f64) -> Pixmap {
+        let mut picture = new_pixmap(side_at(look.size, scale));
+        let scale = f64::from(picture.width()) / SIZE;
         let (slices, selected) = match view {
             View::Off => return picture,
             View::Menu { slices, selected } => (slices.as_slice(), *selected),
@@ -87,12 +87,7 @@ impl Painter {
     }
 
     fn icon(&self, slice: &Slice) -> Option<Tree> {
-        let path = slice.icon.as_ref()?;
-        // Reading a device or a pipe could block or never end.
-        if !fs::metadata(path).ok()?.is_file() {
-            return None;
-        }
-        self.parse(&read_icon(File::open(path).ok()?)?)
+        self.parse(&read_icon(icons::open(slice.icon.as_deref()?)?)?)
     }
 
     fn width(&self, text: &str) -> Option<f64> {
@@ -108,6 +103,18 @@ impl Painter {
         };
         let resolvers = Resolvers { font: &*self.fonts, image_href };
         Tree::from_data(svg, &Options::default(), &resolvers).ok()
+    }
+}
+
+/// The width and height of a dial of that size, in pixels. `scale` is their number per point.
+pub fn side_at(size: u32, scale: f64) -> u32 {
+    (f64::from(size) * scale).round() as u32
+}
+
+/// Both Wayland and Windows want the bytes of a pixel in the order blue, green, red, alpha.
+pub fn copy(picture: &Pixmap, canvas: &mut [u8]) {
+    for (pixel, target) in picture.pixels().iter().zip(canvas.as_chunks_mut::<4>().0) {
+        *target = [pixel.blue(), pixel.green(), pixel.red(), pixel.alpha()];
     }
 }
 
@@ -515,6 +522,23 @@ pub fn strips(size: u32) -> Vec<[i32; 4]> {
         (half > 0).then_some([left, top, 2 * half, HEIGHT])
     };
     (0..size as i32).step_by(HEIGHT as usize).filter_map(strip).collect()
+}
+
+/// The area that takes the mouse, for a dial that is `side` pixels wide, as a picture that nobody
+/// can see: black with the smallest opacity.
+pub fn mouse_area(side: u32) -> Pixmap {
+    let mut picture = new_pixmap(side);
+    let width = picture.width();
+    let (middle, radius) = (f64::from(width) / 2.0, f64::from(width) * RADIUS / SIZE);
+    let faint = PremultipliedColorU8::from_rgba(0, 0, 0, 1).expect("black is always valid");
+    for (index, pixel) in (0..).zip(picture.pixels_mut()) {
+        let from_middle = |index: u32| f64::from(index) + 0.5 - middle;
+        let (x, y) = (from_middle(index % width), from_middle(index / width));
+        if x.hypot(y) <= radius {
+            *pixel = faint;
+        }
+    }
+    picture
 }
 
 #[cfg(test)]

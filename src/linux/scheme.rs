@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use crate::scheme::Scheme;
+use crate::scheme::{KDE_LINE, Scheme};
 
 /// `None` if this is not KDE or its colours cannot be read.
 pub fn chosen() -> Option<Scheme> {
@@ -77,6 +77,7 @@ fn read(text: &str) -> Option<Scheme> {
         selected_text: colour("Selection", "ForegroundNormal")?,
         focus: colour("Window", "DecorationFocus")?,
         negative: colour("Window", "ForegroundNegative")?,
+        line: KDE_LINE,
     })
 }
 

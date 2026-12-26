@@ -52,7 +52,7 @@ fn classic_is_exactly_the_picture_of_before() {
         ("value", function(Some("40"))),
         ("full", function(Some("100"))),
     ] {
-        let same = painter.paint(&view, &look, 2).data() == before(name).data();
+        let same = painter.paint(&view, &look, 2.0).data() == before(name).data();
         assert!(same, "{name}");
     }
 }

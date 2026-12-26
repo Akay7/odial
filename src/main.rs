@@ -12,9 +12,10 @@ use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
 use odial::light::Lamp;
-use odial::platform::commands::Commands;
+use odial::platform::commands::{ABOUT, Commands};
 use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
+use odial::platform::files::CONFIG_HELP;
 use odial::platform::link::{Link, ToDisplay};
 use odial::platform::output::Output;
 use odial::platform::privilege::with_granted_group;
@@ -31,12 +32,10 @@ const EXIT_FAILURE: u8 = 1;
 /// Enough to read a value and send the last message to the display.
 const DISPLAY_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// DialPad driver for ASUS laptops on Linux
 #[derive(Parser)]
-#[command(version)]
+#[command(version, about = ABOUT)]
 struct Arguments {
-    /// Configuration file [default: ~/.config/odial/config.toml]
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", help = CONFIG_HELP)]
     config: Option<PathBuf>,
     /// Check the configuration and exit
     #[arg(long)]
@@ -60,22 +59,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if !arguments.check {
-        log::start("odial", granted);
-    }
+    let named = arguments.config.as_deref();
+    let Some(devices) = devices else { return finish(check(named)) };
+    let _log = log::start("odial", granted);
+    finish(run(named, devices, granted))
+}
 
-    let config = match files::load_config(arguments.config.as_deref()) {
-        Ok(config) => config,
-        Err(error) => {
-            log::problem("odial", format_args!("{error:#}"));
-            return ExitCode::from(EXIT_USER);
-        }
-    };
-    let Some(devices) = devices else {
-        println!("The configuration is valid.");
-        return ExitCode::SUCCESS;
-    };
-    match devices.and_then(|devices| run(config, arguments.config.as_deref(), devices, granted)) {
+fn finish(result: anyhow::Result<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log::problem("odial", format_args!("{error:#}"));
@@ -84,21 +75,34 @@ fn main() -> ExitCode {
     }
 }
 
+fn check(named: Option<&Path>) -> anyhow::Result<()> {
+    load(named)?;
+    println!("The configuration is valid.");
+    Ok(())
+}
+
+/// Reads the file `named`, or that of the user.
+fn load(named: Option<&Path>) -> Result<Config, UserError> {
+    files::load_config(named).map_err(UserError::Configuration)
+}
+
 fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<UserError>() || error.is::<UnknownTouchpad>() { EXIT_USER } else { EXIT_FAILURE }
 }
 
-/// `config` was read from the file `named`, or from the user's, and is read again on request.
+/// Uses the configuration in the file `named`, or in the user's, and reads it again on request.
 /// `installed` means that this program can open devices that the user's others cannot.
 #[tokio::main(flavor = "current_thread")]
 async fn run(
-    config: Config,
     named: Option<&Path>,
-    devices: Devices,
+    devices: anyhow::Result<Devices>,
     installed: bool,
 ) -> anyhow::Result<()> {
-    // First, so that a request during the start also ends in a clean stop.
+    // First, so that a request during the start also ends in a clean stop, and one to reload does
+    // not come between reading the file and this.
     let mut link = Link::open()?;
+    let config = load(named)?;
+    let devices = devices?;
 
     // Otherwise any program could show odial a dial as large as the touchpad, and learn from
     // the dial's actions where the user touches it.
@@ -237,6 +241,9 @@ mod tests {
     #[test]
     fn what_only_the_user_can_fix_has_its_own_status() {
         assert_eq!(exit_code(&UserError::AlreadyRunning.into()), 2);
+        let missing = load(Some(Path::new("/nonexistent/my.toml"))).unwrap_err().into();
+        assert_eq!(exit_code(&missing), 2);
+        assert!(format!("{missing:#}").starts_with("cannot read /nonexistent/my.toml: "));
         assert_eq!(exit_code(&io::Error::other("lost").into()), 1);
     }
 

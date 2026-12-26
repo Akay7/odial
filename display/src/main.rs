@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use odial::files;
+use odial::platform::files::CONFIG_HELP;
 use odial::platform::log;
 use odial_display::platform::{self, Requests};
 
@@ -13,8 +14,7 @@ const EXIT_USER: u8 = 2;
 #[derive(Parser)]
 #[command(version)]
 struct Arguments {
-    /// Configuration file [default: ~/.config/odial/config.toml]
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", help = CONFIG_HELP)]
     config: Option<PathBuf>,
     #[command(flatten)]
     own: platform::OwnArguments,
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
     let arguments = Arguments::parse();
     // On Linux, the journal takes what is printed.
     #[cfg(target_os = "windows")]
-    log::start("odial-display", false);
+    let _log = log::start("odial-display", false);
     // First, so that a request during the start is not missed.
     let requests = Requests::listen();
     let load = move || files::load_config(arguments.config.as_deref());

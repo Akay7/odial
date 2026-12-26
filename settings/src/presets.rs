@@ -5,6 +5,13 @@ use crate::platform::keys::REDO;
 
 pub(crate) const UNDO: &[&str] = &["LEFTCTRL", "Z"];
 
+/// One of Breeze's actions. On Windows, the display brings an icon for each name that is used here.
+fn action_icon(name: &str) -> Option<String> {
+    let folder =
+        if cfg!(target_os = "windows") { "" } else { "/usr/share/icons/breeze/actions/22/" };
+    Some(format!("{folder}{name}.svg"))
+}
+
 /// Turning sends a shortcut. The names of the keys are without `KEY_`, and the icon is one of
 /// Breeze's actions.
 pub(crate) fn shortcuts(title: &str, icon: &str, right: &[&str], left: &[&str]) -> Function {
@@ -13,7 +20,7 @@ pub(crate) fn shortcuts(title: &str, icon: &str, right: &[&str], left: &[&str]) 
     };
     Function {
         title: title.into(),
-        icon: Some(format!("/usr/share/icons/breeze/actions/22/{icon}.svg")),
+        icon: action_icon(icon),
         threshold: Some(45.0),
         clockwise: keys(right),
         counterclockwise: keys(left),
@@ -25,7 +32,7 @@ pub(crate) fn shortcuts(title: &str, icon: &str, right: &[&str], left: &[&str]) 
 pub fn group(title: &str) -> Function {
     Function {
         title: title.into(),
-        icon: Some("/usr/share/icons/breeze/actions/22/view-list-icons.svg".into()),
+        icon: action_icon("view-list-icons"),
         functions: Some(Vec::new()),
         ..Default::default()
     }
