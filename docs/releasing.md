@@ -131,7 +131,7 @@ Whoever has this key can change everything in your OBS account's projects. Remov
 
 ## The installer for Windows
 
-The job `windows-installer` runs three scripts for every push, on a computer that GitHub throws away afterwards:
+The job `windows-installer` runs three scripts for every push to `main` and every pull request, on a computer that GitHub throws away afterwards:
 
 - `packaging/windows/inno-setup.ps1` downloads the version of [Inno Setup](https://jrsoftware.org/isinfo.php) that is named in it, and only runs it if its checksum is right.
 - `packaging/windows/build-installer.ps1` builds the programs, with the C library inside, and packs them as `packaging/windows/odial.iss` says. The result is in `target\installer`, with a checksum.

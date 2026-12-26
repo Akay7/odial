@@ -29,7 +29,7 @@ pub fn check(program: &str, name: &str, root: &str) {
 fn text(content: &[u8], entry: &str) -> Option<String> {
     let key: Vec<u8> = format!("{entry}\0").encode_utf16().flat_map(u16::to_le_bytes).collect();
     let start = content.windows(key.len()).position(|part| part == key)? + key.len();
-    let units = content[start..].chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
+    let units = content[start..].as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit));
     // Zeros fill the space up to the value, and one ends it.
     let value: Vec<_> = units.skip_while(|unit| *unit == 0).take_while(|unit| *unit != 0).collect();
     Some(String::from_utf16_lossy(&value))

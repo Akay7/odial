@@ -107,7 +107,7 @@ impl Entry {
             RRF_RT_REG_BINARY,
         )?;
         let command = command.map(|bytes| {
-            let units = bytes.chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
+            let units = bytes.as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit));
             String::from_utf16_lossy(&units.take_while(|unit| *unit != 0).collect::<Vec<_>>())
         });
         Ok(Self { command, approval })

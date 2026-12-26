@@ -191,7 +191,7 @@ It cannot check the prompt for an administrator, the window with the offer, and 
 
 ### 9. Releasing
 
-A job `windows-installer` in `ci.yml` (`windows-2025`, which has build 26100) runs the three scripts and uploads Setup and checksum as an artifact, for every push. In `release.yml`, the job `github` downloads that artifact and adds both files to `gh release create`. So the file that was checked is published, and nothing is built twice. `github` and `opensuse` need `checks`, so a failure stops both.
+A job `windows-installer` in `ci.yml` (`windows-2025`, which has build 26100) runs the three scripts and uploads Setup and checksum as an artifact, for every push to `main` and every pull request. In `release.yml`, the job `github` downloads that artifact and adds both files to `gh release create`. So the file that was checked is published, and nothing is built twice. `github` and `opensuse` need `checks`, so a failure stops both.
 
 For the laptop, the artifact of the branch is used. So it needs neither Inno Setup nor Python, and Windows treats the file as it will treat the real one.
 
