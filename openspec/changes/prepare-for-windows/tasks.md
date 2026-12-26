@@ -12,9 +12,9 @@
 
 - [x] 2.1 Add `.gitattributes`; after a fresh checkout on Windows, `git status` is clean and `git ls-files --eol` shows no CRLF in the working tree
 - [x] 2.2 Write a failing test that compares a table of keys with `evdev`, then add `config::Key` and use it in `config`, `output` and the settings window; the existing tests of the configuration and of the keys pass
-- [ ] 2.3 Write failing tests for the rules of the preview without a bus, then separate them from the connection; the tests with D-Bus still pass
-- [ ] 2.4 Move the Linux parts of `odial` to `linux`, and let `main` only use `platform`; all checks and `tests/vm/run.sh` pass on Linux
-- [ ] 2.5 Do the same for `odial-display` and `odial-settings`; all checks and `tests/vm/run.sh` pass on Linux
+- [x] 2.3 Write failing tests for the rules of the preview without a bus, then separate them from the connection; the tests with D-Bus still pass
+- [x] 2.4 Move the Linux parts of `odial` to `linux`, and let `main` only use `platform`; all checks and `tests/vm/run.sh` pass on Linux
+- [x] 2.5 Do the same for `odial-display` and `odial-settings`; all checks and `tests/vm/run.sh` pass on Linux
 
 ## 3. Compiling on Windows
 
@@ -26,5 +26,5 @@
 
 ## 4. Checks and review
 
-- [ ] 4.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
-- [ ] 4.2 Independent review by a subagent done and findings resolved
+- [x] 4.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
+- [x] 4.2 Independent review by a subagent done and findings resolved

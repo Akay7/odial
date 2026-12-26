@@ -221,15 +221,22 @@ impl Machine for Hardware {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
-    use odial::linux::devices::cannot_open;
-    use odial::linux::output;
-
     use super::*;
 
     #[test]
+    fn what_only_the_user_can_fix_has_its_own_status() {
+        assert_eq!(exit_code(&UserError::AlreadyRunning.into()), 2);
+        assert_eq!(exit_code(&io::Error::other("lost").into()), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn missing_access_is_for_an_administrator_unless_odial_is_installed() {
+        use odial::linux::devices::cannot_open;
+        use odial::linux::output;
+
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
         let error = cannot_open(Path::new("/dev/input/event13"), denied(), false);
         let message = format!("{error:#}");
