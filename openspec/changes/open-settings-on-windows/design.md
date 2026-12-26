@@ -261,9 +261,3 @@ Asking each time the window becomes active needs no timer, and that is when the 
 - [Two starts at the same moment] → The mutex decides, and only one opens a window.
 - [A program that runs as administrator is in front] → Windows lets no ordinary program come before it. The button in the taskbar flashes.
 - [The colours of WinUI change with a new Windows] → They are copied as numbers, and stay as they are until someone changes them.
-
-## Open Questions
-
-For the owner. It does not change the tasks:
-
-- Shall Microsoft Edge get a ready-made menu, as Chrome has? It is on every Windows. The spec `settings-window` lists the programs, so it would be a change of its own, too.

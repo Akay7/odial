@@ -67,6 +67,19 @@ fn an_id_that_a_program_has_chosen_counts_too() {
     }
 }
 
+/// As it is on every Windows 11.
+#[test]
+fn edge_has_the_menu_of_a_browser() {
+    let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+    let titles = |id: &str, target: &str| {
+        let functions = layouts::for_program(&classes(id, target, "")).into_iter();
+        functions.map(|function| function.title).collect::<Vec<_>>()
+    };
+    assert_eq!(titles("MSEdge", edge), ["Scroll", "Switch tab", "Zoom", "Volume"]);
+    let proxy = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge_proxy.exe";
+    assert_eq!(titles("MSEdge._crx_ejbcphenbnagpnbanlhagiidob", proxy), [""; 0]);
+}
+
 #[test]
 fn an_app_in_a_package_is_known_by_its_id() {
     let id = "Some.Clock_8wekyb3d8bbwe!App";
