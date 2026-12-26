@@ -11,19 +11,23 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
-use tracing::debug;
+use tracing::{debug, trace};
 
 use crate::config::{Function, Profile};
 use crate::dial::Feedback;
 use crate::platform::link::ToDisplay;
 use crate::platform::output;
 
-/// More pictures than one in this time would not be seen.
-const PACE: Duration = Duration::from_millis(50);
+/// More pictures than one in this time would not be seen. Less than the 16 ms that many screens
+/// have for one, because Windows ends a pause up to 16 ms late.
+const PACE: Duration = Duration::from_millis(12);
 /// The longest message that the display reads.
 pub const MAX_MESSAGE: usize = 16 * 1024;
 /// Gives the desktop time to act on a step before the new value is read.
 const SETTLE_TIME: Duration = Duration::from_millis(50);
+/// A value that costs no program is shown at once instead, and read again for so long after the
+/// last change.
+const FOLLOW_TIME: Duration = Duration::from_millis(200);
 const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
@@ -53,17 +57,19 @@ pub async fn feed(
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
+        let mut changed = Instant::now();
         loop {
             let start = Instant::now();
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
+                changed = start;
             }
             let result = match display.reach() {
-                Ok(()) => display.send(&encode(screen.message().await)),
+                Ok(()) => display.send(&encode(screen.message().await)).map(|()| screen.is_quick()),
                 // Nobody is listening, which is fine.
                 Err(error) => {
                     debug!("no on-screen dial at {error}");
-                    Ok(())
+                    Ok(false)
                 }
             };
             // Reading a value counts, too.
@@ -75,7 +81,9 @@ pub async fn feed(
                     debug!("the display missed a message: {error}");
                     break;
                 }
-                Ok(()) => break,
+                // The value may have been read before the desktop has acted on the last step.
+                Ok(true) if start < changed + FOLLOW_TIME => {}
+                Ok(_) => break,
             }
         }
     }
@@ -118,6 +126,16 @@ impl Screen {
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
         }
+    }
+
+    /// Whether it shows a value that can be read often.
+    fn is_quick(&self) -> bool {
+        let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
+            return false;
+        };
+        let function = self.active.and_then(|index| profile.menu(self.group).get(index));
+        let command = function.and_then(|function| function.value.as_ref());
+        !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
     async fn message(&self) -> Value {
@@ -180,7 +198,9 @@ fn shorten(value: &mut Value, length: usize) {
 }
 
 async fn read_value(command: &str) -> Option<String> {
-    tokio::time::sleep(SETTLE_TIME).await;
+    if !output::is_quick(command) {
+        tokio::time::sleep(SETTLE_TIME).await;
+    }
     let output = match output::read(command, VALUE_TIMEOUT).await {
         Ok(output) if output.status.success() => output,
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -193,5 +213,6 @@ async fn read_value(command: &str) -> Option<String> {
         }
     };
     let text = output::text(&output.stdout).trim().to_owned();
+    trace!("{command:?} says {text:?}");
     (!text.is_empty()).then_some(text)
 }

@@ -245,6 +245,31 @@ async fn fast_rotation_shows_only_the_latest_state() {
     assert_eq!(rig.value_runs(), 0, "a replaced state needs no value");
 }
 
+/// Windows needs a moment for a step. The dial does not wait for it, but looks again.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_value_of_windows_is_shown_at_once_and_followed_for_a_moment() {
+    let rig = Rig::new(true);
+    let volume = MENU.replace("$VALUE", "odial --value volume").replace("$FAILURE", VALUES[1]);
+    rig.send(Update::Profile(profile(&volume)));
+    rig.view(None, Some(1));
+    while rig.shown().await["title"] != "Volume" {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let screen = rig.screen.as_ref().unwrap();
+    while tokio::time::timeout(Duration::from_millis(50), screen.receive()).await.is_ok() {}
+
+    let start = Instant::now();
+    rig.step(1);
+    let mut times = Vec::new();
+    while tokio::time::timeout(Duration::from_millis(300), screen.receive()).await.is_ok() {
+        times.push(start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(5), "it never ends");
+    }
+    println!("{times:?}");
+    assert!(times.len() >= 3, "{times:?}");
+    assert!(*times.last().unwrap() >= Duration::from_millis(100), "{times:?}");
+}
+
 #[tokio::test]
 async fn messages_are_not_sent_faster_than_the_display_reads() {
     let rig = Rig::new(true);
@@ -257,7 +282,7 @@ async fn messages_are_not_sent_faster_than_the_display_reads() {
             messages += 1;
         }
     }
-    assert!((5..=11).contains(&messages), "{messages} messages in half a second");
+    assert!((10..=42).contains(&messages), "{messages} messages in half a second");
 }
 
 /// For Windows, the tests of `output::read` do this.
