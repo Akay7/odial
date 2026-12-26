@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use odial::config::{Action, Active, Config, Layout, Menu, Profile, Window};
-use odial::daemon::{self, Machine, Presence, Touches};
+use odial::daemon::{self, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect, Feedback};
+use odial::light::Lamp;
 use odial::setup::Setup;
 use odial::touch::{Point, Touch};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -48,6 +49,14 @@ fn window(class: &str, is_settings: bool) -> Active {
     Active { window: Window { class: class.into(), ..Default::default() }, is_settings }
 }
 
+fn standing(at_the_screen: bool) -> Standing {
+    if at_the_screen { Standing::Here } else { away("someone else is at the screen") }
+}
+
+fn away(reason: &str) -> Standing {
+    Standing::Away(reason.into())
+}
+
 struct Script(mpsc::UnboundedReceiver<io::Result<Vec<Touch>>>);
 
 impl Touches for Script {
@@ -61,7 +70,7 @@ impl Touches for Script {
 
 /// Who is at the screen, and the news about it, which can be late.
 struct Seat {
-    present: Arc<AtomicBool>,
+    standing: Arc<Mutex<Standing>>,
     news: mpsc::UnboundedReceiver<()>,
 }
 
@@ -70,14 +79,18 @@ impl Presence for Seat {
         self.news.recv().await.ok_or_else(|| io::Error::other("nobody knows"))
     }
 
-    async fn check(&mut self) -> io::Result<bool> {
-        Ok(self.present.load(Ordering::Relaxed))
+    async fn check(&mut self) -> io::Result<Standing> {
+        Ok(self.standing.lock().unwrap().clone())
     }
 }
 
-#[derive(Clone, Default)]
+type SetLight = Box<dyn FnMut(bool) -> io::Result<()> + Send>;
+
+#[derive(Default)]
 struct Recorder {
     log: Arc<Mutex<Vec<String>>>,
+    /// Only for the tests that are about it.
+    light: Option<Lamp<SetLight>>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
     broken: bool,
@@ -100,11 +113,15 @@ impl Machine for Recorder {
 
     fn arrive(&mut self) -> io::Result<()> {
         self.arrivals.fetch_add(1, Ordering::Relaxed);
+        self.switch_light(false);
         Ok(())
     }
 
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
         assert_ne!(self.arrivals.load(Ordering::Relaxed), 0, "{effect:?} before arriving");
+        if let Effect::Switch(on) = effect {
+            self.switch_light(on);
+        }
         let mut log = self.log.lock().unwrap();
         match effect {
             Effect::Switch(on) => log.push(format!("switch {on}")),
@@ -122,11 +139,21 @@ impl Machine for Recorder {
     }
 }
 
+impl Recorder {
+    fn switch_light(&mut self, on: bool) {
+        if let Some(light) = &mut self.light {
+            light.switch(on);
+        }
+    }
+}
+
 struct Rig {
     touches: mpsc::UnboundedSender<io::Result<Vec<Touch>>>,
     windows: watch::Sender<Active>,
     setups: watch::Sender<Arc<Setup>>,
-    present: Arc<AtomicBool>,
+    /// What the driver of the touchpad says, if it switches the dial.
+    switch: watch::Sender<Option<bool>>,
+    standing: Arc<Mutex<Standing>>,
     news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
@@ -141,16 +168,37 @@ impl Rig {
     }
 
     fn start_at(broken: bool, at_the_screen: bool) -> Self {
+        let machine = Recorder { broken, ..Default::default() };
+        Self::start_as(standing(at_the_screen), watch::channel(None), machine)
+    }
+
+    /// With a light, and a driver that may switch it together with its own dial.
+    fn with_driver(standing: Standing, switch: Option<bool>) -> Self {
+        let (switch, switched) = watch::channel(switch);
+        let mut machine = Recorder::default();
+        let log = machine.log.clone();
+        let set = move |on| {
+            log.lock().unwrap().push(format!("light {on}"));
+            Ok(())
+        };
+        machine.light = Some(Lamp::new(Some(Box::new(set)), switched.clone()));
+        Self::start_as(standing, (switch, switched), machine)
+    }
+
+    fn start_as(
+        standing: Standing,
+        (switch, switched): (watch::Sender<Option<bool>>, watch::Receiver<Option<bool>>),
+        mut machine: Recorder,
+    ) -> Self {
         let setup = setup(CONFIG);
         let config = setup.config.clone();
         let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
         let (windows, active) = watch::channel(Active::default());
-        let present = Arc::new(AtomicBool::new(at_the_screen));
+        let standing = Arc::new(Mutex::new(standing));
         let (news, receiver) = mpsc::unbounded_channel();
-        let mut seat = Seat { present: present.clone(), news: receiver };
+        let mut seat = Seat { standing: standing.clone(), news: receiver };
         let (stop, stopped) = oneshot::channel::<()>();
-        let mut machine = Recorder { broken, ..Default::default() };
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let settings_open = machine.settings_open.clone();
         let task = tokio::spawn(async move {
@@ -158,15 +206,37 @@ impl Rig {
             let dial =
                 Dial::new(config.settings.clone(), LAYOUT, Point { x: 4000.0, y: 2400.0 }, profile);
             let stop = async { drop(stopped.await) };
-            daemon::operate(setup, dial, &mut Script(script), active, &mut seat, &mut machine, stop)
-                .await
+            let inputs = Inputs { setups: setup, windows: active, switch: switched };
+            daemon::operate(inputs, dial, &mut Script(script), &mut seat, &mut machine, stop).await
         });
-        Self { touches, windows, setups, present, news, arrivals, settings_open, stop, log, task }
+        Self {
+            touches,
+            windows,
+            setups,
+            switch,
+            standing,
+            news,
+            arrivals,
+            settings_open,
+            stop,
+            log,
+            task,
+        }
     }
 
     /// Another user, or ours again. The news follows with `announce`.
     fn at_the_screen(&self, present: bool) {
-        self.present.store(present, Ordering::Relaxed);
+        self.stand(standing(present));
+    }
+
+    fn stand(&self, standing: Standing) {
+        *self.standing.lock().unwrap() = standing;
+    }
+
+    /// The driver of the touchpad has switched its dial, or no longer has one.
+    async fn driver(&self, switch: Option<bool>) {
+        self.switch.send_replace(switch);
+        self.wait(0.01).await;
     }
 
     async fn announce(&self) {
@@ -531,6 +601,124 @@ async fn a_late_touch_does_not_close_the_dial_either() {
         rig.touch(&[TOP, Touch::Up]).await;
         assert_eq!(rig.take_log(), ["hold true", "hold false"]);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_reason_during_a_pause_changes_nothing() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.stand(away("the screen is locked"));
+    rig.announce().await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+    rig.stand(away("the ASUS dial runs"));
+    rig.announce().await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert!(rig.take_log().is_empty());
+    assert_eq!(rig.arrivals(), 1);
+    rig.at_the_screen(true);
+    rig.announce().await;
+    assert_eq!(rig.arrivals(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_during_a_pause_touches_nothing() {
+    for switch in [None, Some(true)] {
+        let rig = Rig::with_driver(away("the screen is locked"), switch);
+        rig.wait(1.0).await;
+        rig.stop.send(()).unwrap();
+        rig.task.await.unwrap().unwrap();
+        assert_eq!(*rig.log.lock().unwrap(), ["profile Scroll"]);
+        assert_eq!(rig.arrivals.load(Ordering::Relaxed), 0);
+    }
+}
+
+// A driver of the touchpad that has a dial of its own
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_is_on_from_the_start_if_that_of_the_driver_is() {
+    let rig = Rig::with_driver(Standing::Here, Some(true));
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    let expected = ["profile Scroll", "switch true", "hold true", "scroll 1", "hold false"];
+    assert_eq!(rig.take_log(), expected);
+
+    let rig = Rig::with_driver(Standing::Here, Some(false));
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["profile Scroll"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_goes_along_with_that_of_the_driver_and_leaves_the_light_alone() {
+    let rig = Rig::with_driver(Standing::Here, Some(false));
+    rig.wait(0.01).await;
+    rig.take_log();
+    rig.driver(Some(true)).await;
+    assert_eq!(rig.take_log(), ["switch true"]);
+    // Neither the icon nor time does anything.
+    rig.touch(&[ICON]).await;
+    rig.wait(5.0).await;
+    rig.touch(&[Touch::Up]).await;
+    rig.wait(600.0).await;
+    assert!(rig.take_log().is_empty());
+    rig.touch(&[TOP]).await;
+    assert_eq!(rig.take_log(), ["hold true"]);
+    rig.driver(Some(false)).await;
+    assert_eq!(rig.take_log(), ["hold false", "switch false"]);
+    rig.driver(Some(true)).await;
+    rig.take_log();
+    rig.stop.send(()).unwrap();
+    rig.task.await.unwrap().unwrap();
+    assert_eq!(*rig.log.lock().unwrap(), ["switch false"], "also at the end");
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_pause_the_dial_is_as_that_of_the_driver() {
+    let rig = Rig::with_driver(Standing::Here, Some(true));
+    rig.wait(0.01).await;
+    rig.take_log();
+    for (at_the_end, expected) in [(true, &["switch true"][..]), (false, &[])] {
+        rig.at_the_screen(false);
+        rig.announce().await;
+        assert_eq!(rig.take_log(), ["switch false"]);
+        // Whoever is there now may switch it as they like.
+        for on in [false, true, at_the_end] {
+            rig.driver(Some(on)).await;
+        }
+        assert!(rig.take_log().is_empty());
+        rig.at_the_screen(true);
+        rig.announce().await;
+        assert_eq!(rig.take_log(), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_such_a_driver_the_dial_has_its_own_gestures_and_light() {
+    let rig = Rig::with_driver(Standing::Here, None);
+    rig.wait(0.01).await;
+    assert_eq!(rig.take_log(), ["profile Scroll", "light false"], "may be on from a crash");
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["light true", "switch true"]);
+    // The light goes off although odial may not act any more.
+    rig.stand(away("the ASUS dial runs"));
+    rig.announce().await;
+    assert_eq!(rig.take_log(), ["light false", "switch false"]);
+}
+
+/// The driver has just begun or ended to do that, for example after an update.
+#[tokio::test(start_paused = true)]
+async fn the_one_who_switches_the_dial_can_change() {
+    let rig = Rig::with_driver(Standing::Here, Some(true));
+    rig.wait(0.01).await;
+    rig.take_log();
+    rig.driver(None).await;
+    assert!(rig.take_log().is_empty());
+    rig.touch(&[ICON]).await;
+    rig.wait(1.0).await;
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["light false", "switch false"]);
+    rig.driver(Some(true)).await;
+    assert_eq!(rig.take_log(), ["switch true"]);
 }
 
 // Command line
