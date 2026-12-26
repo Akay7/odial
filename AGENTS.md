@@ -86,7 +86,7 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 
 [docs/releasing.md](docs/releasing.md) describes how a version is published. A new program or installed file also needs an entry in `packaging/odial.spec` and `packaging/test-package.sh`, and for Windows in `packaging/windows/odial.iss` and `packaging/windows/test-installer.ps1`.
 
-Never run `test-installer.ps1` on a computer that somebody uses: it installs and removes odial, and adds an account and services. It refuses without `CI`; do not set that.
+Never run `test-installer.ps1` on a computer that somebody uses: it installs and removes odial, and adds an account and services. It only runs with the variables that GitHub sets on its own computers; do not set them yourself.
 
 ## Design rules
 

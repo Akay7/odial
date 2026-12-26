@@ -27,6 +27,8 @@ GitHub's computers have no touchpad, no dial of ASUS and nobody who answers a wi
 
 It needs an administrator, a second account without administrator rights, and a mouse. What is not as described is a reason not to publish.
 
+The service `ASUSDialService` has to run before you begin, so start it again if it was stopped by hand, or restart the computer. Setup notes how it was. If it did not run, uninstalling only sets its start type, and the dial of ASUS comes back after the next restart.
+
 **Installing**
 
 | Do | What must be seen |
@@ -135,7 +137,7 @@ The job `windows-installer` runs three scripts for every push to `main` and ever
 
 - `packaging/windows/inno-setup.ps1` downloads the version of [Inno Setup](https://jrsoftware.org/isinfo.php) that is named in it, and only runs it if its checksum is right.
 - `packaging/windows/build-installer.ps1` builds the programs, with the C library inside, and packs them as `packaging/windows/odial.iss` says. The result is in `target\installer`, with a checksum.
-- `packaging/windows/test-installer.ps1` installs, updates and removes odial, with stand-ins for the services of ASUS. **Never run it on a computer that somebody uses.** It refuses without `CI`, beside another odial and beside the dial of ASUS.
+- `packaging/windows/test-installer.ps1` installs, updates and removes odial, with stand-ins for the services of ASUS. **Never run it on a computer that somebody uses.** It refuses everywhere but on GitHub's own computers, and beside another odial or the dial of ASUS.
 
 To build the installer yourself, you need Rust with the MSVC toolchain, Python and Inno Setup. This changes nothing on the computer, except in `target`:
 
@@ -144,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -
 ```
 
 - **Another version of Inno Setup:** download it from its [releases on GitHub](https://github.com/jrsoftware/issrc/releases), look at the signature in the properties of the file, and put version, address and checksum (`Get-FileHash`) into `inno-setup.ps1`. Then read its list of changes for the parts that `odial.iss` uses.
-- **`packaging/missing-licences`** has the licence texts of libraries that come without one, so far of `clipboard-win`. The first line is the address of the text. `packaging/notices.py` stops if such a library has its own text meanwhile, or if it is not used any more: then delete the file here.
+- **`packaging/missing-licences`** has the licence texts of libraries that come without one, so far of `clipboard-win`. The file has the name of the library, and its first line the address of the text. `packaging/notices.py` stops if such a library has a text of its own meanwhile: then delete the file here. It does not notice a file for a library that is not used any more, because each system uses others. So look here when a library goes away.
 - **Installing without a window:** `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. The dial of ASUS stays on then, unless you add `/MERGETASKS=asusdial`. If the installer was started as administrator, odial starts at the next sign-in.
 - **The installer has no signature**, so Windows warns about it, and blocks it where Smart App Control is on. The README says so.
 

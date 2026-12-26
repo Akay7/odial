@@ -10,7 +10,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use odial::windows::privilege::{Elevation, Rights};
+use odial::windows::privilege::{Elevation, Rights, desktop_user};
 use tempfile::TempDir;
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -145,7 +145,8 @@ fn it_excludes_all_other_options() {
 
 // Who may run it
 
-const USER: Rights = Rights { elevation: Elevation::Reduced, session: 1, is_test: false };
+const USER: Rights =
+    Rights { elevation: Elevation::Reduced, session: 1, is_someone_else: false, is_test: false };
 
 #[test]
 fn ordinary_users_may_run_odial() {
@@ -164,10 +165,18 @@ fn nobody_may_run_it_with_the_rights_of_an_administrator() {
     assert!(reason.contains("administrator"), "{reason}");
 }
 
+/// For Windows, the built-in administrator only has one set of rights, as an ordinary user does.
+#[test]
+fn nobody_may_run_it_at_the_desktop_of_another_user() {
+    let rights = Rights { elevation: Elevation::None, is_someone_else: true, ..USER };
+    let reason = rights.refusal().unwrap();
+    assert!(reason.contains("signed in"), "{reason}");
+}
+
 #[test]
 fn nobody_may_run_it_among_the_services() {
     for elevation in [Elevation::None, Elevation::ByPrompt, Elevation::Reduced] {
-        let rights = Rights { elevation, session: 0, is_test: false };
+        let rights = Rights { elevation, session: 0, ..USER };
         assert!(rights.refusal().is_some(), "{elevation:?}");
     }
 }
@@ -176,7 +185,10 @@ fn nobody_may_run_it_among_the_services() {
 fn tests_may_run_it_everywhere() {
     for elevation in [Elevation::None, Elevation::ByPrompt, Elevation::Reduced] {
         for session in [0, 1] {
-            assert_eq!(Rights { elevation, session, is_test: true }.refusal(), None);
+            for is_someone_else in [false, true] {
+                let rights = Rights { elevation, session, is_someone_else, is_test: true };
+                assert_eq!(rights.refusal(), None);
+            }
         }
     }
 }
@@ -189,4 +201,16 @@ fn windows_tells_what_this_program_may() {
     let groups = text(&Command::new("whoami").arg("/groups").output().unwrap().stdout);
     let is_high = groups.contains("S-1-16-12288") || groups.contains("S-1-16-16384");
     assert!(is_high || rights.elevation != Elevation::ByPrompt, "{rights:?}");
+    assert!(!rights.is_someone_else, "{rights:?}");
+}
+
+#[test]
+fn windows_tells_whose_desktop_it_is() {
+    // Not on GitHub's computers, where nobody has one.
+    let Some(user) = desktop_user().unwrap() else {
+        println!("there is no desktop");
+        return;
+    };
+    let own = text(&Command::new("whoami").arg("/user").output().unwrap().stdout);
+    assert!(user.starts_with("S-1-") && own.contains(&user), "{user}, but this is {own}");
 }

@@ -265,7 +265,7 @@ If you leave the offer of Setup selected, Setup does this and nothing else:
 - It sets the start of the service to "Disabled" and stops it.
 - It ends the programs `AsusDialAgent.exe` and `AsusDial.exe`, which belong to that dial.
 
-Removing odial puts the service back as it was. The app of ASUS stays installed all the time, and so do the driver of the touchpad and its settings.
+Removing odial puts the service back as it was, unless somebody has changed it meanwhile. The app of ASUS stays installed all the time, and so do the driver of the touchpad and its settings.
 
 **To switch the dial of ASUS off yourself**, open PowerShell as administrator:
 

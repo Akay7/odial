@@ -367,7 +367,7 @@ fn owner(pipe: &NamedPipeClient) -> io::Result<String> {
 }
 
 /// `user` has to be valid.
-fn to_text(user: PSID) -> io::Result<String> {
+pub(super) fn to_text(user: PSID) -> io::Result<String> {
     let mut text = PWSTR::null();
     // SAFETY: the callers have just got `user` from Windows, and `text` lives long enough.
     unsafe {
