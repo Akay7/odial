@@ -1,7 +1,9 @@
-<!-- The icon of odial on Windows: a dial that is turned to about two thirds. An own drawing with
-     two colours. display/examples/icon.rs makes dist/odial.ico from it, also after a change. -->
+<!-- The icon of odial on Windows in large sizes: a dial that is turned to about two thirds, on a
+     touchpad. odial-small.svg has the dial alone. Both are own drawings. display/examples/icon.rs
+     makes dist/odial.ico from them, also after a change. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <circle cx="128" cy="128" r="124" fill="#3d5070"/>
-  <path d="M 70 186 A 82 82 0 1 1 210 128" fill="none" stroke="#ffb03b" stroke-width="34" stroke-linecap="round"/>
-  <circle cx="128" cy="128" r="36" fill="#ffb03b"/>
+  <rect x="4" y="40" width="248" height="176" rx="26" fill="#5674a6"/>
+  <path d="M 120.0 112.0 A 44.0 44.0 0 0 1 44.9 143.1" fill="none" stroke="#f2f5fa" stroke-width="25"/>
+  <path d="M 44.9 143.1 A 44.0 44.0 0 1 1 120.0 112.0" fill="none" stroke="#ffb03b" stroke-width="25"/>
+  <circle cx="76" cy="112" r="19" fill="#f2f5fa"/>
 </svg>

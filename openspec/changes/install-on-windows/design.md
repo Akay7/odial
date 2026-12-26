@@ -103,7 +103,7 @@ SetupMutex=odial-setup,Global\odial-setup
 - **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back.
 - **`WinVersionTooLowError`** says "odial needs Windows 11 24H2 or newer".
 
-**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. Each `build.rs` adds both with the crate `winresource`, only for Windows. They share `packaging/windows/resources.rs`, which also builds in the manifest of stage 4. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it: a flat dial with two colours and no shading, as the owner wants it. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
+**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. Each `build.rs` adds both with the crate `winresource`, only for Windows. They share `packaging/windows/resources.rs`, which also builds in the manifest of stage 4. odial has no icon yet, because on Linux it uses one of the desktop. Two drawings are made for it, flat and without shading, as the owner wants it: `dist/odial.svg` has the dial at the top left of a touchpad, and `dist/odial-small.svg` the dial alone, for sizes up to 64 pixels, where it would be too small on a touchpad. The blue is light enough to be seen on a dark taskbar. `display/examples/icon.rs` turns both into `dist/odial.ico` with `resvg`, which the display uses already.
 
 ### 4. Start at sign-in
 

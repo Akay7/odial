@@ -1,0 +1,6 @@
+<!-- The icon of odial on Windows in small sizes, see odial.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <path d="M 226.0 128.0 A 98.0 98.0 0 0 1 58.7 197.3" fill="none" stroke="#5674a6" stroke-width="52"/>
+  <path d="M 58.7 197.3 A 98.0 98.0 0 1 1 226.0 128.0" fill="none" stroke="#ffb03b" stroke-width="52"/>
+  <circle cx="128" cy="128" r="44" fill="#5674a6"/>
+</svg>

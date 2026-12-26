@@ -79,7 +79,7 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 - `windows::messages` runs a thread with a window that nobody sees, for everything that Windows tells by messages. Use it instead of another message loop.
 - On Windows, the programs stay console programs, so that a shell waits for them and gets their status. `dist/windows.manifest`, which the `build.rs` of each crate puts into them, keeps them from opening a terminal. Do not use `windows_subsystem`.
 - Nobody sees what a program on Windows prints without a terminal. So whatever goes wrong while it runs has to go through `tracing` or `log::problem`. Each program has a file in `%LOCALAPPDATA%\odial`: `odial.log`, `odial-session.log`, `odial-display.log` and `odial-settings.log`, and the older messages in `….old.log`.
-- The name, version and icon of each program on Windows come from `packaging/windows/resources.rs`, which every `build.rs` uses. The icon `dist/odial.ico` is made from `dist/odial.svg` by `cargo run -p odial-display --example icon`.
+- The name, version and icon of each program on Windows come from `packaging/windows/resources.rs`, which every `build.rs` uses. The icon `dist/odial.ico` is made from `dist/odial.svg` and, for small sizes, `dist/odial-small.svg` by `cargo run -p odial-display --example icon`.
 - Files have LF at the end of lines on both systems, see `.gitattributes`.
 
 ## Releases

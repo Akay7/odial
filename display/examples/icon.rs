@@ -1,4 +1,5 @@
-//! Turns `dist/odial.svg` into `dist/odial.ico`, the icon of the programs on Windows:
+//! Turns `dist/odial.svg` and `dist/odial-small.svg` into `dist/odial.ico`, the icon of the programs
+//! on Windows:
 //!
 //! cargo run -p odial-display --example icon
 //!
@@ -14,6 +15,8 @@ use resvg::usvg::{Options, Resolvers, Tree};
 
 /// What Windows uses at 100 to 250 percent, in the title bar, the taskbar and Explorer.
 const SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
+/// Up to here only the dial. On a touchpad, it would be too small to be recognised.
+const SMALL: u32 = 64;
 /// Every program that shows icons can read a bitmap. Only the largest is worth packing.
 const PACKED: u32 = 256;
 /// Of windows in Windows 11.
@@ -21,14 +24,20 @@ const BACKGROUNDS: [(&str, [u8; 3]); 2] = [("light", [243; 3]), ("dark", [32; 3]
 
 fn main() -> anyhow::Result<()> {
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
-    let drawing = fs::read(dist.join("odial.svg"))?;
-    let drawing = Tree::from_data(&drawing, &Options::default(), &Resolvers::default())?;
-    let pictures: Vec<_> = SIZES.into_iter().map(|size| draw(&drawing, size)).collect();
+    let small = read(&dist.join("odial-small.svg"))?;
+    let large = read(&dist.join("odial.svg"))?;
+    let drawing = |size| if size <= SMALL { &small } else { &large };
+    let pictures: Vec<_> = SIZES.into_iter().map(|size| draw(drawing(size), size)).collect();
     fs::write(dist.join("odial.ico"), icon(&pictures)?)?;
     if let Some(folder) = env::args_os().nth(1) {
         show(&pictures, Path::new(&folder))?;
     }
     Ok(())
+}
+
+fn read(drawing: &Path) -> anyhow::Result<Tree> {
+    let data = fs::read(drawing).with_context(|| format!("cannot read {}", drawing.display()))?;
+    Ok(Tree::from_data(&data, &Options::default(), &Resolvers::default())?)
 }
 
 fn draw(drawing: &Tree, size: u32) -> Pixmap {
