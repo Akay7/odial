@@ -10,18 +10,24 @@ use std::time::{Duration, Instant};
 
 use odial::windows::pipe::{self, Lines, Listener, Names, Program};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
-use tokio::net::windows::named_pipe::ServerOptions;
+use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
 use tokio::time::timeout;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_KERNEL_OBJECT,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{
-    DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    DACL_SECURITY_INFORMATION, DuplicateTokenEx, LABEL_SECURITY_INFORMATION,
+    OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenImpersonation,
+    TokenIntegrityLevel,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken, SetThreadToken};
+use windows::core::{HSTRING, Owned, PWSTR, w};
 
 const LIMIT: Duration = Duration::from_secs(10);
 const PROGRAMS: [Program; 3] = [Program::Odial, Program::Display, Program::Session];
@@ -104,6 +110,11 @@ async fn a_name_is_free_again_when_its_program_has_ended() {
     drop(client);
 }
 
+/// Whom it belongs to, who may use it, and how much Windows has to trust them.
+const PARTS: OBJECT_SECURITY_INFORMATION = OBJECT_SECURITY_INFORMATION(
+    OWNER_SECURITY_INFORMATION.0 | DACL_SECURITY_INFORMATION.0 | LABEL_SECURITY_INFORMATION.0,
+);
+
 /// The text of a security descriptor as Windows writes it.
 fn normal(text: &str) -> String {
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -122,13 +133,12 @@ fn normal(text: &str) -> String {
 
 fn to_text(descriptor: PSECURITY_DESCRIPTOR) -> String {
     let mut text = PWSTR::null();
-    let parts = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     // SAFETY: as above.
     unsafe {
         ConvertSecurityDescriptorToStringSecurityDescriptorW(
             descriptor,
             SDDL_REVISION_1,
-            parts,
+            PARTS,
             &mut text,
             None,
         )
@@ -151,7 +161,7 @@ async fn only_the_own_user_may_use_a_pipe() {
             GetSecurityInfo(
                 HANDLE(client.as_raw_handle()),
                 SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                PARTS,
                 None,
                 None,
                 None,
@@ -161,8 +171,51 @@ async fn only_the_own_user_may_use_a_pipe() {
         };
         result.ok().unwrap();
         let user = &names.user;
-        assert_eq!(to_text(descriptor), normal(&format!("O:{user}D:P(A;;FA;;;{user})")));
+        let text = to_text(descriptor);
+        let (rights, trust) = text.split_once("S:").expect("everybody is trusted");
+        assert_eq!(rights, normal(&format!("O:{user}D:P(A;;FA;;;{user})")));
+        assert!(trust.ends_with("(ML;;NWNRNX;;;ME)"), "{trust}");
     }
+}
+
+/// Lets this thread be a program of the same user that Windows trusts less, such as a part of a
+/// browser.
+fn with_low_integrity<T>(act: impl FnOnce() -> T) -> T {
+    // SAFETY: all pointers live long enough, and the tokens are new. The little memory of `sid`
+    // is not given back.
+    unsafe {
+        let mut own = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut own).unwrap();
+        let (own, mut low) = (Owned::new(own), HANDLE::default());
+        let rights = TOKEN_IMPERSONATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+        DuplicateTokenEx(*own, rights, None, SecurityImpersonation, TokenImpersonation, &mut low)
+            .unwrap();
+        let (low, mut sid) = (Owned::new(low), PSID::default());
+        ConvertStringSidToSidW(w!("S-1-16-4096"), &mut sid).unwrap();
+        let label = SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_INTEGRITY as u32 };
+        let label = TOKEN_MANDATORY_LABEL { Label: label };
+        let length = size_of_val(&label) as u32;
+        SetTokenInformation(*low, TokenIntegrityLevel, (&raw const label).cast(), length).unwrap();
+        SetThreadToken(None, Some(*low)).unwrap();
+        let result = act();
+        SetThreadToken(None, None).unwrap();
+        result
+    }
+}
+
+/// Otherwise it could keep any number of connections, even without sending anything.
+#[tokio::test]
+async fn a_program_with_fewer_rights_gets_no_connection() {
+    let names = names();
+    let _listener = Listener::claim(&names, Program::Odial).unwrap();
+    for (reads, writes) in [(true, true), (true, false), (false, true)] {
+        let mut options = ClientOptions::new();
+        options.read(reads).write(writes);
+        let result = with_low_integrity(|| options.open(names.path(Program::Odial)));
+        let error = result.err().and_then(|error| error.raw_os_error());
+        assert_eq!(error, Some(ERROR_ACCESS_DENIED.0 as i32), "read {reads}, write {writes}");
+    }
+    pipe::connect(&names, Program::Odial).await.expect("this program itself");
 }
 
 #[tokio::test]

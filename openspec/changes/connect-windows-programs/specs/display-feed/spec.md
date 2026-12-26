@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Own programs only on Windows
-On Windows, the programs of odial SHALL only talk to those of the same user in the same session. Before one of them sends anything to another, it SHALL check that the other one belongs to its own user.
+On Windows, the programs of odial SHALL only talk to those of the same user in the same session, and not to those of this user that Windows trusts less than usual programs. Before one of them sends anything to another, it SHALL check that the other one belongs to its own user.
 
 #### Scenario: Another account
 - **WHEN** another account offers a display under the same name
 - **THEN** odial does not send anything to it
+
+#### Scenario: Part of a browser
+- **WHEN** a program that runs with low integrity tries to connect, even only to read
+- **THEN** Windows refuses it
 
 #### Scenario: Two accounts signed in
 - **WHEN** two accounts are signed in and both run odial

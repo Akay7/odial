@@ -2,6 +2,9 @@
 
 use std::process::ExitCode;
 
+/// What the help says about odial.
+pub const ABOUT: &str = "DialPad driver for ASUS laptops on Linux";
+
 #[derive(clap::Args)]
 pub struct Commands {}
 

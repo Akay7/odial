@@ -12,6 +12,7 @@ use iced::window::settings::PlatformSpecific;
 use iced::{Event, Size, Subscription, Task, event, system, window};
 use odial::config::Menu;
 use odial::files;
+use odial::platform::files::CONFIG_HELP;
 use odial::platform::{log, scheme};
 use odial::preview::Draft;
 use odial_settings::colours::Colours;
@@ -24,8 +25,7 @@ use tokio::sync::watch;
 #[derive(Parser)]
 #[command(version)]
 struct Arguments {
-    /// Configuration file [default: ~/.config/odial/config.toml]
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", help = CONFIG_HELP)]
     config: Option<PathBuf>,
     /// Bring the window that is already open to the front, and open none
     #[arg(long)]
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     let arguments = Arguments::parse();
     // On Linux, the journal takes what is printed.
     #[cfg(target_os = "windows")]
-    log::start("odial-settings", false);
+    let _log = log::start("odial-settings", false);
     if arguments.raise {
         return finish(link::raise());
     }

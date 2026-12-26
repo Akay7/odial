@@ -5,6 +5,9 @@ use std::{env, fs};
 
 use anyhow::Context;
 
+/// The help for `--config`, in all programs.
+pub const CONFIG_HELP: &str = r"Configuration file [default: %APPDATA%\odial\config.toml]";
+
 /// Has the configuration of the user.
 pub fn configuration() -> anyhow::Result<PathBuf> {
     folder("APPDATA")
