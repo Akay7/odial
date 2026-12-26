@@ -16,11 +16,11 @@ Each group begins with tests that fail.
 
 ## 3. Held keys
 
-- [ ] 3.1 Tests for what both systems share: exactly one key, and a change that has to last
-- [ ] 3.2 Tests in `tests/daemon.rs`: the keys are asked for before touches, not at all without a function for them, again after a reload, and a release without a touch brings the menu back. Then `src/daemon.rs`
-- [ ] 3.3 Linux: `src/linux/modifiers.rs`, with a test against a small Wayland server of its own (version 5, version 1, no such protocol, server gone and back). Add the crates, and check `packaging` for licences and requirements
-- [ ] 3.4 Windows: `src/windows/modifiers.rs`, with tests that press no keys
-- [ ] 3.5 `Output` on Windows leaves out keys that are held, tested with the events that it would send
+- [x] 3.1 Tests for what both systems share: exactly one key, and a change that has to last
+- [x] 3.2 Tests in `tests/daemon.rs`: the keys are asked for before touches, not at all without a function for them, again after a reload, and a release without a touch brings the menu back. Then `src/daemon.rs`
+- [x] 3.3 Linux: `src/linux/modifiers.rs`, with a test against a small Wayland server of its own (version 5, version 1, no such protocol, server gone and back). Add the crates, and check `packaging` for licences and requirements
+- [x] 3.4 Windows: `src/windows/modifiers.rs`, with tests that press no keys
+- [x] 3.5 `Output` on Windows leaves out keys that are held, tested with the events that it would send
 
 ## 4. Settings window
 

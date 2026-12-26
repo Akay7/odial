@@ -2186,6 +2186,8 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols-plasma",
  "windows",
  "winresource",
  "zbus 6.7.0",

@@ -29,6 +29,12 @@ pub fn display_socket() -> PathBuf {
     session().join("odial-display.sock")
 }
 
+/// Where the desktop takes connections for Wayland.
+pub fn wayland_socket() -> PathBuf {
+    // A name that is a whole path takes the place of the folder.
+    session().join(env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into()))
+}
+
 /// odial's directory below an XDG base directory or its default in the home directory.
 fn user_directory(variable: &str, default: &str) -> anyhow::Result<PathBuf> {
     let base = match absolute(variable) {
