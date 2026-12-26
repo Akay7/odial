@@ -35,7 +35,7 @@ Each group begins with tests that fail.
 ## 6. Checks and review
 
 - [x] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
-- [ ] 6.2 The same on Linux, and `tests/vm/run.sh`
+- [x] 6.2 The same on Linux, and `tests/vm/run.sh`
 - [ ] 6.3 On the PX13 with Windows, with the owner: Shift and turning from the menu, from an open function and with the dial closed; Ctrl with undo; the volume with Ctrl and with Alt; Shift five times with scrolling or brightness in between, and the right Shift for ten seconds, to see whether Windows offers Sticky Keys or Filter Keys (then the README has to say so); typing capital letters shows nothing
 - [x] 6.4 Independent review done and findings resolved
 
