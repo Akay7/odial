@@ -48,6 +48,10 @@ An installed program SHALL be added as from the search, with its ready-made menu
 - **WHEN** the question is about Firefox, which is installed, and the user adds it
 - **THEN** Firefox gets the same entry and ready-made menu as from the search
 
+#### Scenario: Website as a program
+- **WHEN** Edge has installed a website as a program on Windows, and the question is about its window
+- **THEN** the question names the website, and Edge itself gets no menu
+
 #### Scenario: Windows game
 - **WHEN** the question is about a window with the class `steam_app_123` and the title "Blue Estate", and the user adds it with that name
 - **THEN** the file gets, after saving, an entry that matches "steam_app_123" and has the name "Blue Estate"

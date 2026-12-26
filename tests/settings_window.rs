@@ -6,8 +6,9 @@
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+use odial::windows::messages::{Kind, MessageThread};
 use odial::windows::settings::{
-    active_of, are_minimised_of, find_of, find_usual_of, is_active, mark, raise,
+    active_of, find_of, find_usual_of, is_active, mark, minimised_of, raise,
 };
 use odial::windows::window::follow_with;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -16,10 +17,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MINIMIZESTART,
     GWL_EXSTYLE, GetForegroundWindow, IsIconic, IsZoomed, LWA_ALPHA, MSG, OBJID_WINDOW, PM_REMOVE,
     PeekMessageW, RegisterClassW, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWMINNOACTIVE,
-    SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, WINDOW_EX_STYLE,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+    SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
+    WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPEDWINDOW,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 /// Set on GitHub. On a computer that somebody uses, this part takes the focus away for a moment.
 /// AGENTS.md says how to run it.
@@ -98,7 +100,7 @@ impl Drop for TestWindow {
 
 /// What odial learns about the settings while they are minimised, as this window is.
 fn check_hidden(program: &str, window: &TestWindow) {
-    assert!(are_minimised_of(program));
+    assert_eq!(minimised_of(program), Some(window.0));
     // SAFETY: always allowed.
     let active = || unsafe { GetForegroundWindow() };
     let (_thread, windows) = follow_with(active, program.into()).unwrap();
@@ -111,7 +113,7 @@ fn check_hidden(program: &str, window: &TestWindow) {
 
     let other = TestWindow::new(None, WINDOW_EX_STYLE(0));
     other.show(SW_SHOWNOACTIVATE);
-    assert!(!are_minimised_of(program), "one of two");
+    assert_eq!(minimised_of(program), None, "one of two");
     window.show(SW_SHOWNOACTIVATE);
     assert!(window.wait(|| !hidden()));
     window.show(SW_SHOWMINNOACTIVE);
@@ -125,11 +127,56 @@ fn check_hidden(program: &str, window: &TestWindow) {
     assert!(window.wait(hidden), "the other one is closed");
 }
 
+/// Windows tells that a window will be minimised before it is, so odial has to look again, however
+/// often the active window changes its title.
+fn check_second_look(program: &str, window: &TestWindow) {
+    let other = TestWindow::new(None, WINDOW_EX_STYLE(0));
+    other.show(SW_SHOWNOACTIVATE);
+    // It has a thread of its own, which answers questions about it.
+    let busy = MessageThread::start("busy", Kind::TopLevel, |_| Ok(()), |(), _| None).unwrap();
+    let active = busy.window().0 as isize;
+    let (_thread, windows) = follow_with(move || HWND(active as _), program.into()).unwrap();
+    // The looks at the start are over then.
+    thread::sleep(Duration::from_millis(300));
+    // SAFETY: it only tells others about the window.
+    unsafe { NotifyWinEvent(EVENT_SYSTEM_MINIMIZESTART, window.0, OBJID_WINDOW.0, 0) };
+    thread::sleep(Duration::from_millis(20));
+    // Instead of minimising, which would tell more.
+    drop(other);
+    let start = Instant::now();
+    while !windows.borrow().are_settings_hidden {
+        assert!(start.elapsed() < Duration::from_secs(2), "it does not look again");
+        let title = HSTRING::from(format!("{:?}", start.elapsed()));
+        // SAFETY: the window exists, and its thread answers.
+        unsafe { SetWindowTextW(busy.window(), &title) }.unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The settings are closed while they are minimised, so they are not hidden any more. A new window
+/// need not become the active one.
+fn check_closed(program: &str) {
+    let window = TestWindow::new(None, WINDOW_EX_STYLE(0));
+    window.show(SW_SHOWMINNOACTIVE);
+    // SAFETY: always allowed.
+    let active = || unsafe { GetForegroundWindow() };
+    let (_thread, windows) = follow_with(active, program.into()).unwrap();
+    let hidden = || windows.borrow().are_settings_hidden;
+    assert!(window.wait(hidden));
+    thread::sleep(Duration::from_millis(300));
+    drop(window);
+    let start = Instant::now();
+    while hidden() {
+        assert!(start.elapsed() < Duration::from_secs(2), "nobody has told that it is closed");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn the_window_of_a_program_is_found_and_raised() {
     let program = env::current_exe().unwrap().display().to_string();
     assert_eq!(find_of(&program), None, "there is none yet");
-    assert!(!are_minimised_of(&program));
+    assert_eq!(minimised_of(&program), None);
     // As winit has one, in front or behind.
     let tool = TestWindow::new(None, WS_EX_TOOLWINDOW);
     tool.show(SW_SHOWNOACTIVATE);
@@ -161,8 +208,10 @@ fn the_window_of_a_program_is_found_and_raised() {
     window.show(SW_SHOWMINNOACTIVE);
     assert_eq!(find_of(&program), Some(window.0), "minimised");
     check_hidden(&program, &window);
+    check_second_look(&program, &window);
     window.show(SW_HIDE);
     assert_eq!(find_of(&program), None);
+    check_closed(&program);
 
     if VARIABLES.iter().all(|name| env::var_os(name).is_none()) {
         println!("skipped: raising takes the focus");

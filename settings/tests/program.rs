@@ -191,6 +191,9 @@ fn there_is_one_window_for_the_usual_file() {
     let place = Place::new();
     let first = place.start(&[]);
     let window = place.window(first);
+    // SAFETY: always allowed.
+    let is_active = || unsafe { GetForegroundWindow() == window };
+    until("a new window in front", || is_active().then_some(()));
 
     let second = place.start(&[]);
     // Windows only lets a program do that if the user has just used it, or what has started it. So

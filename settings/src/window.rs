@@ -1346,8 +1346,7 @@ impl Addition {
         if document.app_for_window(window).is_some() {
             return None;
         }
-        let is_same = |class: &String| applications::is_same(class, window);
-        let program = programs.iter().position(|program| program.classes.iter().any(is_same));
+        let program = applications::place_of(programs, window);
         let file = bare(&pattern).rsplit(['/', '\\']).next().unwrap_or_default();
         let name = match program {
             Some(index) => programs[index].name.as_str(),

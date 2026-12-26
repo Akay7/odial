@@ -18,4 +18,4 @@
 
 - [x] 4.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems
 - [ ] 4.2 On the PX13 with Windows, with the owner: hold the centre while the settings are closed, behind another window, and minimised; the dial leaves the screen while they are minimised; add the app in use
-- [ ] 4.3 Independent review done and findings resolved
+- [x] 4.3 Independent review done and findings resolved

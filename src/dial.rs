@@ -171,7 +171,8 @@ impl Dial {
 
     /// Whether the dial is about to hide or switch off only because nobody has touched it.
     pub fn is_unused(&self, now: Instant) -> bool {
-        self.deadline().is_some_and(|deadline| now >= deadline)
+        let deadlines = [self.switch_deadline(), self.hide_deadline()];
+        deadlines.into_iter().flatten().any(|deadline| now >= deadline)
     }
 
     /// Counts the time without touches from now on.

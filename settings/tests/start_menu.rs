@@ -3,7 +3,7 @@
 use odial::config::{Config, Menu, Window};
 use odial_settings::applications::{Application, merged};
 use odial_settings::layouts;
-use odial_settings::start_menu::{Entry, application, is_same, pattern};
+use odial_settings::start_menu::{Entry, application, is_same, pattern, place_of};
 
 const FIREFOX: Entry = Entry {
     name: "Firefox",
@@ -204,6 +204,36 @@ fn an_installed_program_is_recognised_by_its_window() {
         ("gimp", &window("", ""), false),
     ] {
         assert_eq!(is_same(entry, window), expected, "{entry} {window:?}");
+    }
+}
+
+/// A browser shows the websites that it has installed as programs in its own file.
+#[test]
+fn a_website_as_a_program_is_not_taken_for_its_browser() {
+    let program = |name: &str, classes: &[&str]| Application {
+        name: name.into(),
+        classes: classes.iter().map(|class| class.to_string()).collect(),
+    };
+    let programs = [
+        program("Microsoft Edge", &["=msedge", "=MSEdge"]),
+        program("YouTube", &["=MSEdge._crx_agimnkijc"]),
+        program("Premiere", &["=Adobe Premiere", "=Adobe.Premiere"]),
+    ];
+    let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+    let premiere = r"C:\Program Files\Adobe\Adobe Premiere.exe";
+    for (window, expected) in [
+        (window("msedge MSEdge", edge), Some(0)),
+        (window("msedge MSEdge._crx_AGIMNKIJC", edge), Some(1)),
+        // Not in the Start menu.
+        (window("msedge", edge), Some(0)),
+        (window("Adobe Premiere Adobe.Premiere", premiere), Some(2)),
+        (window("Adobe Premiere", premiere), Some(2)),
+        // Windows only tells the id.
+        (window("MSEdge._crx_agimnkijc", ""), Some(1)),
+        (window("other", r"C:\other.exe"), None),
+        (window("", ""), None),
+    ] {
+        assert_eq!(place_of(&programs, &window), expected, "{window:?}");
     }
 }
 

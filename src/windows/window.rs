@@ -18,15 +18,15 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, KillTimer, SetTimer, WM_TIMER,
+    EVENT_OBJECT_DESTROY, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GetClassNameW,
+    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, KillTimer, SetTimer, WM_TIMER,
 };
 use windows::core::{Owned, PCWSTR, PWSTR, w};
 
 use super::events::{self, Events};
 use super::messages::{Kind, Message, MessageThread};
-use super::settings::are_minimised_of;
+use super::settings::minimised_of;
 use crate::config::{Active, Window};
 
 /// Is beside `odial.exe`.
@@ -198,6 +198,8 @@ pub fn follow_with(
             titles: None,
             waits: 0,
             look_again: true,
+            is_timing: false,
+            closing: None,
             _changes: [
                 Events::everywhere(own, EVENT_SYSTEM_FOREGROUND)?,
                 Events::everywhere(own, EVENT_SYSTEM_MINIMIZESTART)?,
@@ -225,6 +227,10 @@ struct Follower<Ask> {
     waits: u32,
     /// Windows tells that a window will be minimised before it is.
     look_again: bool,
+    /// Whether the timer runs.
+    is_timing: bool,
+    /// The end of a minimised settings window.
+    closing: Option<Events>,
     _changes: [Events; 3],
     /// The last one, because it has to outlive what uses it.
     _com: Com,
@@ -267,7 +273,14 @@ impl<Ask: FnMut() -> HWND> Follower<Ask> {
             new = new.after(describe(&seen, &self.settings));
         }
         if at_settings {
-            new.are_settings_hidden = are_minimised_of(&self.settings);
+            let minimised = minimised_of(&self.settings);
+            new.are_settings_hidden = minimised.is_some();
+            // A window that opens later need not become the active one, so this counts at once.
+            self.closing = minimised.and_then(|window| {
+                Events::of(own, EVENT_OBJECT_DESTROY, window)
+                    .inspect_err(|error| debug!("cannot follow the settings window: {error}"))
+                    .ok()
+            });
         }
         self.reports.send_if_modified(|current| {
             let changed = *current != new;
@@ -277,8 +290,13 @@ impl<Ask: FnMut() -> HWND> Follower<Ask> {
         // SAFETY: these only take numbers.
         unsafe {
             if (is_waiting || self.look_again) && self.waits < MOST_WAITS {
-                SetTimer(Some(own), TIMER, WAIT.as_millis() as u32, None);
+                // Another call would begin the time again, and there can always be more news.
+                if !self.is_timing {
+                    SetTimer(Some(own), TIMER, WAIT.as_millis() as u32, None);
+                    self.is_timing = true;
+                }
             } else {
+                self.is_timing = false;
                 // It fails if there is none.
                 let _ = KillTimer(Some(own), TIMER);
             }

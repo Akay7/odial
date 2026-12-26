@@ -8,7 +8,7 @@ use odial::windows::asus as service;
 use odial::windows::{scheme, settings};
 use windows::Win32::Foundation::HWND;
 
-use super::{asus, changes, icon, order, service as own};
+use super::{asus, changes, icon, only, order, service as own};
 use crate::colours::{Colours, Sizes};
 use crate::window::Message;
 
@@ -67,6 +67,7 @@ pub fn follow(message: &Message, is_usual: bool) -> Task<Message> {
                 }
                 icon::give_own(window);
                 order::opened(window);
+                only::show_new(window);
             }),
             ask(),
         ]),

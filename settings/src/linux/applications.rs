@@ -21,10 +21,12 @@ pub fn pattern(window: &Window) -> Option<String> {
     (!pattern.is_empty() && !DESKTOP.contains(&class)).then(|| pattern.to_owned())
 }
 
-/// Whether it is the class of this window. Only a whole one: a game can have a name that begins
-/// like that of a program.
-pub fn is_same(class: &str, window: &Window) -> bool {
-    class.to_lowercase() == window.class.trim().to_lowercase()
+/// The place of the program that this window belongs to. Only a whole class counts: a game can
+/// have a name that begins like that of a program.
+pub fn place_of(programs: &[Application], window: &Window) -> Option<usize> {
+    let of_window = window.class.trim().to_lowercase();
+    let is_same = |class: &String| class.to_lowercase() == of_window;
+    programs.iter().position(|program| program.classes.iter().any(is_same))
 }
 
 /// Looks for them. The result is there at once.

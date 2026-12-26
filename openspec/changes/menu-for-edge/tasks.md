@@ -10,4 +10,4 @@
 ## 2. Checks and review
 
 - [x] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems
-- [ ] 2.2 Independent review done and findings resolved
+- [x] 2.2 Independent review done and findings resolved

@@ -19,7 +19,7 @@ use windows::core::{Interface, PWSTR, Result};
 use crate::applications::{Application, merged};
 use crate::start_menu::{Entry, application};
 
-pub use crate::start_menu::{is_same, pattern};
+pub use crate::start_menu::{pattern, place_of};
 
 /// Starts to look for them. They come at once and with their names in the language of the user.
 pub fn search() -> Receiver<Vec<Application>> {

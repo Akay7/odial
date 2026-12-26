@@ -1,10 +1,11 @@
 //! One window for the usual configuration file, however often it is started.
 
 use std::io;
-use std::thread::sleep;
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use odial::windows::log;
 use odial::windows::output::send_nothing;
 use odial::windows::pipe::Names;
 use odial::windows::settings::{self, is_active};
@@ -88,6 +89,17 @@ pub fn raise() -> anyhow::Result<()> {
     bring_to_front(window)
 }
 
+/// Brings a new window to the front. Windows does that by itself after a click, but not after a
+/// touch on the dial. It takes a moment, so it has a thread of its own.
+pub fn show_new(window: HWND) {
+    let window = window.0 as isize;
+    thread::spawn(move || {
+        if let Err(error) = bring_to_front(HWND(window as _)) {
+            log::problem("odial-settings", format_args!("{error:#}"));
+        }
+    });
+}
+
 fn bring_to_front(window: HWND) -> anyhow::Result<()> {
     bring_with(|| settings::raise(window), || is_active(window), send_nothing)
 }
@@ -99,6 +111,9 @@ pub fn bring_with(
     is_active: impl Fn() -> bool,
     send_nothing: impl Fn() -> io::Result<()>,
 ) -> anyhow::Result<()> {
+    if is_active() {
+        return Ok(());
+    }
     let start = Instant::now();
     loop {
         raise();

@@ -1481,6 +1481,14 @@ fn holding_the_centre_opens_the_settings_once() {
 }
 
 #[test]
+fn a_dial_whose_centre_is_held_is_in_use() {
+    let mut rig = Rig::open(ONE);
+    rig.down(BUTTON);
+    rig.now += Duration::from_secs(2);
+    assert!(!rig.dial.is_unused(rig.now));
+}
+
+#[test]
 fn a_late_timer_still_counts_the_held_centre() {
     let mut rig = Rig::open(ONE);
     rig.down(BUTTON);

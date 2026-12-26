@@ -46,11 +46,12 @@ pub fn find_usual_of(program: &str) -> Option<HWND> {
     search(program, |window| unsafe { !GetPropW(window, USUAL).is_invalid() })
 }
 
-/// Whether the program with this path has windows, and all of them are minimised.
-pub fn are_minimised_of(program: &str) -> bool {
+/// One of the windows of the program with this path, if all of them are minimised.
+pub fn minimised_of(program: &str) -> Option<HWND> {
+    let window = search(program, |_| true)?;
     // SAFETY: always allowed.
     let is_shown = |window| unsafe { !IsIconic(window).as_bool() };
-    search(program, |_| true).is_some() && search(program, is_shown).is_none()
+    search(program, is_shown).is_none().then_some(window)
 }
 
 /// The front window of the program for which `counts` is true.

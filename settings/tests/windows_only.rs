@@ -73,6 +73,8 @@ fn a_window_that_windows_keeps_behind_is_raised_after_an_empty_event() {
         Ok(())
     };
     bring_with(ask, || true, send).unwrap();
+    assert_eq!((asked.take(), sent.take()), (0, 0), "it is in front already, as a new one can be");
+    bring_with(ask, || asked.get() == 1, send).unwrap();
     assert_eq!((asked.take(), sent.take()), (1, 0), "it was allowed at once");
     bring_with(ask, || sent.get() == 1 && asked.get() == 2, send).unwrap();
     assert_eq!((asked.take(), sent.take()), (2, 1));

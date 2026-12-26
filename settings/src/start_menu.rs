@@ -83,6 +83,18 @@ pub fn is_same(entry: &str, window: &Window) -> bool {
     }
 }
 
+/// The place of the program that this window belongs to. The application id comes first: a browser
+/// shows websites that it has installed as programs, and each of them has only an id of its own.
+pub fn place_of(programs: &[Application], window: &Window) -> Option<usize> {
+    let place = |counts: &dyn Fn(&str) -> bool| {
+        programs.iter().position(|program| program.classes.iter().any(|class| counts(class)))
+    };
+    let class = window.class.trim();
+    let id = whole(class.strip_prefix(name(window)).unwrap_or(class).trim());
+    place(&|class| class.eq_ignore_ascii_case(&id))
+        .or_else(|| place(&|class| is_same(class, window)))
+}
+
 /// The name of the program, or the class if that is not known.
 fn name(window: &Window) -> &str {
     let file = window.executable.rsplit(['\\', '/']).next().unwrap_or_default();
