@@ -1,6 +1,7 @@
 //! Settings, touchpad layout and per-app functions, read from TOML.
 
 use std::collections::HashSet;
+use std::iter;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -208,6 +209,9 @@ pub struct App {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
+    /// The functions for held keys, at most one for each: those above and in their groups that
+    /// have a `modifier`, and for the other keys those of the default profile.
+    pub quick: Vec<Function>,
     /// Whether the dial appears on the screen, if it does at all.
     pub show: bool,
 }
@@ -224,9 +228,42 @@ pub struct Function {
     /// Shell command that prints the current value for the on-screen dial.
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// While this key is held, turning uses the function without opening it.
+    pub modifier: Option<Modifier>,
     /// Its own functions, if it is a group.
     #[serde(rename = "function")]
     pub functions: Option<Vec<Function>>,
+}
+
+/// A key that is held while turning. It does not matter on which side of the keyboard it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Modifier {
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+impl Modifier {
+    pub const ALL: [Self; 3] = [Self::Shift, Self::Ctrl, Self::Alt];
+
+    /// As in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shift => "shift",
+            Self::Ctrl => "ctrl",
+            Self::Alt => "alt",
+        }
+    }
+
+    /// As it is printed on the key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shift => "Shift",
+            Self::Ctrl => "Ctrl",
+            Self::Alt => "Alt",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -420,6 +457,7 @@ impl Config {
         }
         let default = Profile::new(default.functions, true, "the default profile")?;
         let mut apps: Vec<_> = raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?;
+        apps.iter_mut().for_each(|app| app.profile.add_keys_of(&default));
         // The settings window names an application by its place in the file. One that is left out
         // is for no window, and has the functions of all others.
         for place in skipped.apps {
@@ -463,6 +501,12 @@ impl Config {
     /// The same settings with the menus of another configuration.
     pub fn with_menus_of(&self, other: &Self) -> Self {
         Self { apps: other.apps.clone(), default: other.default.clone(), ..self.clone() }
+    }
+
+    /// Whether a function in any of the menus is for a held key.
+    pub fn uses_keys(&self) -> bool {
+        let profiles = self.apps.iter().map(|app| &app.profile).chain([&self.default]);
+        profiles.into_iter().any(|profile| !profile.quick.is_empty())
     }
 
     /// The configured layout or the one known for this touchpad. If there are both, the known
@@ -564,9 +608,29 @@ impl Profile {
         group.unwrap_or(&self.functions)
     }
 
+    /// The functions of the menu, each followed by its own if it is a group.
+    pub fn all(&self) -> impl Iterator<Item = &Function> {
+        self.functions
+            .iter()
+            .flat_map(|function| iter::once(function).chain(function.functions.iter().flatten()))
+    }
+
+    /// The function for a held key, by its place in `quick`.
+    pub fn function_for(&self, modifier: Modifier) -> Option<usize> {
+        self.quick.iter().position(|function| function.modifier == Some(modifier))
+    }
+
+    fn add_keys_of(&mut self, default: &Self) {
+        for function in &default.quick {
+            if function.modifier.is_some_and(|key| self.function_for(key).is_none()) {
+                self.quick.push(function.clone());
+            }
+        }
+    }
+
     fn new(functions: Vec<Function>, show: bool, owner: &str) -> Result<Self, ConfigError> {
         check_list(&functions, owner)?;
-        let profile = Self { functions, show };
+        let mut profile = Self { functions, quick: Vec::new(), show };
         let is_menu = profile.is_menu();
         for function in &profile.functions {
             let title = &function.title;
@@ -580,7 +644,26 @@ impl Profile {
                 None => function.check(is_menu, owner)?,
             }
         }
+        profile.quick = profile.find_keys(owner)?;
         Ok(profile)
+    }
+
+    /// Its own functions that have a key.
+    fn find_keys(&self, owner: &str) -> Result<Vec<Function>, ConfigError> {
+        let mut found: Vec<Function> = Vec::new();
+        for function in self.all() {
+            let Some(modifier) = function.modifier else { continue };
+            if let Some(other) = found.iter().find(|other| other.modifier == Some(modifier)) {
+                return invalid(format!(
+                    "`{}` and `{}` of {owner} have the same modifier, `{}`",
+                    other.title,
+                    function.title,
+                    modifier.name()
+                ));
+            }
+            found.push(function.clone());
+        }
+        Ok(found)
     }
 }
 
@@ -616,7 +699,8 @@ impl Function {
             || self.press.is_some()
             || self.threshold.is_some()
             || self.value.is_some()
-            || self.unit.is_some();
+            || self.unit.is_some()
+            || self.modifier.is_some();
         if has_more {
             return invalid(format!("{name} can only have a title, an icon and functions"));
         }
@@ -638,6 +722,9 @@ impl Function {
         }
         match (self.turns(), self.press.is_some()) {
             (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
+            (false, true) if self.modifier.is_some() => {
+                invalid("`modifier` is for turning, so it needs `clockwise` or `counterclockwise`")
+            }
             (true, true) if in_menu => invalid(
                 "in a menu a press opens the function, so it cannot have `press` as well as rotation",
             ),

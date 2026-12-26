@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use odial::config::{Action, Config, Layout, Profile};
+use odial::config::{Action, Config, Layout, Modifier, Profile};
 use odial::dial::{Dial, Direction, Effect, Feedback};
 use odial::touch::{Point, Touch};
 
@@ -1552,4 +1552,395 @@ fn other_touches_of_the_centre_do_not_open_the_settings() {
     rig.down(BUTTON);
     rig.slide(at_radius(90.0, 160.0));
     assert_eq!(opens_settings(&rig.wait(1.0)), 1, "a finger wobbles");
+}
+
+// Turning while a key is held
+
+/// Volume is the function for Shift, and Zoom the one for Ctrl.
+const KEYS: &str = r#"
+[[default.function]]
+title = "Scroll"
+threshold = 30
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Volume"
+threshold = 10
+modifier = "shift"
+clockwise = { scroll = 2 }
+counterclockwise = { scroll = -2 }
+
+[[default.function]]
+title = "Run"
+press = { scroll = 3 }
+
+[[default.function]]
+title = "More"
+
+[[default.function.function]]
+title = "Zoom"
+modifier = "ctrl"
+clockwise = { scroll = 4 }
+"#;
+
+const SHIFT: Option<Modifier> = Some(Modifier::Shift);
+const CTRL: Option<Modifier> = Some(Modifier::Ctrl);
+const VOLUME: Effect = Effect::Feedback(Feedback::Quick(0));
+const ZOOM: Effect = Effect::Feedback(Feedback::Quick(1));
+
+fn view(selected: Option<usize>, active: Option<usize>) -> Effect {
+    Effect::Feedback(Feedback::View { group: None, selected, active })
+}
+
+impl Rig {
+    /// On, with the first function selected in the menu.
+    fn with_menu() -> Self {
+        let mut rig = Self::on(KEYS);
+        rig.down(at(45.0));
+        rig.up();
+        rig
+    }
+
+    /// The same, but the function is open.
+    fn with_scroll() -> Self {
+        let mut rig = Self::with_menu();
+        assert_eq!(views(&rig.press()), [(Some(0), Some(0))]);
+        rig
+    }
+}
+
+#[test]
+fn a_held_key_turns_its_function_from_the_menu() {
+    let mut rig = Rig::with_menu();
+    assert_eq!(rig.dial.hold_key(SHIFT), [], "the key alone does nothing");
+    assert_eq!(rig.down(at(100.0)), [Effect::HoldPointer(true), VOLUME]);
+    assert_eq!(rig.turn(100.0, 125.0), [2, 2], "with its own threshold");
+    assert_eq!(rig.turn(125.0, 100.0), [-2, -2]);
+    assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+    assert_eq!(rig.dial.hold_key(None), [view(Some(0), None)], "nothing else is selected");
+}
+
+#[test]
+fn a_step_with_a_key_is_reported_for_its_function() {
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(CTRL);
+    assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), ZOOM]);
+    rig.slide(at(60.0));
+    let step = Feedback::Step { function: 1, direction: Direction::Clockwise };
+    let expected = [Effect::Run(Action::Scroll(4)), Effect::Feedback(step)];
+    assert_eq!(rig.slide(at(91.0)), expected, "with the threshold of the settings");
+}
+
+#[test]
+fn a_held_key_comes_before_an_open_function() {
+    let mut rig = Rig::with_scroll();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [2, 2, 2]);
+    rig.up();
+    assert_eq!(rig.dial.hold_key(None), [view(Some(0), Some(0))]);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [1], "it is still open");
+}
+
+#[test]
+fn a_held_key_also_comes_before_a_single_function() {
+    let app = "[[app]]\nmatch = [\"a\"]\n[[app.function]]\ntitle = \"T\"\nthreshold = 30\nclockwise = { scroll = 9 }\n";
+    let mut rig = Rig::on(KEYS);
+    let config = Config::parse(&format!("{KEYS}{app}")).unwrap();
+    rig.dial.set_profile(Arc::new(config.apps[0].profile.clone()));
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [2, 2, 2], "it is from the menu for all others");
+    rig.up();
+    rig.dial.hold_key(None);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [9]);
+}
+
+#[test]
+fn a_held_key_opens_and_closes_a_closed_dial() {
+    let mut rig = Rig::on(KEYS);
+    assert_eq!(rig.dial.hold_key(SHIFT), []);
+    assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), VOLUME]);
+    assert_eq!(rig.turn(0.0, 10.0), [2], "from the first step on");
+    rig.up();
+    assert_eq!(rig.dial.hold_key(None), HIDDEN);
+    assert_eq!(rig.dial.hold_key(SHIFT), []);
+    assert_eq!(rig.dial.hold_key(None), []);
+}
+
+#[test]
+fn a_key_pressed_during_a_touch_starts_from_zero() {
+    let mut rig = Rig::with_scroll();
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 25.0), NO_SCROLL);
+    assert_eq!(rig.dial.hold_key(SHIFT), [VOLUME], "the finger is on the ring");
+    assert_eq!(rig.turn(25.0, 34.0), NO_SCROLL, "what was collected is for the other one");
+    assert_eq!(rig.turn(34.0, 36.0), [2]);
+}
+
+#[test]
+fn a_key_pressed_during_a_touch_ends_the_selecting() {
+    let mut rig = Rig::with_menu();
+    assert_eq!(rig.down(at(225.0)), [Effect::HoldPointer(true), view(Some(2), None)]);
+    assert_eq!(rig.dial.hold_key(SHIFT), [VOLUME]);
+    assert_eq!(rig.turn(225.0, 245.0), [2, 2]);
+    assert_eq!(rig.dial.hold_key(None), [view(Some(2), None)]);
+}
+
+#[test]
+fn a_key_without_a_function_changes_nothing() {
+    for held in [None, Some(Modifier::Alt)] {
+        let mut rig = Rig::with_menu();
+        assert_eq!(rig.dial.hold_key(held), []);
+        assert_eq!(rig.down(at(225.0)), [Effect::HoldPointer(true), view(Some(2), None)]);
+        rig.up();
+        rig.down(at(45.0));
+        rig.up();
+        rig.press();
+        rig.down(at(0.0));
+        assert_eq!(rig.turn(0.0, 30.0), [1], "{held:?}");
+        assert_eq!(rig.dial.hold_key(None), []);
+        assert_eq!(rig.turn(30.0, 60.0), [1], "the touch goes on");
+    }
+}
+
+#[test]
+fn a_touch_that_has_used_a_key_does_nothing_without_it() {
+    let selects = vec![view(Some(2), None)];
+    for (start, next) in [
+        (Rig::with_menu as fn() -> Rig, selects.clone()),
+        (Rig::with_scroll, vec![]),
+        (|| Rig::on(KEYS), selects),
+    ] {
+        let mut rig = start();
+        rig.dial.hold_key(SHIFT);
+        rig.down(at(0.0));
+        assert_eq!(rig.turn(0.0, 15.0), [2]);
+        assert_eq!(rig.dial.hold_key(None).len(), 1, "back to what was there");
+        for angle in 3..60 {
+            assert_eq!(rig.slide(at(f64::from(angle * 5))), []);
+        }
+        // With the key again, the same touch goes on, but without what was collected.
+        assert_eq!(rig.dial.hold_key(SHIFT), [VOLUME]);
+        assert_eq!(rig.turn(295.0, 304.0), NO_SCROLL);
+        assert_eq!(rig.turn(304.0, 306.0), [2]);
+        rig.dial.hold_key(None);
+        assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+        assert_eq!(rig.down(at(225.0))[1..], next, "the next touch is as always");
+    }
+}
+
+#[test]
+fn a_function_for_a_key_stays_while_the_finger_lifts() {
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 10.0), [2]);
+    assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+    assert_eq!(rig.down(at(200.0)), [Effect::HoldPointer(true)], "it is still on the screen");
+    assert_eq!(rig.turn(200.0, 210.0), [2]);
+}
+
+#[test]
+fn another_key_brings_its_own_function() {
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(0.0));
+    rig.turn(0.0, 5.0);
+    assert_eq!(rig.dial.hold_key(CTRL), [ZOOM]);
+    assert_eq!(rig.turn(5.0, 94.0), NO_SCROLL);
+    assert_eq!(rig.turn(94.0, 96.0), [4]);
+    rig.up();
+    // Without a finger, it is only that the first one is released.
+    assert_eq!(rig.dial.hold_key(SHIFT), [view(Some(0), None)]);
+}
+
+#[test]
+fn a_dial_shown_for_a_key_hides_after_the_usual_time() {
+    for start in [Rig::with_menu, Rig::with_scroll, || Rig::on(KEYS)] {
+        let mut rig = start();
+        rig.dial.hold_key(SHIFT);
+        rig.down(at(0.0));
+        assert_eq!(rig.wait(60.0), [], "a finger is on it");
+        rig.up();
+        assert_eq!(rig.dial.deadline(), Some(rig.now + Duration::from_secs(5)));
+        assert_eq!(rig.wait(4.9), []);
+        assert_eq!(rig.wait(0.1), HIDDEN, "while the key is still held");
+        assert_eq!(rig.dial.hold_key(None), []);
+        assert_eq!(rig.dial.hold_key(SHIFT), []);
+        assert_eq!(rig.down(at(0.0))[1..], [VOLUME], "the next touch brings it back");
+    }
+}
+
+#[test]
+fn an_open_function_survives_hiding_with_a_key() {
+    let mut rig = Rig::with_scroll();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(0.0));
+    rig.up();
+    assert_eq!(rig.wait(5.0), HIDDEN);
+    rig.dial.hold_key(None);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 30.0), [1]);
+}
+
+#[test]
+fn another_profile_ends_the_use_of_a_key() {
+    // On the screen, with and without a finger. The key is still held.
+    for touches in [true, false] {
+        for (start, back) in [
+            (Rig::with_menu as fn() -> Rig, view(None, None)),
+            (|| Rig::on(KEYS), HIDDEN[0].clone()),
+        ] {
+            let mut rig = start();
+            rig.dial.hold_key(SHIFT);
+            rig.down(at(0.0));
+            if !touches {
+                rig.up();
+            }
+            let other = KEYS.replace("scroll = 2 }", "scroll = 7 }");
+            assert_eq!(rig.dial.set_profile(profile(&other)), [back]);
+            assert_eq!(rig.turn(0.0, 30.0), NO_SCROLL);
+            assert_eq!(rig.dial.hold_key(None), []);
+            rig.dial.hold_key(SHIFT);
+            assert_eq!(rig.turn(30.0, 60.0), NO_SCROLL);
+            rig.up();
+            assert_eq!(rig.down(at(0.0))[1..], [VOLUME]);
+            assert_eq!(rig.turn(0.0, 10.0), [7]);
+        }
+    }
+}
+
+#[test]
+fn another_finger_takes_back_what_a_key_has_brought() {
+    // It has begun with this touch.
+    for (start, back) in [
+        (Rig::with_menu as fn() -> Rig, view(Some(0), None)),
+        (Rig::with_scroll, view(Some(0), Some(0))),
+        (|| Rig::on(KEYS), HIDDEN[0].clone()),
+    ] {
+        let mut rig = start();
+        rig.dial.hold_key(SHIFT);
+        rig.down(at(100.0));
+        assert_eq!(rig.touch(Touch::Cancel), [back, Effect::HoldPointer(false)]);
+        assert_eq!(rig.dial.hold_key(None), []);
+    }
+    // It was there before.
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(100.0));
+    rig.up();
+    rig.down(at(100.0));
+    assert_eq!(rig.touch(Touch::Cancel), [Effect::HoldPointer(false)]);
+    assert_eq!(rig.dial.hold_key(None), [view(Some(0), None)]);
+}
+
+#[test]
+fn another_finger_also_takes_back_what_came_before_the_key() {
+    let mut rig = Rig::with_menu();
+    rig.down(at(225.0));
+    rig.dial.hold_key(SHIFT);
+    assert_eq!(rig.touch(Touch::Cancel), [view(Some(0), None), Effect::HoldPointer(false)]);
+
+    let mut rig = Rig::on(KEYS);
+    rig.down(at(225.0));
+    rig.dial.hold_key(SHIFT);
+    assert_eq!(rig.touch(Touch::Cancel), [HIDDEN[0].clone(), Effect::HoldPointer(false)]);
+    assert_eq!(rig.dial.hold_key(None), []);
+}
+
+#[test]
+fn switching_off_ends_the_use_of_a_key() {
+    let ways: [fn(&mut Rig) -> Vec<Effect>; 3] = [
+        Rig::flick,
+        |rig| rig.wait(120.0),
+        |rig| {
+            rig.down(at(0.0));
+            rig.dial.shut_down()
+        },
+    ];
+    for end in ways {
+        let mut rig = Rig::off(&format!("[settings]\nhide_after = 0\nidle_timeout = 120\n{KEYS}"));
+        rig.flick();
+        rig.dial.hold_key(SHIFT);
+        rig.down(at(0.0));
+        rig.up();
+        assert_eq!(switches(&end(&mut rig)), [false]);
+        assert_eq!(rig.dial.hold_key(None), []);
+        rig.dial.hold_key(SHIFT);
+        assert_eq!(rig.down(at(0.0)), [], "it is off");
+    }
+}
+
+#[test]
+fn the_centre_works_as_without_a_key() {
+    let press = Effect::Feedback(Feedback::Press(true));
+    let release = Effect::Feedback(Feedback::Press(false));
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(100.0));
+    rig.up();
+    let down = [Effect::HoldPointer(true), view(Some(0), None), press.clone()];
+    assert_eq!(rig.down(BUTTON), down, "it is about the menu");
+    assert_eq!(rig.up(), [release, view(Some(0), Some(0)), Effect::HoldPointer(false)]);
+    assert_eq!(rig.down(at(100.0))[1..], [VOLUME], "the key is still held");
+    rig.up();
+    rig.press();
+    assert_eq!(views(&rig.press()), []);
+    assert_eq!(rig.down(at(100.0))[1..], [VOLUME], "the second press has closed the dial");
+    rig.up();
+    assert_eq!(rig.down(BUTTON)[1..], HIDDEN);
+    assert_eq!(rig.up(), [view(None, None), Effect::HoldPointer(false)], "a press opens it");
+}
+
+#[test]
+fn a_finger_that_comes_from_the_centre_uses_the_key() {
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(BUTTON);
+    rig.slide(at(0.0));
+    assert_eq!(rig.turn(0.0, 10.0), [2]);
+    // Over the centre again, where it does not turn.
+    rig.dial.hold_key(None);
+    rig.slide(BUTTON);
+    assert_eq!(rig.dial.hold_key(SHIFT), []);
+}
+
+#[test]
+fn holding_the_centre_with_a_key_opens_the_settings() {
+    let mut rig = Rig::with_menu();
+    rig.dial.hold_key(SHIFT);
+    rig.down(at(100.0));
+    rig.up();
+    rig.down(BUTTON);
+    assert_eq!(opens_settings(&rig.wait(1.0)), 1);
+    assert_eq!(rig.turn(0.0, 30.0), NO_SCROLL, "the rest of that touch does nothing");
+    assert_eq!(rig.dial.hold_key(None), []);
+    rig.up();
+    assert_eq!(views(&rig.press()), [(Some(0), Some(0))], "the function is still selected");
+}
+
+#[test]
+fn the_dial_says_when_it_goes_by_keys() {
+    let mut rig = Rig::off(KEYS);
+    assert!(!rig.dial.uses_keys() && !rig.dial.waits_for_keys(), "it is off");
+    rig.flick();
+    assert!(rig.dial.uses_keys() && !rig.dial.waits_for_keys());
+    rig.down(at(0.0));
+    assert!(rig.dial.waits_for_keys(), "a finger is on the ring");
+    rig.up();
+    assert!(!rig.dial.waits_for_keys());
+    rig.dial.hold_key(SHIFT);
+    assert!(!rig.dial.waits_for_keys());
+    rig.down(at(0.0));
+    rig.up();
+    assert!(rig.dial.waits_for_keys(), "it is on the screen for a key");
+    rig.wait(5.0);
+    assert!(rig.dial.uses_keys() && !rig.dial.waits_for_keys());
+
+    let mut rig = Rig::open(MENU);
+    rig.down(at(0.0));
+    assert!(!rig.dial.uses_keys() && !rig.dial.waits_for_keys(), "no function has one");
 }

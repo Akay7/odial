@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use odial::config::{
-    Action, Config, Display, Key, Layout, Position, Settings, Size, Style, Window,
+    Action, Config, Display, Key, Layout, Modifier, Position, Settings, Size, Style, Window,
 };
 
 const FIRST: &str = include_str!("configs/0.1.0.toml");
@@ -133,6 +133,8 @@ fn every_setting_of_this_version_is_known() {
         check_styles(&config);
         assert_eq!(config.ignored, ignored);
     }
+    let modifier = |file| parse(file).default.functions[0].modifier;
+    assert_eq!((modifier(STYLES), modifier(CURRENT)), (None, Some(Modifier::Shift)));
 }
 
 #[test]
@@ -209,6 +211,33 @@ fn unknown_settings_are_skipped_wherever_they_can_be() {
         let place = text.lines().position(|line| line.contains("oops")).unwrap() + 1;
         assert!(config.ignored[0].starts_with(&format!("line {place}: ")), "{:?}", config.ignored);
     }
+}
+
+#[test]
+fn a_function_with_an_unknown_key_works_from_the_menu() {
+    let turning = "title = \"T\"\nclockwise = { scroll = 1 }\nmodifier = \"hyper\"\n";
+    for text in [
+        format!("[[default.function]]\n{turning}"),
+        format!("[[default.function]]\ntitle = \"T\"\n[[default.function.function]]\n{turning}"),
+    ] {
+        let config = parse(&text);
+        assert_eq!(titles(&config, "any"), ["T"]);
+        assert!(config.default.quick.is_empty());
+        let line = text.lines().count();
+        assert_eq!(config.ignored, [format!("line {line}: the modifier `hyper` is not known")]);
+    }
+}
+
+#[test]
+fn a_function_that_no_longer_turns_goes_without_its_key() {
+    let config = parse(&format!(
+        "[[default.function]]\n{PRESS}modifier = \"shift\"\nclockwise = {{ gamepad = \"B\" }}\n"
+    ));
+    assert_eq!(titles(&config, "any"), ["T"]);
+    assert!(config.default.quick.is_empty());
+    let note = "the modifier is left out, because it needs what is not known";
+    assert_eq!(config.ignored[0], format!("line 4: {note}"));
+    assert!(config.ignored[1].contains("gamepad") && config.ignored.len() == 2);
 }
 
 #[test]

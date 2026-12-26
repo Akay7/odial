@@ -45,7 +45,12 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | done |
 | 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | done |
 | 46 | Holding the centre on Windows (`settings-by-holding-on-windows`) | Holding the centre brings the settings to the front also on Windows, the dial leaves the screen while they are minimised, and the app in use can be added | done |
+| 47 | Turning with a key held (`add-modifier-keys`) | A function can have the key Shift, Ctrl or Alt: hold it and turn, for example for the volume, whatever the dial shows. Both systems tell whether one is held, without access to the keyboard | done |
+| 48 | Explaining the keys (`explain-modifier-keys`) | The centre of the dial names the keys that can be held for functions, and the settings window says what a key does | done |
 | 49 | Pausing at the lock picture (`pause-at-lock-picture`) | On Windows, the dial also does nothing while the lock picture is shown after sleeping, even if Windows does not count that as locked | done |
+| 50 | Clearer page for a function (`clearer-function-page`) | In the settings, the keys of a function are round choices, and the button that ends the page says what it does, with a sentence about when the dial uses the changes | in progress |
+| 51 | Reset to default (`reset-to-default`) | In the settings, a ready-made menu or function can be brought back as odial came with it | in progress |
+| 52 | Telling when the start is off (`tell-when-start-is-off`) | On Windows, the settings say so if odial does not start at sign-in, because the user or an administrator has switched that off | in progress |
 
 ## Windows 11 on the ProArt PX13
 
@@ -63,7 +68,6 @@ Each stage is a change in `openspec/changes`, or in its folder `archive` once it
 
 ## Later
 
-- Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)
 - Required co-activator key for the corner icon
 - X11, GNOME, Sway, Hyprland and Niri
 - Checked layouts for other ASUS models, and I2C access where `hidraw` is missing

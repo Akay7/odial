@@ -58,7 +58,7 @@ async fn the_selection_arrives_however_similar_the_titles_are() {
     for profile in &similar {
         for wanted in [Some(0), Some(3), None] {
             let view = shown(profile, vec![Update::Switch(true), view(wanted, None)]).await;
-            let View::Menu { slices, selected } = view else { panic!("{view:?}") };
+            let View::Menu { slices, selected, .. } = view else { panic!("{view:?}") };
             assert!(slices.len() == 4 || slices.len() == 36);
             assert_eq!(selected, wanted);
         }

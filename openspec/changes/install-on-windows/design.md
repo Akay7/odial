@@ -47,7 +47,7 @@ Only looked at, nothing was changed.
 |---|---|---|
 | Does `AsusDial.exe` still react to the dial without its service? Do both programs come back when it starts, or only at the next sign-in? | What uninstalling says. The README says "sign out and in again" for the second case | Task 4.1 |
 | Does the settings window ask its question when `taskkill` closes it, also if it is minimised? | Decision 5 | Task 3.6 |
-| Under what name do the startup apps show odial, and does Windows ask an administrator before switching it off? | The README | Task 3.8 |
+| Does Windows ask an administrator before switching odial off among the startup apps? It shows it as `odial`, by `odial`, with its icon | The README, and what the settings window says about it (`tell-when-start-is-off`) | Task 3.8 |
 
 ## Goals / Non-Goals
 
@@ -147,9 +147,9 @@ Ending odial by force in the session of another account does no harm. Only one s
 
 `taskkill` and not `Win32_Process.Terminate`, because it has the right to end programs of other users.
 
-**Starting again**, in `CurStepChanged(ssPostInstall)`, after decision 6: `ExecAsOriginalUser` with `--autostart`, without waiting. Only for a first installation or if odial ran before, so that a user who has stopped it is left alone. The other accounts start the new odial at their next sign-in; Setup cannot start programs for them.
+**Starting again**, in `CurStepChanged(ssPostInstall)`, after decision 6: `ExecAsOriginalUser` with `--autostart`, without waiting. Only for a first installation or if odial ran before, so that a user who has stopped it is left alone. If it ran before, with `--session` instead: `--autostart` does nothing if the user has switched the start off, but that is about the next sign-in, and until then odial would be missing after an update. The trial on the laptop has shown this. The other accounts start the new odial at their next sign-in; Setup cannot start programs for them.
 
-After that, Setup looks for up to three seconds whether odial runs and stays for one. A single look could see one that is just about to refuse. If not, the last page says: "odial is not running now. It starts at the next sign-in, unless that is switched off."
+After that, Setup looks for up to three seconds whether odial runs and stays for one. A single look could see one that is just about to refuse. If not, the last page says: "odial is not running now. It starts at the next sign-in, unless that is switched off." It also says so if odial did not run before, because the page tells how to switch the dial on.
 
 Alternative: Setup's own way with the Restart Manager. It cannot end programs of other accounts, does not wait for the question of the settings window, and is not there while uninstalling. Renaming the running files would let other accounts go on with the old odial, but would leave files behind until a restart.
 
@@ -193,6 +193,7 @@ The programs keep their licences: `odial-settings` is under GPL 3 or later on Wi
 | Rights | A local user made for this cannot write into the folder. odial does not run, because Setup was started as administrator there |
 | Programs | As that user: `--version` of all three, `--check`, and `--session`, which keeps running |
 | Update | While that user's odial runs, and with a changed file in the folder: the programs end, the file is replaced, and nothing asks for a restart. With a file that is held open: Setup fails and says so, and the next one repairs it |
+| Update without the start | As the user of the script, for whom Setup starts odial: with the start switched off, odial runs again after an update if it ran before, and the start is still off. If it was stopped, it stays so |
 | Dial of ASUS | Stand-in services with the same names, from a few lines of C# that Windows PowerShell can compile. Without being asked, with `/MERGETASKS=asusdial`, with `!asusdial`, after two updates, with `ASUSDialService` changed by somebody else, and with it removed. `AsusDialPadService` is never changed |
 | Uninstalling | While odial runs: folder, shortcut, keys and notes are gone within ten seconds; the start types are back and the services run; the user's configuration is still there |
 

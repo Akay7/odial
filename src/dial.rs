@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{Action, Function, Layout, Profile, Settings};
+use crate::config::{Action, Function, Layout, Modifier, Profile, Settings};
 use crate::touch::{Point, Touch};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,9 +34,13 @@ pub enum Feedback {
         selected: Option<usize>,
         active: Option<usize>,
     },
-    /// The dial is on, but closed or hidden on the screen. A `View` opens it.
+    /// A function of `Profile::quick` is in use, because its key is held. The next `View` or
+    /// `Closed` is what was there before.
+    Quick(usize),
+    /// The dial is on, but closed or hidden on the screen. A `View` or `Quick` opens it.
     Closed,
     Press(bool),
+    /// The number counts in what the last `View` or `Quick` was about.
     Step {
         function: usize,
         direction: Direction,
@@ -74,10 +78,13 @@ enum Contact {
     Button {
         since: Instant,
     },
-    /// Turning, with the degrees collected towards the next step.
+    /// Turning, with the degrees collected towards the next step. Once a held key was used,
+    /// nothing else happens without one: the user would not expect the rest of the way to select
+    /// something, or to turn another function.
     Ring {
         last: Point,
         collected: f64,
+        used_key: bool,
     },
     /// Not, or no longer, operating the dial.
     Ignored,
@@ -109,6 +116,13 @@ pub struct Dial {
     selected_before: Option<usize>,
     /// The function opened from the menu.
     opened: Option<usize>,
+    /// The key that the user holds.
+    key: Option<Modifier>,
+    /// The function of `Profile::quick` that is in use, and on the screen. Everything above stays
+    /// as it was before, also `shown`.
+    quick: Option<usize>,
+    /// The same before the current touch.
+    quick_before: Option<usize>,
 }
 
 impl Dial {
@@ -135,6 +149,9 @@ impl Dial {
             selected: None,
             selected_before: None,
             opened: None,
+            key: None,
+            quick: None,
+            quick_before: None,
         }
     }
 
@@ -152,6 +169,34 @@ impl Dial {
             Touch::Cancel => self.end(false, &mut effects),
         }
         effects
+    }
+
+    /// The key that the user holds from now on, if it is a single one. It is only used with a
+    /// finger on the ring, because people also hold Shift while they type.
+    pub fn hold_key(&mut self, key: Option<Modifier>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.key = key;
+        let wanted = self.function_for_key();
+        if let Contact::Ring { last, .. } = self.contact
+            && wanted.is_some()
+        {
+            self.turn(last, &mut effects);
+        }
+        if self.quick != wanted {
+            self.leave_quick(&mut effects);
+        }
+        effects
+    }
+
+    /// Whether `hold_key` makes a difference before a touch.
+    pub fn uses_keys(&self) -> bool {
+        self.on && !self.profile.quick.is_empty()
+    }
+
+    /// Whether it makes one without a touch.
+    pub fn waits_for_keys(&self) -> bool {
+        let is_turning = matches!(self.contact, Contact::Ring { .. });
+        self.uses_keys() && (is_turning || self.quick.is_some())
     }
 
     /// Does what is due by now. Call it at `deadline()`.
@@ -198,7 +243,7 @@ impl Dial {
     }
 
     fn hide_deadline(&self) -> Option<Instant> {
-        let is_unused = self.shown && !self.pointer_held;
+        let is_unused = self.is_visible() && !self.pointer_held;
         if is_unused { Some(self.last_use? + self.settings.hide_after?) } else { None }
     }
 
@@ -214,7 +259,9 @@ impl Dial {
         if let Contact::Ring { .. } = self.contact {
             self.contact = Contact::Ignored;
         }
-        if self.shown {
+        let was_visible = self.is_visible();
+        self.quick = None;
+        if was_visible {
             effects.push(self.view());
         }
         effects
@@ -298,6 +345,7 @@ impl Dial {
     fn switch_off(&mut self, effects: &mut Vec<Effect>) {
         self.on = false;
         self.shown = false;
+        self.quick = None;
         self.leave_menu();
         self.release_pointer(effects);
         effects.push(Effect::Switch(false));
@@ -339,8 +387,17 @@ impl Dial {
         if self.opened.is_none() {
             self.leave_menu();
         }
-        if std::mem::take(&mut self.shown) {
-            effects.push(Effect::Feedback(Feedback::Closed));
+        if self.is_visible() {
+            self.shown = false;
+            self.quick = None;
+            effects.push(self.view());
+        }
+    }
+
+    /// Goes back to what was there before the key was used.
+    fn leave_quick(&mut self, effects: &mut Vec<Effect>) {
+        if self.quick.take().is_some() {
+            effects.push(self.view());
         }
     }
 
@@ -353,6 +410,7 @@ impl Dial {
     fn start(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         self.selected_before = self.selected;
         self.shown_before = self.shown;
+        self.quick_before = self.quick;
         self.contact = if self.on_icon(point) {
             if self.is_switched_elsewhere {
                 Contact::Ignored
@@ -363,10 +421,12 @@ impl Dial {
             self.pointer_held = true;
             effects.push(Effect::HoldPointer(true));
             if self.radius(point) < self.button_radius() {
+                // The centre is not for turning, so it is about what was there before.
+                self.leave_quick(effects);
                 self.show_press(true, effects);
                 Contact::Button { since: now }
             } else {
-                Contact::Ring { last: point, collected: 0.0 }
+                Contact::Ring { last: point, collected: 0.0, used_key: false }
             }
         } else {
             Contact::Ignored
@@ -379,7 +439,7 @@ impl Dial {
             Contact::Swipe { .. } => self.swipe(point, now, effects),
             Contact::Button { .. } if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
                 self.show_press(false, effects);
-                self.contact = Contact::Ring { last: point, collected: 0.0 };
+                self.contact = Contact::Ring { last: point, collected: 0.0, used_key: false };
             }
             _ => {}
         }
@@ -417,14 +477,23 @@ impl Dial {
             if lifted {
                 self.press(effects);
             }
-        } else if !lifted && self.shown && !self.shown_before {
-            self.hide(effects);
-        } else if !lifted && self.selected != self.selected_before {
-            self.selected = self.selected_before;
-            effects.push(self.view());
+        } else if !lifted {
+            self.take_back(effects);
         }
         self.contact = Contact::None;
         self.release_pointer(effects);
+    }
+
+    /// Another finger has joined, so the touch of the ring was not for the dial.
+    fn take_back(&mut self, effects: &mut Vec<Effect>) {
+        // A function for a key that was there before the touch stays.
+        let was_new = self.quick != self.quick_before && self.quick.take().is_some();
+        if self.shown && !self.shown_before {
+            self.hide(effects);
+        } else if was_new || self.selected != self.selected_before {
+            self.selected = self.selected_before;
+            effects.push(self.view());
+        }
     }
 
     /// Goes one step: opens the dial, opens or runs what is selected in the menu, or goes back.
@@ -470,26 +539,38 @@ impl Dial {
 
     /// Follows the finger on the ring: picks from the menu or collects rotation.
     fn turn(&mut self, point: Point, effects: &mut Vec<Effect>) {
-        let Contact::Ring { last, mut collected } = self.contact else { return };
+        let Contact::Ring { last, mut collected, mut used_key } = self.contact else { return };
         let centre = self.button_radius() * TURN_MARGIN;
-        match self.active() {
-            None if self.radius(point) >= centre => {
+        // Passing the centre swings the angle around without any turning.
+        let is_turning = self.closest_radius(last, point) >= centre;
+        let way = shortest_turn(self.angle(last), self.angle(point));
+        match (self.function_for_key(), self.active()) {
+            (Some(index), _) if is_turning => {
+                used_key = true;
+                if self.quick.replace(index) != Some(index) {
+                    // What was collected is for another function.
+                    collected = 0.0;
+                    effects.push(self.view());
+                }
+                collected += way;
+                self.run_steps(&self.profile.quick[index], index, &mut collected, effects);
+            }
+            (None, None) if !used_key && self.radius(point) >= centre => {
                 let changed = self.select(self.angle(point));
                 if !std::mem::replace(&mut self.shown, true) || changed {
                     effects.push(self.view());
                 }
             }
-            // Passing the centre swings the angle around without any turning.
-            Some(index) if self.closest_radius(last, point) >= centre => {
+            (None, Some(index)) if !used_key && is_turning => {
                 if !std::mem::replace(&mut self.shown, true) {
                     effects.push(self.view());
                 }
-                collected += shortest_turn(self.angle(last), self.angle(point));
-                self.run_steps(index, &mut collected, effects);
+                collected += way;
+                self.run_steps(&self.functions()[index], index, &mut collected, effects);
             }
             _ => {}
         }
-        self.contact = Contact::Ring { last: point, collected };
+        self.contact = Contact::Ring { last: point, collected, used_key };
     }
 
     /// Tells whether the selection has changed.
@@ -501,8 +582,14 @@ impl Dial {
         std::mem::replace(&mut self.selected, selected) != selected
     }
 
-    fn run_steps(&self, index: usize, collected: &mut f64, effects: &mut Vec<Effect>) {
-        let function = &self.functions()[index];
+    /// `index` is the number of the function for the display.
+    fn run_steps(
+        &self,
+        function: &Function,
+        index: usize,
+        collected: &mut f64,
+        effects: &mut Vec<Effect>,
+    ) {
         let threshold = function.threshold.unwrap_or(self.settings.threshold);
         while collected.abs() >= threshold {
             let (direction, action) = if *collected > 0.0 {
@@ -518,12 +605,24 @@ impl Dial {
         }
     }
 
+    /// What is on the screen now.
     fn view(&self) -> Effect {
-        Effect::Feedback(Feedback::View {
-            group: self.group,
-            selected: self.selected,
-            active: self.active(),
+        Effect::Feedback(match self.quick {
+            Some(index) => Feedback::Quick(index),
+            None if !self.shown => Feedback::Closed,
+            None => {
+                Feedback::View { group: self.group, selected: self.selected, active: self.active() }
+            }
         })
+    }
+
+    fn is_visible(&self) -> bool {
+        self.shown || self.quick.is_some()
+    }
+
+    /// The one that turning would use now, by its place in `Profile::quick`.
+    fn function_for_key(&self) -> Option<usize> {
+        self.profile.function_for(self.key?)
     }
 
     /// Those of the current menu.

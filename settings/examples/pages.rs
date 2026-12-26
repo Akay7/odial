@@ -18,11 +18,12 @@ use iced_test::core::theme::Base;
 use iced_test::futures::futures::executor::block_on;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
+use odial::config::Modifier;
 use odial::scheme::{Contrast, Scheme, Windows};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::Menu;
-use odial_settings::window::{ActionKind, Message, Slot, Window};
+use odial_settings::window::{ActionKind, Message, Slot, Start, Window};
 
 /// As the window opens.
 const SIZE: Size = Size::new(860.0, 620.0);
@@ -38,6 +39,7 @@ counterclockwise = { scroll = 1 }
 title = "Switch tab"
 clockwise = { keys = ["KEY_LEFTCTRL", "KEY_PAGEDOWN"] }
 counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_PAGEUP"] }
+modifier = "shift"
 [[app.function]]
 title = "Programs"
 [[app.function.function]]
@@ -53,6 +55,10 @@ title = "Zoom"
 clockwise = { keys = ["KEY_LEFTCTRL", "KEY_KPPLUS"] }
 counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_KPMINUS"] }
 "#;
+
+/// Too long for one line in the list.
+const LONG: &str =
+    "Switch to the tab beside the one that is open, or to the first one after the last";
 
 /// Like the one that `windows::asus` has.
 const IN_THE_WAY: &str = "odial does not react, because the dial of ASUS is on. To use odial, open \
@@ -159,9 +165,33 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
                 Message::ActionKind(Slot::Press, ActionKind::Command),
             ],
         ),
+        // Krita has no key yet.
+        ("menu-tip", vec![Message::Choose(Menu::App(1))]),
+        ("key-none", vec![app(), Message::Change(0)]),
+        ("key-chosen", vec![app(), Message::Change(0), Message::Modifier(Some(Modifier::Ctrl))]),
+        (
+            "key-chosen-long",
+            vec![
+                app(),
+                Message::Change(1),
+                Message::Title(LONG.into()),
+                Message::Modifier(Some(Modifier::Alt)),
+            ],
+        ),
+        ("key-in-use", vec![app(), Message::Change(0), Message::Modifier(Some(Modifier::Shift))]),
+        ("key-title", vec![app(), Message::Change(1), Message::Title(LONG.into()), Message::Done]),
+        ("menu-reset", vec![Message::PickPreset(3)]),
+        ("function-reset", vec![Message::Change(1), Message::Modifier(Some(Modifier::Ctrl))]),
         ("name", vec![app(), Message::AddGroup]),
         ("dial", vec![Message::OpenScreen]),
         ("dial-off", vec![Message::OpenScreen, Message::ShowDial(false)]),
+        ("start-off-menu", vec![Message::StartsAtSignIn(Some(Start::Off))]),
+        ("start-on", vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::On))]),
+        ("start-off", vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::Off))]),
+        (
+            "start-off-for-all",
+            vec![Message::OpenScreen, Message::StartsAtSignIn(Some(Start::OffForAll))],
+        ),
         ("dial-wrong-time", vec![Message::OpenScreen, Message::Seconds("soon".into())]),
         ("search", vec![Message::AddApp]),
         ("search-added", vec![Message::AddApp, Message::PickApp(0), Message::Search("e".into())]),

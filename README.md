@@ -113,6 +113,8 @@ With a single function that can be turned there is no menu: turning uses it righ
 
 A function can also be a group, such as "Programs" with several programs to start. Press the centre on it to see its functions, and use them in the same way. With nothing highlighted in the group, the centre goes back to the main menu.
 
+With a key, a function is there without the menu: hold Shift and turn for the volume, for example. You [choose the keys](#turning-with-a-key-held) yourself.
+
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open and not minimised, the dial stays.
 
 Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure). Up to version 0.4 that happened after two minutes, so a file that you have copied from there can still have `idle_timeout = 120`; delete that line if the dial should stay on. The old settings `swipe` and `activation_time` have no effect any more.
@@ -120,6 +122,8 @@ Do step 1 again to switch the dial off. To let it also switch off by itself when
 ## Configure
 
 Click on the dial on the screen, hold its centre on the touchpad for a second, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then ask whether to add it. This also works while the game has the mouse. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
+
+**Reset to default** brings back the menu that odial came with, for all other apps and for each app with a ready-made menu. What you added there is gone then. On the page of a ready-made function, such as Volume, the same button only resets this function, with its key. Without a default there is no such button. As with every change to a menu, nothing is final before **Save**.
 
 The window opens on the menu of the app that you used last. While you work in it, the dial has the menu that you have chosen there, with every change before you save it, so you can try it. If you change to another app, the dial has the menu for that one, also with your changes. A dot marks the apps whose menu is not saved, and the window names them beside **Save**. **Save** keeps the changes; if you close the window without saving, the dial goes back to the saved menus. A new group is on the dial as soon as it has a function.
 
@@ -169,9 +173,36 @@ odial --check && systemctl --user reload odial odial-display
 
 The dial stays on, and a changed menu starts at its beginning. If the file has a mistake, odial goes on with the old configuration, and `journalctl --user -u odial` names the problem. A setting that this version does not know, such as one of a later version or a misspelled one, is skipped; the log and the settings window name it. If odial has already ended because of a mistake, correct it and use `restart` instead of `reload`. The dial on the screen gets a new style at once, but a new `position` or `margin` counts from the next time it appears.
 
+### Turning with a key held
+
+A function that can be turned can have one of the keys Shift, Ctrl and Alt. Hold the key and turn, and the dial uses that function at once, whatever it shows. Let the key go, and what was there before is back. The function also stays in the menu. No function has a key until you choose one, in the settings under **With a key held** or in the file:
+
+```toml
+[[default.function]]
+title = "Volume"
+clockwise = { keys = ["KEY_VOLUMEUP"] }
+counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
+modifier = "shift"  # or "ctrl" or "alt"
+```
+
+You need not remember the keys. When the menu opens, the centre of the dial on the screen lists them: "Hold and turn", and for example Volume with the key Shift. If you go to a function in the menu that has a key, the centre says "or hold" and which one.
+
+A key in the menu for all other apps also works in apps with a menu of their own, unless a function there has the same key. While you hold two of the keys, the dial works as without them, and AltGr does not count.
+
+The app gets the held key together with what the dial does, as with a real wheel or keyboard. So the key has to fit:
+
+- **Scrolling:** any key, but most apps scroll sideways with Shift and zoom with Ctrl.
+- **Shortcuts:** a key that belongs to the shortcut, such as Ctrl for Ctrl + Z. With Shift, the app would get Ctrl + Shift + Z.
+- **Volume and brightness:** on KDE Plasma only Shift, which makes steps of 1 %. Plasma does nothing if Ctrl or Alt is held with these keys. On Windows, any key.
+- **Commands:** any key. On KDE Plasma, `clockwise = { command = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" }` makes the volume 5 % louder, whatever is held.
+
+Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is released.
+
+On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, the dial names no keys, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
+
 ## On-screen dial
 
-`odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
+`odial-display` shows the menu, the open function and its value while the dial is open, and which keys you can [hold to use a function at once](#turning-with-a-key-held). It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
 It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick. The same is true if you switch the picture off in the settings.
 
@@ -233,7 +264,7 @@ Get-Item odial-*-setup.exe | ForEach-Object { (Get-FileHash $_).Hash -eq (-split
 
 If a virus scanner complains about odial, please [report it](https://github.com/Akay7/odial/issues).
 
-**To update**, open the Setup of the new version. It ends odial, replaces it and starts it again. If the settings window has changes that are not saved, you are asked first. Other accounts that are signed in get the new odial at their next sign-in.
+**To update**, open the Setup of the new version. It ends odial, replaces it and starts it again. If the settings window has changes that are not saved, you are asked first. Other accounts that are signed in get the new odial at their next sign-in, unless they have switched that off.
 
 ### Accounts and the start on Windows
 
@@ -245,7 +276,8 @@ If a virus scanner complains about odial, please [report it](https://github.com/
   .\odial --autostart off
   ```
 
-- An administrator can switch it off for all accounts, in the settings of Windows under **Apps**, **Startup**.
+- An administrator can switch it off for all accounts under **Startup Apps**. Search for that in the Start menu, or open **Apps**, **Startup** in the settings of Windows.
+- **Dial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. If it is switched off for all accounts, a button there opens **Startup Apps**. Switching it on in **Dial settings** also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
 - `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **Dial settings**:
 
   ```powershell

@@ -56,3 +56,9 @@ fn every_function_has_an_icon_that_the_display_finds() {
         }
     }
 }
+
+/// So adding one never leads to a key twice in a menu, which odial would refuse.
+#[test]
+fn no_function_has_a_key() {
+    assert!(presets::all().iter().all(|function| function.modifier.is_none()));
+}

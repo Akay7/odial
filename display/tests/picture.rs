@@ -37,7 +37,7 @@ fn menu(slices: &[(Option<&str>, Option<&str>)], selected: Option<usize>) -> Vie
         title: title.map(Into::into),
         icon: icon.map(Into::into),
     };
-    View::Menu { slices: slices.iter().map(slice).collect(), selected }
+    View::Menu { slices: slices.iter().map(slice).collect(), selected, keys: Vec::new(), key: None }
 }
 
 fn function(title: &str, value: Option<&str>) -> View {

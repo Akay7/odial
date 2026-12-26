@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, trace};
 
-use crate::config::{Function, Profile};
+use crate::config::{Function, Modifier, Profile};
 use crate::dial::Feedback;
 use crate::platform::link::ToDisplay;
 use crate::platform::output;
@@ -40,6 +40,8 @@ pub enum Update {
     Front {
         is_settings: bool,
     },
+    /// Whether the desktop tells which keys are held. Otherwise no function has one on the screen.
+    KeysTold(bool),
     Feedback(Feedback),
 }
 
@@ -58,7 +60,9 @@ pub async fn feed(
         group: None,
         selected: None,
         active: None,
+        quick: None,
         other_active: None,
+        are_keys_told: false,
         value: None,
     };
     while let Some(update) = updates.recv().await {
@@ -105,8 +109,11 @@ struct Screen {
     group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
+    /// The function for a held key, which is shown instead of what the three above say.
+    quick: Option<usize>,
     /// Whether another window than the settings is active, if the desktop tells it.
     other_active: Option<bool>,
+    are_keys_told: bool,
     /// What the open function's command has printed, until something may have changed it.
     value: Option<Option<String>>,
 }
@@ -119,6 +126,7 @@ impl Screen {
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
+                self.quick = None;
                 self.group = None;
                 self.selected = None;
                 self.active = None;
@@ -128,17 +136,31 @@ impl Screen {
                 self.open = false;
             }
             Update::MenuSlices(slices) => self.menu_slices = slices,
+            Update::KeysTold(are_told) => self.are_keys_told = are_told,
             Update::Front { is_settings } => self.other_active = Some(!is_settings),
             Update::Feedback(Feedback::View { group, selected, active }) => {
                 self.group = group;
                 self.open = true;
                 self.selected = selected;
                 self.active = active;
+                self.quick = None;
+            }
+            Update::Feedback(Feedback::Quick(index)) => {
+                self.open = true;
+                self.quick = Some(index);
             }
             Update::Feedback(Feedback::Press(pressed)) => self.pressed = pressed,
             Update::Feedback(Feedback::Closed) => self.open = false,
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
+        }
+    }
+
+    /// The function that turning uses.
+    fn function<'p>(&self, profile: &'p Profile) -> Option<&'p Function> {
+        match self.quick {
+            Some(index) => profile.quick.get(index),
+            None => profile.menu(self.group).get(self.active?),
         }
     }
 
@@ -148,8 +170,7 @@ impl Screen {
         let Some(profile) = self.profile.as_ref().filter(is_shown) else {
             return false;
         };
-        let function = self.active.and_then(|index| profile.menu(self.group).get(index));
-        let command = function.and_then(|function| function.value.as_ref());
+        let command = self.function(profile).and_then(|function| function.value.as_ref());
         !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
@@ -167,13 +188,13 @@ impl Screen {
 
     async fn picture(&mut self, profile: &Profile) -> Value {
         let functions = profile.menu(self.group);
-        let function = |index: Option<usize>| index.and_then(|index| functions.get(index));
-        let title = |function: Option<&Function>| function.map(|function| function.title.clone());
+        let used = self.function(profile);
         if self.pressed {
-            let title = title(function(self.active.or(self.selected)));
+            let pressed = used.or_else(|| functions.get(self.selected?));
+            let title = pressed.map(|function| &function.title);
             return json!({"enabled": true, "input": "center", "value": 1, "title": title});
         }
-        if let Some(function) = function(self.active) {
+        if let Some(function) = used {
             // The settings wait behind the dial for this message, so it must not take long.
             let value = match (&function.value, self.value.take()) {
                 (_, Some(value)) => value,
@@ -184,18 +205,47 @@ impl Screen {
             let is_quick = function.value.as_deref().is_some_and(output::is_quick);
             self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
+            // Its key is not named: whoever has opened it does not need that, or holds it already.
             return json!({"enabled": true, "title": title, "value": value, "unit": unit});
         }
         let padded = |text: fn(&Function) -> Option<&String>| -> Vec<_> {
             let slices = functions.len().max(self.menu_slices);
             functions.iter().map(text).chain(std::iter::repeat(None)).take(slices).collect()
         };
-        json!({
+        let mut message = json!({
             "enabled": true,
             "titles": padded(|function| Some(&function.title)),
             "icons": padded(|function| function.icon.as_ref()),
             "selected": self.selected,
-        })
+        });
+        match self.selected.and_then(|index| functions.get(index)) {
+            Some(function) => {
+                if let Some(key) = self.key_of(function) {
+                    message["key"] = key.into();
+                }
+            }
+            None => {
+                let keys = self.keys_of(profile);
+                if !keys.is_empty() {
+                    message["keys"] = json!(keys);
+                }
+            }
+        }
+        message
+    }
+
+    /// What is printed on the key of a function, if it has one that works.
+    fn key_of(&self, function: &Function) -> Option<&'static str> {
+        function.modifier.filter(|_| self.are_keys_told).map(Modifier::label)
+    }
+
+    /// The keys that work with this profile, each with the title of its function.
+    fn keys_of<'p>(&self, profile: &'p Profile) -> Vec<(&'static str, &'p str)> {
+        let find = |key| {
+            let function = &profile.quick[profile.function_for(key)?];
+            Some((self.key_of(function)?, function.title.as_str()))
+        };
+        Modifier::ALL.into_iter().filter_map(find).collect()
     }
 }
 
@@ -216,7 +266,7 @@ fn encode(mut message: Value) -> Vec<u8> {
     encoded.into_bytes()
 }
 
-/// Cuts every text in the message to `length` characters.
+/// Cuts every text in the message to `length` characters, which is more than the name of a key has.
 fn shorten(value: &mut Value, length: usize) {
     match value {
         Value::String(text) => *text = text.chars().take(length).collect(),

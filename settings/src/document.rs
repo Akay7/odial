@@ -2,11 +2,16 @@
 
 use std::mem;
 
-use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, Window, fits};
+use odial::config::{
+    self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Modifier, Size, Style, Window, fits,
+};
 use odial::preview::Draft;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+use toml_edit::{
+    Array, ArrayOfTables, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value,
+};
 
 use crate::applications::bare;
+use crate::{layouts, presets};
 
 /// Whose functions: an application of the file, by its place, or all others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +62,17 @@ pub struct Function {
     pub press: Option<Action>,
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// `None` also for one that only a later version knows. That stays in the file.
+    pub modifier: Option<Modifier>,
     /// Its own functions, if it is a group.
     pub functions: Option<Vec<Function>>,
+}
+
+impl Function {
+    /// Whether it does something when the ring is turned.
+    pub fn turns(&self) -> bool {
+        self.clockwise.is_some() || self.counterclockwise.is_some()
+    }
 }
 
 /// What an application is recognised by.
@@ -390,6 +404,70 @@ impl Document {
         }
     }
 
+    /// What the menu has at first. Empty if odial brings nothing for it.
+    pub fn default_functions(&self, menu: Menu) -> Vec<Function> {
+        match menu {
+            Menu::Normal => tables(&built_in_functions()).into_iter().map(read_function).collect(),
+            Menu::App(index) => {
+                let app = self.apps().into_iter().nth(index);
+                // One that is only for some windows of a program is not its usual menu.
+                let app = app.filter(|app| app.titles.is_empty()).unwrap_or_default();
+                let name = |pattern: &String| {
+                    let pattern = pattern.trim();
+                    pattern.strip_prefix('=').unwrap_or(pattern).to_owned()
+                };
+                layouts::for_program(&app.patterns.iter().map(name).collect::<Vec<_>>())
+            }
+            Menu::Group { .. } => Vec::new(),
+        }
+    }
+
+    /// The ready-made function with this title: as the menu has it at first, or else as it is in
+    /// the list.
+    pub fn default_function(&self, menu: Menu, title: &str) -> Option<Function> {
+        let own = self.default_functions(menu.outer());
+        own.into_iter().chain(presets::all()).find(|function| function.title == title)
+    }
+
+    /// Gives the menu the functions that it has at first, if there are any.
+    pub fn reset(&mut self, menu: Menu) {
+        let functions = self.default_functions(menu);
+        if functions.is_empty() || functions == self.functions(menu) {
+            return;
+        }
+        let note = self.note_above(menu);
+        let tables = self.functions_mut(menu);
+        tables.clear();
+        if menu == Menu::Normal {
+            // With the comments, as when the user changes this menu for the first time.
+            let mut built_in = built_in_functions();
+            tables.extend(std::mem::take(as_tables(&mut built_in)));
+        } else {
+            tables.extend(functions.iter().map(new_table));
+        }
+        if let Some(first) = tables.get_mut(0).filter(|_| !note.is_empty()) {
+            let own = first.decor().prefix().and_then(RawString::as_str).unwrap_or_default();
+            let prefix = format!("{}\n\n{}", note.trim_end(), own.trim_start());
+            first.decor_mut().set_prefix(prefix);
+        }
+        self.number();
+    }
+
+    /// The comments above the first function of the menu that are not about this function: those
+    /// with an empty line below them, and all at the top of the file.
+    fn note_above(&self, menu: Menu) -> String {
+        let Some(Item::ArrayOfTables(functions)) = self.function_list(menu) else {
+            return String::new();
+        };
+        let prefix = functions.get(0).and_then(|first| first.decor().prefix()?.as_str());
+        // It is written like that, also for a file with the line ends of Windows.
+        let prefix = prefix.unwrap_or_default().replace("\r\n", "\n");
+        let is_top = self.toml.to_string().replace("\r\n", "\n").starts_with(&prefix);
+        let end = if is_top { prefix.len() } else { end_of_last_empty_line(&prefix) };
+        let note = &prefix[..end];
+        if note.trim().is_empty() { String::new() } else { note.to_owned() }
+    }
+
     /// Whether there is such a menu, and not for example a function at the place of a group.
     pub fn is_menu(&self, menu: Menu) -> bool {
         match menu {
@@ -569,6 +647,33 @@ impl Document {
         apps.filter(|(index, _)| self.is_drafted(*index)).map(|(_, app)| app).collect()
     }
 
+    /// Which other function in the menu and its groups has the key, with the title of its group
+    /// if it is in one. odial refuses a key twice there. `index` is the place of the function that
+    /// wants it, or `None` for a new one.
+    pub fn other_with_key(
+        &self,
+        menu: Menu,
+        index: Option<usize>,
+        key: Modifier,
+    ) -> Option<(Option<String>, String)> {
+        let outer = menu.outer();
+        let is_other = |function: &Function, its_menu, place| {
+            function.modifier == Some(key) && (its_menu, Some(place)) != (menu, index)
+        };
+        for (place, function) in self.functions(outer).into_iter().enumerate() {
+            if is_other(&function, outer, place) {
+                return Some((None, function.title));
+            }
+            let group = outer.group(place);
+            for (place, inner) in function.functions.into_iter().flatten().enumerate() {
+                if is_other(&inner, group, place) {
+                    return Some((Some(function.title), inner.title));
+                }
+            }
+        }
+        None
+    }
+
     /// The functions as `[[...]]` tables, written out if the menu does not have any yet.
     fn functions_mut(&mut self, menu: Menu) -> &mut ArrayOfTables {
         let (_, is_converted) = self.function_tables(menu);
@@ -663,6 +768,18 @@ fn set_value(table: &mut dyn TableLike, key: &str, mut value: Value) {
     }
 }
 
+fn end_of_last_empty_line(text: &str) -> usize {
+    let mut place = 0;
+    let mut end = 0;
+    for line in text.split_inclusive('\n') {
+        place += line.len();
+        if line.trim().is_empty() {
+            end = place;
+        }
+    }
+    end
+}
+
 fn built_in_functions() -> Item {
     let built_in: DocumentMut =
         DEFAULT_CONFIG.parse().expect("the built-in configuration is valid");
@@ -709,6 +826,9 @@ fn read_function(table: &dyn TableLike) -> Function {
         press: action("press"),
         value: text("value"),
         unit: text("unit"),
+        modifier: Modifier::ALL
+            .into_iter()
+            .find(|key| table.get("modifier").and_then(Item::as_str) == Some(key.name())),
         functions: table
             .get("function")
             .map(|functions| tables(functions).into_iter().map(read_function).collect()),
@@ -798,12 +918,15 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     set("icon", old.icon != new.icon, text(&new.icon));
     set("threshold", old.threshold != new.threshold, new.threshold.map(number));
     // One that is not known here, of the kind that the function had before.
-    let turns =
-        |function: &Function| function.clockwise.is_some() || function.counterclockwise.is_some();
-    set("press", !turns(old) && turns(new) && new.press.is_none(), None);
-    let is_for_pressing = old.press.is_none() && new.press.is_some() && !turns(new);
+    set("press", !old.turns() && new.turns() && new.press.is_none(), None);
+    let is_for_pressing = old.press.is_none() && new.press.is_some() && !new.turns();
     set("clockwise", is_for_pressing, None);
     set("counterclockwise", is_for_pressing, None);
     set("value", old.value != new.value, text(&new.value));
     set("unit", old.unit != new.unit, text(&new.unit));
+    // odial refuses one without the turning, so then also one that is not known here goes.
+    let key = new.modifier.filter(|_| new.turns());
+    let is_changed =
+        if new.turns() { old.modifier != new.modifier } else { old.turns() || is_for_pressing };
+    set("modifier", is_changed, key.map(|key| key.name().into()));
 }

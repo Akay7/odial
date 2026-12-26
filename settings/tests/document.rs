@@ -1,6 +1,8 @@
-use odial::config::{Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Size, Style, Window};
+use odial::config::{
+    Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Modifier, Size, Style, Window,
+};
 use odial_settings::document::{Action, App, Document, Function, Menu};
-use odial_settings::presets;
+use odial_settings::{layouts, presets};
 
 const FILE: &str = r#"# My dial
 [settings]
@@ -847,4 +849,303 @@ fn titles_that_the_file_already_has_twice_do_not_keep_anyone_from_saving() {
     let mut document = Document::parse(&file).unwrap();
     document.add_function(Menu::Normal, &function("A"));
     assert!(document.text().unwrap_err().contains("`A`"));
+}
+
+// Keys
+
+const KATE: Menu = Menu::App(0);
+
+/// The function at this place, with this key.
+fn with_key(document: &Document, menu: Menu, index: usize, key: Option<Modifier>) -> Function {
+    Function { modifier: key, ..document.functions(menu).remove(index) }
+}
+
+fn set_key(document: &mut Document, menu: Menu, index: usize, key: Option<Modifier>) {
+    let function = with_key(document, menu, index, key);
+    document.set_function(menu, index, &function);
+}
+
+/// The functions that odial uses for held keys, from the saved text and for a window.
+fn quick(document: &Document, class: &str) -> Vec<(String, Modifier)> {
+    let config = Config::parse(&document.text().unwrap()).unwrap();
+    let quick = &config.profile_for(&window(class)).quick;
+    quick.iter().map(|function| (function.title.clone(), function.modifier.unwrap())).collect()
+}
+
+#[test]
+fn a_key_changes_only_its_own_line() {
+    let mut document = Document::parse(FILE).unwrap();
+    assert_eq!(document.functions(KATE)[0].modifier, None);
+    for (key, line) in [
+        (Modifier::Shift, "modifier = \"shift\"\n"),
+        (Modifier::Ctrl, "modifier = \"ctrl\"\n"),
+        (Modifier::Alt, "modifier = \"alt\"\n"),
+    ] {
+        set_key(&mut document, KATE, 0, Some(key));
+        assert_eq!(document.functions(KATE)[0].modifier, Some(key));
+        let last = "value = \"echo 1\"\n";
+        assert_eq!(document.text().unwrap(), FILE.replace(last, &format!("{last}{line}")));
+        assert_eq!(quick(&document, "kate"), [("Undo".into(), key)]);
+        assert_eq!(document.unsaved_functions(KATE), [true, false]);
+    }
+    let text = document.text().unwrap();
+    document.mark_saved(&text);
+    set_key(&mut document, KATE, 0, None);
+    assert_eq!(document.text().unwrap(), FILE);
+
+    // A comment beside it stays, and so does its place.
+    let file = FILE.replace("threshold = 60 # slow\n", "modifier = \"shift\" # quick\n");
+    let mut document = Document::parse(&file).unwrap();
+    assert_eq!(document.functions(KATE)[0].modifier, Some(Modifier::Shift));
+    set_key(&mut document, KATE, 0, Some(Modifier::Alt));
+    assert_eq!(document.text().unwrap(), file.replace("\"shift\"", "\"alt\""));
+}
+
+#[test]
+fn a_key_is_written_into_every_kind_of_menu() {
+    let mut document = Document::parse("").unwrap();
+    set_key(&mut document, Menu::Normal, 1, Some(Modifier::Shift));
+    assert_eq!(quick(&document, "any"), [("Volume".into(), Modifier::Shift)]);
+    assert_eq!(saved(&document, "any"), ["Scroll", "Volume", "Brightness"]);
+
+    let mut document = Document::parse(GROUPS).unwrap();
+    set_key(&mut document, PROGRAMS, 1, Some(Modifier::Ctrl));
+    assert_eq!(quick(&document, "kate"), [("Level".into(), Modifier::Ctrl)]);
+    set_key(&mut document, PROGRAMS, 1, None);
+    assert_eq!(document.text().unwrap(), GROUPS);
+
+    let list = "[default]\nfunction = [{ title = \"C\", clockwise = { scroll = 3 } }]\n";
+    let mut document = Document::parse(list).unwrap();
+    set_key(&mut document, Menu::Normal, 0, Some(Modifier::Alt));
+    assert_eq!(quick(&document, "any"), [("C".into(), Modifier::Alt)]);
+
+    let mut document = Document::parse(FILE).unwrap();
+    let new = Function {
+        title: "New".into(),
+        clockwise: Some(Action::Scroll(1)),
+        modifier: Some(Modifier::Shift),
+        ..Default::default()
+    };
+    document.add_function(KATE, &new);
+    assert_eq!(document.functions(KATE)[2], new);
+    assert_eq!(quick(&document, "kate"), [("New".into(), Modifier::Shift)]);
+}
+
+#[test]
+fn a_key_of_a_later_version_stays_until_another_is_chosen() {
+    let file = FILE.replace("value = \"echo 1\"\n", "modifier = \"hyper\" # new\n");
+    let mut document = Document::parse(&file).unwrap();
+    assert_eq!(document.ignored().len(), 1);
+    assert_eq!(document.functions(KATE)[0].modifier, None);
+    // It looks like none, so choosing that changes nothing.
+    set_key(&mut document, KATE, 0, None);
+    assert!(!document.is_changed());
+    let renamed = Function { title: "Back".into(), ..document.functions(KATE).remove(0) };
+    document.set_function(KATE, 0, &renamed);
+    let expected = file.replace("\"Undo\"", "\"Back\"");
+    assert_eq!(document.text().unwrap(), expected);
+    set_key(&mut document, KATE, 0, Some(Modifier::Shift));
+    assert_eq!(document.text().unwrap(), expected.replace("\"hyper\"", "\"shift\""));
+}
+
+#[test]
+fn a_function_that_no_longer_turns_loses_its_key() {
+    let pressed = |document: &Document, index| Function {
+        clockwise: None,
+        counterclockwise: None,
+        press: Some(Action::Scroll(1)),
+        ..with_key(document, KATE, index, Some(Modifier::Shift))
+    };
+    // Also one that only a later version knows, which would refuse it without the turning.
+    for word in ["shift", "hyper"] {
+        let file = FILE.replace("value = \"echo 1\"\n", &format!("modifier = \"{word}\"\n"));
+        let mut document = Document::parse(&file).unwrap();
+        let function = pressed(&document, 0);
+        document.set_function(KATE, 0, &function);
+        assert_eq!(document.functions(KATE)[0].modifier, None);
+        assert!(!document.text().unwrap().contains("modifier"), "{word}");
+    }
+
+    // One that never turned does not get any.
+    let mut document = Document::parse(FILE).unwrap();
+    let function = pressed(&document, 1);
+    document.set_function(KATE, 1, &function);
+    document.add_function(KATE, &Function { title: "New".into(), ..function });
+    assert!(!document.text().unwrap().contains("modifier"));
+
+    // A single function can have both, and then only the press is left.
+    let file = "[[default.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\n\
+                press = { scroll = 2 }\nmodifier = \"alt\"\n";
+    let mut document = Document::parse(file).unwrap();
+    let function = Function { clockwise: None, ..document.functions(Menu::Normal).remove(0) };
+    document.set_function(Menu::Normal, 0, &function);
+    let expected = "[[default.function]]\ntitle = \"T\"\npress = { scroll = 2 }\n";
+    assert_eq!(document.text().unwrap(), expected);
+
+    // For a later version, this one turns before and after.
+    let file = file.replace("scroll = 1", "new = 1");
+    let mut document = Document::parse(&file).unwrap();
+    let function = Function { title: "U".into(), ..document.functions(Menu::Normal).remove(0) };
+    document.set_function(Menu::Normal, 0, &function);
+    assert_eq!(document.text().unwrap(), file.replace("\"T\"", "\"U\""));
+}
+
+#[test]
+fn a_key_in_use_is_found_in_the_menu_and_its_groups() {
+    let mut document = Document::parse(GROUPS).unwrap();
+    set_key(&mut document, KATE, 0, Some(Modifier::Shift));
+    set_key(&mut document, PROGRAMS, 1, Some(Modifier::Ctrl));
+    let other = |menu, index, key| document.other_with_key(menu, index, key);
+    let undo = Some((None, "Undo".to_owned()));
+    let level = Some((Some("Programs".to_owned()), "Level".to_owned()));
+    // The first of each is at the same place as the one with the key, but in the other list.
+    for (menu, index) in [(KATE, Some(1)), (KATE, None), (PROGRAMS, Some(0)), (PROGRAMS, None)] {
+        assert_eq!(other(menu, index, Modifier::Shift), undo, "{menu:?} {index:?}");
+        assert_eq!(other(menu, index, Modifier::Ctrl), level, "{menu:?} {index:?}");
+        assert_eq!(other(menu, index, Modifier::Alt), None);
+    }
+    assert_eq!(other(KATE, Some(0), Modifier::Shift), None, "its own key");
+    assert_eq!(other(PROGRAMS, Some(1), Modifier::Ctrl), None, "its own key");
+    assert_eq!(other(Menu::Normal, None, Modifier::Shift), None, "another menu");
+
+    // odial skips this one, but a later version would refuse the file.
+    let file = "[[default.function]]\ntitle = \"New\"\nclockwise = { new = 1 }\n\
+                modifier = \"alt\"\n\n[[default.function]]\ntitle = \"T\"\n\
+                clockwise = { scroll = 1 }\n";
+    let document = Document::parse(file).unwrap();
+    let other = document.other_with_key(Menu::Normal, Some(1), Modifier::Alt);
+    assert_eq!(other, Some((None, "New".into())));
+}
+
+#[test]
+fn two_functions_with_the_same_key_are_not_saved() {
+    let mut document = Document::parse(GROUPS).unwrap();
+    set_key(&mut document, KATE, 0, Some(Modifier::Shift));
+    set_key(&mut document, PROGRAMS, 1, Some(Modifier::Shift));
+    let error = document.text().unwrap_err();
+    assert!(error.contains("Undo") && error.contains("Level"), "{error}");
+    assert_eq!(document.draft(KATE), None);
+}
+
+#[test]
+fn a_menu_has_a_default_if_odial_brings_one() {
+    let built_in = Document::parse("").unwrap().functions(Menu::Normal);
+    let app = |patterns: &str| {
+        let text = format!(
+            "[[app]]\n{patterns}\n[[app.function]]\ntitle = \"A\"\n[[app.function.function]]\ntitle = \"B\"\nclockwise = {{ scroll = 1 }}\n"
+        );
+        Document::parse(&text).unwrap()
+    };
+    let default = |patterns: &str| app(patterns).default_functions(Menu::App(0));
+    assert_eq!(app("match = [\"x\"]").default_functions(Menu::Normal), built_in);
+    let firefox = layouts::for_program(&["firefox".into()]);
+    assert!(!firefox.is_empty());
+    for patterns in
+        ["match = [\"firefox\"]", "match = [\"other\", \"=Firefox\"]", "match = [\"=msedge\"]"]
+    {
+        assert_eq!(default(patterns), firefox, "{patterns}");
+    }
+    // Not known, only for some windows of a known one, and a group.
+    assert_eq!(default("match = [\"kate\"]"), []);
+    assert_eq!(default("match = [\"firefox\"]\ntitle = [\"YouTube\"]"), []);
+    assert_eq!(app("match = [\"firefox\"]").default_functions(Menu::App(0).group(0)), []);
+    assert_eq!(built_in, Document::parse(FILE).unwrap().default_functions(Menu::Normal));
+}
+
+#[test]
+fn a_function_has_the_default_of_its_menu_or_of_the_list() {
+    let text = "[[app]]\nmatch = [\"krita\"]\n[[app.function]]\ntitle = \"A\"\n[[app.function.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"C\"\nclockwise = { scroll = 1 }\n";
+    let document = Document::parse(text).unwrap();
+    let named = |functions: Vec<Function>, title: &str| {
+        functions.into_iter().find(|function| function.title == title)
+    };
+    let krita = named(layouts::for_program(&["krita".into()]), "Zoom");
+    let list = named(presets::all(), "Zoom");
+    assert!(krita.is_some() && list.is_some() && krita != list);
+    for (menu, title, expected) in [
+        (Menu::App(0), "Zoom", &krita),
+        (Menu::App(0).group(0), "Zoom", &krita),
+        (Menu::App(1), "Zoom", &list),
+        (Menu::Normal, "Zoom", &list),
+        (Menu::App(0), "Something", &None),
+        (Menu::App(0), "", &None),
+    ] {
+        assert_eq!(document.default_function(menu, title), *expected, "{menu:?} {title}");
+    }
+}
+
+#[test]
+fn a_reset_menu_leaves_the_rest_of_the_file_alone() {
+    let text = "# Mine\n[settings]\nhide_after = 4 # short\n\n[default]\nlater = 1\n\n[[default.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n\n# The browser\n[[app]]\nmatch = [\"firefox\"]\nshow = false\nfunction = [{ title = \"B\", clockwise = { scroll = 1 } }]\n\n# The editor\n[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"C\" # third\nclockwise = { scroll = 1 }\n";
+    let mut document = Document::parse(text).unwrap();
+    document.reset(Menu::App(0));
+    let app = document.text().unwrap();
+    assert_eq!(document.functions(Menu::App(0)), document.default_functions(Menu::App(0)));
+    let (start, end) = (text.find("function = [").unwrap(), text.find("\n# The editor").unwrap());
+    assert!(app.starts_with(&text[..start]) && app.ends_with(&text[end..]), "{app}");
+
+    document.reset(Menu::Normal);
+    let both = document.text().unwrap();
+    assert_eq!(document.functions(Menu::Normal), document.default_functions(Menu::Normal));
+    let start = text.find("\n[[default.function]]").unwrap();
+    assert!(both.starts_with(&text[..start]), "{both}");
+    assert!(both.ends_with(&app[app.find("# The browser").unwrap()..]), "{both}");
+    assert!(Config::parse(&both).is_ok());
+
+    // One that has no default, and one that is not there.
+    for menu in [Menu::App(1), Menu::App(0).group(0), Menu::App(7)] {
+        document.reset(menu);
+        assert_eq!(document.text().unwrap(), both, "{menu:?}");
+    }
+}
+
+#[test]
+fn a_note_above_the_first_function_stays_after_a_reset() {
+    let function = "[[default.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n";
+    let app = "\n[[app]]\nmatch = [\"firefox\"]\n";
+    let own = "[[app.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n";
+    // The menu, the file, what must stay, and what belongs to the function.
+    for (menu, text, note, gone) in [
+        // At the top of the file, it can be about all of it.
+        (Menu::Normal, format!("# My dial\n{function}"), "# My dial\n", ""),
+        (Menu::Normal, format!("# My dial\n\n# Of A\n{function}"), "# My dial\n\n# Of A\n", ""),
+        (
+            Menu::Normal,
+            format!("[settings]\nhide_after = 4\n\n# Menu\n\n# Of A\n{function}"),
+            "[settings]\nhide_after = 4\n\n# Menu\n\n",
+            "# Of A",
+        ),
+        (
+            Menu::App(0),
+            format!("{app}\n# Menu\n\n# Of A\n{own}"),
+            "\n[[app]]\nmatch = [\"firefox\"]\n\n# Menu\n\n",
+            "# Of A",
+        ),
+        (
+            Menu::App(0),
+            format!("{app}\n# Of A\n{own}"),
+            "\n[[app]]\nmatch = [\"firefox\"]\n\n[[app.function]]\n",
+            "# Of A",
+        ),
+    ] {
+        for text in [text.clone(), text.replace('\n', "\r\n")] {
+            let mut document = Document::parse(&text).unwrap();
+            document.reset(menu);
+            let file = document.text().unwrap();
+            assert_eq!(document.functions(menu), document.default_functions(menu), "{file}");
+            assert_eq!(file.contains("\r\n"), text.contains("\r\n"));
+            let file = file.replace("\r\n", "\n");
+            assert!(file.starts_with(note), "{text}\nbecame\n{file}");
+            assert!(gone.is_empty() || !file.contains(gone), "{file}");
+            assert!(!file.contains("\n\n\n"), "{file}");
+            assert!(Config::parse(&file).is_ok());
+        }
+    }
+}
+
+#[test]
+fn a_menu_that_is_the_default_is_not_changed_by_a_reset() {
+    let mut document = Document::parse("").unwrap();
+    document.reset(Menu::Normal);
+    assert!(!document.is_changed());
 }

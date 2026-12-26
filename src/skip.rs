@@ -12,8 +12,8 @@ use toml::Spanned;
 use toml::de::{DeArray, DeTable, DeValue};
 
 use crate::config::{
-    Display, Function, Layout, Position, RawAction, RawApp, RawConfig, RawProfile, RawSettings,
-    Size, Style,
+    Display, Function, Layout, Modifier, Position, RawAction, RawApp, RawConfig, RawProfile,
+    RawSettings, Size, Style,
 };
 
 pub struct Skipped {
@@ -167,6 +167,8 @@ impl Skipper {
         let place = function.span().start;
         let DeValue::Table(function) = function.get_mut() else { return true };
         let mut is_reduced = self.unknown::<Function>(function) | self.functions(function);
+        self.choice::<Modifier>(function, "modifier");
+        let turned = turns(function);
         for key in ACTIONS {
             if let Some(action) = table(function, key)
                 && self.unknown::<RawAction>(action)
@@ -179,6 +181,14 @@ impl Skipper {
         let does_something =
             has(function, "function") || ACTIONS.iter().any(|key| function.contains_key(*key));
         if !is_reduced || does_something && function.contains_key("title") {
+            // What is left can still be pressed.
+            if turned
+                && !turns(function)
+                && let Some(modifier) = function.remove("modifier")
+            {
+                let note = "the modifier is left out, because it needs what is not known";
+                self.note(modifier.span().start, note.into());
+            }
             return true;
         }
         let title = function.get("title").and_then(|title| title.get_ref().as_str());
@@ -201,6 +211,10 @@ fn table<'t, 'i>(owner: &'t mut DeTable<'i>, key: &str) -> Option<&'t mut DeTabl
 fn retain<'i>(list: &mut DeArray<'i>, mut works: impl FnMut(&mut Spanned<DeValue<'i>>) -> bool) {
     let all = mem::replace(list, DeArray::new()).into_iter();
     *list = all.filter_map(|mut entry| works(&mut entry).then_some(entry)).collect();
+}
+
+fn turns(function: &DeTable) -> bool {
+    function.contains_key("clockwise") || function.contains_key("counterclockwise")
 }
 
 /// Whether there is something in the list. Anything but a list is left to `config`.

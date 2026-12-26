@@ -720,7 +720,11 @@ fn colour_at(x: i32, y: i32) -> [u8; 3] {
 fn expected(painter: &Painter, style: Style, size: Size, scale: f64) -> [u8; 3] {
     let look = Look::of(style, size, scheme::chosen);
     let slices = TITLES.map(|title| Slice { title: title.map(Into::into), icon: None }).into();
-    let picture = painter.paint(&View::Menu { slices, selected: Some(0) }, &look, scale);
+    let picture = painter.paint(
+        &View::Menu { slices, selected: Some(0), keys: Vec::new(), key: None },
+        &look,
+        scale,
+    );
     let (x, y) = selected_part(picture.width() as i32);
     let pixel = picture.pixel(x as u32, y as u32).unwrap();
     assert_eq!(pixel.alpha(), 255, "nothing behind it can be seen");

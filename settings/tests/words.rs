@@ -5,6 +5,7 @@ use std::fs;
 use iced::{Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::Candidate;
+use odial::config::Modifier;
 use odial_settings::document::Menu;
 use odial_settings::keys;
 use odial_settings::platform::words;
@@ -18,6 +19,8 @@ mod expected {
     pub const PLACE: &str = "in the Start menu.";
     pub const COMMAND: &str = "notepad";
     pub const STYLE: &str = "Windows colours";
+    pub const HELD_KEY: &str = "for a moment: hold it and turn, whatever the dial shows.";
+    pub const CHOSEN_KEY: &str = "to return to what was open.";
 }
 
 #[cfg(target_os = "linux")]
@@ -28,6 +31,8 @@ mod expected {
     pub const PLACE: &str = "in the program menu.";
     pub const COMMAND: &str = "konsole";
     pub const STYLE: &str = "KDE colours";
+    pub const HELD_KEY: &str = "This needs KDE Plasma 6.6 or newer.";
+    pub const CHOSEN_KEY: &str = "to return to what was open. This needs KDE Plasma 6.6 or newer.";
 }
 
 const FILE: &str = r#"
@@ -84,6 +89,11 @@ fn the_question_is_the_one_of_the_desktop() {
 fn hints_fit_the_system() {
     let dial = texts(vec![Message::OpenScreen]);
     assert!(dial.iter().any(|text| text.ends_with(expected::PLACE)), "{dial:?}");
+    let function = texts(vec![Message::AddFunction, Message::OwnFunction]);
+    assert!(function.iter().any(|text| text.ends_with(expected::HELD_KEY)), "{function:?}");
+    let shift = Message::Modifier(Some(Modifier::Shift));
+    let function = texts(vec![Message::AddFunction, Message::OwnFunction, shift]);
+    assert!(function.iter().any(|text| text.ends_with(expected::CHOSEN_KEY)), "{function:?}");
     assert_eq!(words::EXAMPLE_COMMAND, expected::COMMAND);
     assert_eq!(words::DESKTOP_STYLE, expected::STYLE);
 }

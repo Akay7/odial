@@ -28,7 +28,7 @@ fn menu(titles: &[&str], selected: Option<usize>) -> View {
     let titles = titles.iter().map(|title| Some((*title).into()));
     let titles = titles.chain(std::iter::repeat(None)).take(4);
     let slices = titles.map(|title| Slice { title, icon: None }).collect();
-    View::Menu { slices, selected }
+    View::Menu { slices, selected, keys: Vec::new(), key: None }
 }
 
 fn function(title: &str, value: Option<&str>) -> View {
@@ -97,7 +97,12 @@ fn the_selected_part_can_be_told_apart() {
 #[test]
 fn a_single_part_is_the_whole_ring() {
     for style in Style::ALL {
-        let menu = |selected| View::Menu { slices: vec![Slice::default()], selected };
+        let menu = |selected| View::Menu {
+            slices: vec![Slice::default()],
+            selected,
+            keys: Vec::new(),
+            key: None,
+        };
         let (nothing, selected) = (paint(style, &menu(None)), paint(style, &menu(Some(0))));
         let angles = differences(&nothing, &selected, 0.66, 1.2);
         for quarter in 0..4 {
@@ -124,8 +129,14 @@ fn the_functions_are_at_the_same_angles() {
                     .map(|index| Slice { title: Some(String::new()), icon: icon(index) })
                     .collect()
             };
-            let without = paint(style, &View::Menu { slices: slices(false), selected: None });
-            let with = paint(style, &View::Menu { slices: slices(true), selected: None });
+            let without = paint(
+                style,
+                &View::Menu { slices: slices(false), selected: None, keys: Vec::new(), key: None },
+            );
+            let with = paint(
+                style,
+                &View::Menu { slices: slices(true), selected: None, keys: Vec::new(), key: None },
+            );
             let angles = differences(&without, &with, 0.0, 1.0);
             assert!(!angles.is_empty(), "{style:?}");
             let middle = angles.iter().sum::<f64>() / angles.len() as f64;

@@ -155,6 +155,9 @@ fn update(window: &mut Window, message: Message) -> Task<Message> {
                 Message::StartChanged(on, result)
             })
         }
+        Some(Effect::OpenStartupApps) => {
+            Task::perform(async { service::open_startup_apps() }, Message::StartupAppsOpened)
+        }
         Some(Effect::Close) => iced::exit(),
         // There is no widget with this name, so none has the focus then.
         Some(Effect::Ask) => Task::batch([operation::focus("nothing"), native::show()]),

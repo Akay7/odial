@@ -6,8 +6,8 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use odial::config::{Active, Config, Layout, Profile};
-use odial::daemon::{self, Inputs, Machine, Presence, Standing, Touches};
+use odial::config::{Active, Config, Layout, Modifier, Profile};
+use odial::daemon::{self, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect};
 use odial::light::Lamp;
 use odial::setup::Setup;
@@ -267,6 +267,25 @@ impl Touches for Script {
 type Log = Arc<Mutex<Vec<String>>>;
 type SetLight = Box<dyn FnMut(bool) -> io::Result<()> + Send>;
 
+/// No function here has a key.
+struct NoKeys;
+
+impl HeldKeys for NoKeys {
+    fn need(&mut self, _: bool) {}
+
+    fn are_told(&self) -> bool {
+        false
+    }
+
+    fn held(&mut self) -> Option<Modifier> {
+        None
+    }
+
+    async fn changed(&mut self) {
+        std::future::pending().await
+    }
+}
+
 /// Writes down what it should do.
 struct Recorder(Log, Lamp<SetLight>);
 
@@ -305,6 +324,8 @@ impl Machine for Recorder {
     }
 
     fn use_front(&mut self, _: bool) {}
+
+    fn use_keys(&mut self, _: bool) {}
 
     fn is_settings_open(&mut self) -> bool {
         false
@@ -355,7 +376,16 @@ impl Rig {
         tokio::spawn(async move {
             let mut touches = Script(script);
             let never = std::future::pending();
-            daemon::operate(inputs, dial, &mut touches, &mut watcher, &mut machine, never).await
+            daemon::operate(
+                inputs,
+                dial,
+                &mut touches,
+                &mut NoKeys,
+                &mut watcher,
+                &mut machine,
+                never,
+            )
+            .await
         });
         Self { computer, touches, log }
     }

@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use odial::config::{Action, Config, Key};
+use odial::config::{Action, Config, Key, Modifier};
 use odial::windows::keys::{self, code, from_code, shortcut};
 use odial::windows::output::{MARK, Output};
 use windows::Win32::System::LibraryLoader::{
@@ -440,7 +440,12 @@ fn a_german_keyboard_writes_its_own_letters() {
 type Seen = Rc<RefCell<Vec<Vec<Event>>>>;
 
 /// Collects what would be sent, and the steps of the brightness. The first `failures` calls fail.
+/// The user holds no key.
 fn output(failures: usize) -> (Output, Seen, Rc<RefCell<Vec<i32>>>) {
+    output_while(failures, None)
+}
+
+fn output_while(failures: usize, held: Option<Modifier>) -> (Output, Seen, Rc<RefCell<Vec<i32>>>) {
     let (seen, steps) = (Seen::default(), Rc::<RefCell<Vec<i32>>>::default());
     let (all, all_steps) = (seen.clone(), steps.clone());
     let send = move |inputs: &[INPUT]| {
@@ -451,7 +456,52 @@ fn output(failures: usize) -> (Output, Seen, Rc<RefCell<Vec<i32>>>) {
             Ok(())
         }
     };
-    (Output::with(send, move |steps| all_steps.borrow_mut().push(steps)), seen, steps)
+    let change_brightness = move |steps| all_steps.borrow_mut().push(steps);
+    let is_held = move |modifier| held == Some(modifier);
+    (Output::with(send, change_brightness, is_held), seen, steps)
+}
+
+/// Releasing Ctrl for the shortcut would also end the Ctrl that the user holds.
+#[test]
+fn a_shortcut_leaves_a_held_key_as_it_is() {
+    use Key as K;
+    let (ctrl, shift, z) = (0x1d, 0x2a, 0x2c);
+    let tap = |code| vec![place(code, false, true), place(code, false, false)];
+    let around = |code, inner: Vec<Event>| {
+        [vec![place(code, false, true)], inner, vec![place(code, false, false)]].concat()
+    };
+    for (keys, held, expected) in [
+        (vec![K::KEY_LEFTCTRL, K::KEY_Z], None, around(ctrl, tap(z))),
+        (vec![K::KEY_LEFTCTRL, K::KEY_Z], Some(Modifier::Ctrl), tap(z)),
+        // It may be held on the other side.
+        (vec![K::KEY_RIGHTCTRL, K::KEY_Z], Some(Modifier::Ctrl), tap(z)),
+        (vec![K::KEY_LEFTCTRL, K::KEY_Z], Some(Modifier::Shift), around(ctrl, tap(z))),
+        (
+            vec![K::KEY_LEFTCTRL, K::KEY_LEFTSHIFT, K::KEY_Z],
+            Some(Modifier::Ctrl),
+            around(shift, tap(z)),
+        ),
+        (vec![K::KEY_LEFTALT, K::KEY_Z], Some(Modifier::Alt), tap(z)),
+    ] {
+        let (mut output, seen, _) = output_while(0, held);
+        for _ in 0..3 {
+            output.perform(&Action::Keys(keys.clone())).unwrap();
+        }
+        assert_eq!(*seen.borrow(), [&expected[..]; 3], "{keys:?} with {held:?}");
+    }
+}
+
+#[test]
+fn a_shortcut_that_is_held_already_sends_nothing() {
+    let (mut output, seen, steps) = output_while(0, Some(Modifier::Shift));
+    output.perform(&Action::Keys(vec![Key::KEY_LEFTSHIFT])).unwrap();
+    assert!(seen.borrow().is_empty());
+    // Everything else stays as it is.
+    output.perform(&Action::Keys(vec![Key::KEY_LEFTSHIFT, Key::KEY_BRIGHTNESSUP])).unwrap();
+    output.perform(&Action::Keys(vec![Key::KEY_LEFTSHIFT, Key::KEY_FN])).unwrap();
+    assert_eq!((seen.borrow().len(), &steps.borrow()[..]), (0, &[1][..]));
+    output.perform(&Action::Scroll(1)).unwrap();
+    assert_eq!(*seen.borrow(), [[Event::Mouse(MOUSEEVENTF_WHEEL.0, 120)]]);
 }
 
 #[test]

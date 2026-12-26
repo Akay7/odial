@@ -30,6 +30,7 @@ clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"] }
 counterclockwise = { scroll = -2 }
 value = "echo 7"
 unit = "%"
+modifier = "shift"
 
 [[default.function]]
 title = "Terminal"

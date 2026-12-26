@@ -2,13 +2,27 @@
 
 use odial::config::Display;
 use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum View {
     Off,
-    Menu { slices: Vec<Slice>, selected: Option<usize> },
-    Pressed { title: Option<String> },
-    Function { title: String, value: Option<String>, unit: Option<String> },
+    Menu {
+        slices: Vec<Slice>,
+        selected: Option<usize>,
+        /// What can be held while nothing is selected, each key with the title of its function.
+        keys: Vec<(String, String)>,
+        /// The key of the selected function.
+        key: Option<String>,
+    },
+    Pressed {
+        title: Option<String>,
+    },
+    Function {
+        title: String,
+        value: Option<String>,
+        unit: Option<String>,
+    },
 }
 
 impl View {
@@ -59,20 +73,30 @@ enum Content {
 struct Envelope {
     enabled: bool,
     other_active: Option<bool>,
+    /// See `View`. Without them, or if they make no sense, the rest is still worth showing.
+    #[serde(default)]
+    keys: Value,
+    #[serde(default)]
+    key: Value,
 }
 
 /// `None` if the message cannot be understood.
 pub fn parse(text: &[u8]) -> Option<Message> {
-    let Envelope { enabled, other_active } = serde_json::from_slice(text).ok()?;
+    let Envelope { enabled, other_active, keys, key } = serde_json::from_slice(text).ok()?;
     if !enabled {
         return Some(Message { view: View::Off, other_active });
     }
+    let is_there = |text: &String| !text.trim().is_empty();
+    let mut keys: Vec<(String, String)> = serde_json::from_value(keys).unwrap_or_default();
+    keys.retain(|(key, title)| is_there(key) && is_there(title));
+    let key: Option<String> = serde_json::from_value(key).unwrap_or_default();
+    let key = key.filter(is_there);
     let view = match serde_json::from_slice(text).ok()? {
         Content::Menu { titles, icons, selected } => {
             let icons = icons.into_iter().chain(std::iter::repeat(None));
             let slices = titles.into_iter().zip(icons);
             let slices = slices.map(|(title, icon)| Slice { title, icon }).collect();
-            View::Menu { slices, selected }
+            View::Menu { slices, selected, keys, key }
         }
         Content::Pressed { title, .. } => View::Pressed { title },
         Content::Function { title, value, unit } => View::Function { title, value, unit },

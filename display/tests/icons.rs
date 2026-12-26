@@ -14,7 +14,9 @@ fn paint(title: Option<&str>, icon: Option<&str>) -> Vec<u8> {
     let first = Slice { title: title.map(Into::into), icon: icon.map(Into::into) };
     let slices = [vec![first], vec![Slice::default(); 3]].concat();
     let look = Look::of(Style::Classic, Size::Normal, || None);
-    Painter::new().paint(&View::Menu { slices, selected: None }, &look, 1.0).take()
+    Painter::new()
+        .paint(&View::Menu { slices, selected: None, keys: Vec::new(), key: None }, &look, 1.0)
+        .take()
 }
 
 fn folder() -> PathBuf {

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use odial::config::{Active, Config, Menu, Profile, Window};
-use odial::daemon::{self, Control, Inputs, Machine, Presence, Standing, Touches};
+use odial::config::{Active, Config, Menu, Modifier, Profile, Window};
+use odial::daemon::{self, Control, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect};
 use odial::preview::{Current, Draft, Preview};
 use odial::setup::{Setup, Sources};
@@ -441,6 +441,25 @@ impl Touches for Script {
     }
 }
 
+/// No function here has a key.
+struct NoKeys;
+
+impl HeldKeys for NoKeys {
+    fn need(&mut self, _: bool) {}
+
+    fn are_told(&self) -> bool {
+        false
+    }
+
+    fn held(&mut self) -> Option<Modifier> {
+        None
+    }
+
+    async fn changed(&mut self) {
+        std::future::pending().await
+    }
+}
+
 struct AlwaysHere;
 
 impl Presence for AlwaysHere {
@@ -493,6 +512,8 @@ impl Machine for Recorder {
 
     fn use_front(&mut self, _: bool) {}
 
+    fn use_keys(&mut self, _: bool) {}
+
     fn is_settings_open(&mut self) -> bool {
         false
     }
@@ -538,12 +559,13 @@ async fn the_dial_follows_the_requests() {
         };
         let (corner, profile) = (Point { x: 4010.0, y: 2443.0 }, Arc::new(config.default.clone()));
         let dial = Dial::new(config.settings.clone(), layout, corner, profile);
-        let (mut touches, mut presence) = (Script(touches), AlwaysHere);
+        let (mut touches, mut keys, mut presence) = (Script(touches), NoKeys, AlwaysHere);
         let (_switch, switch) = watch::channel(None);
         let inputs = Inputs { setups, windows: active, switch };
         let result = tokio::select! {
             result = daemon::operate(
-                inputs, dial, &mut touches, &mut presence, &mut machine, stop.notified(),
+                inputs, dial, &mut touches, &mut keys, &mut presence, &mut machine,
+                stop.notified(),
             ) => result,
             never = updating => never,
         };

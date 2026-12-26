@@ -4,15 +4,14 @@ use std::process::Stdio;
 
 use tracing::warn;
 
-use crate::config::{Action, Config, Key};
+use crate::config::{Action, Config, Key, Profile};
 use crate::platform::output::shell;
 
 /// Every key the configuration can send; may contain duplicates.
 pub fn keys_used(config: &Config) -> Vec<Key> {
     let profiles = config.apps.iter().map(|app| &app.profile).chain([&config.default]);
     profiles
-        .flat_map(|profile| &profile.functions)
-        .flat_map(|function| std::iter::once(function).chain(function.functions.iter().flatten()))
+        .flat_map(Profile::all)
         .flat_map(|function| [&function.clockwise, &function.counterclockwise, &function.press])
         .filter_map(|action| match action {
             Some(Action::Keys(keys)) => Some(keys),

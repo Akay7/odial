@@ -34,6 +34,18 @@ fn windows_does_not_start_one_that_nobody_installed() {
 fn an_administrator_can_switch_it_off_for_all() {
     let since = [3, 0, 0, 0, 0x20, 0x6e, 0x5b, 0x1a, 0x5d, 0x76, 0xdc, 1];
     assert!(!entry(Some(COMMAND), Some(&since)).is_in_use());
+    assert!(entry(Some(COMMAND), Some(&since)).is_switched_off());
+}
+
+#[test]
+fn only_an_installed_odial_can_be_switched_off() {
+    assert!(!entry(Some(COMMAND), None).is_switched_off());
+    assert!(!entry(Some(COMMAND), Some(&[2, 0, 0, 0])).is_switched_off());
+    // Nobody has installed it, or not with this entry, so nothing is missing.
+    assert!(!entry(None, None).is_switched_off());
+    assert!(!entry(None, Some(&[3, 0, 0, 0])).is_switched_off());
+    let own = Some(r"C:\odial\odial.exe --session");
+    assert!(!entry(own, Some(&[3, 0, 0, 0])).is_switched_off());
 }
 
 #[test]

@@ -27,7 +27,7 @@ One installer SHALL install all programs for all accounts of the computer, with 
 
 #### Scenario: Update with another account signed in
 - **WHEN** a newer installer runs while odial also runs for another account that is signed in
-- **THEN** the programs are replaced, and that account has the new odial from its next sign-in on
+- **THEN** the programs are replaced, and that account has the new odial from its next sign-in on, unless its user has switched the start off
 
 #### Scenario: A file cannot be replaced
 - **WHEN** a newer installer has ended odial and then cannot replace all files
@@ -72,8 +72,12 @@ On Windows, odial and its display SHALL start when an account signs in, without 
 - **THEN** odial does not start at the next sign-in of that account, still does in the others, and starts when that user saves in the settings window
 
 #### Scenario: Update of an account without odial
-- **WHEN** a user has switched the start off and runs a newer installer
+- **WHEN** a user has switched the start off, odial does not run, and the user runs a newer installer
 - **THEN** odial does not start for that user
+
+#### Scenario: Update while odial still runs
+- **WHEN** a user has switched the start off, odial still runs, and the user runs a newer installer
+- **THEN** odial runs again afterwards, and does not start at the next sign-in
 
 ### Requirement: Licences in the installer
 The installer SHALL install the texts of the licences that its programs, fonts and icons are passed on under, and the notices of everything that is built into them. It SHALL NOT contain fonts, icons or logos that may only be used with permission of Microsoft.

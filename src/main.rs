@@ -18,6 +18,7 @@ use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
 use odial::platform::files::CONFIG_HELP;
 use odial::platform::link::{Link, ToDisplay};
+use odial::platform::modifiers::Modifiers;
 use odial::platform::output::Output;
 use odial::platform::privilege::with_granted_group;
 use odial::platform::{log, presence};
@@ -156,9 +157,11 @@ async fn run(
         };
         info!("ready; {switching}");
         let inputs = Inputs { setups, windows, switch };
+        let mut keys = Modifiers::new();
         let result = tokio::select! {
             result = daemon::operate(
-                inputs, dial, &mut touches, &mut presence, &mut hardware, stop.notified(),
+                inputs, dial, &mut touches, &mut keys, &mut presence, &mut hardware,
+                stop.notified(),
             ) => result,
             never = updating => never,
         };
@@ -242,6 +245,10 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         self.show(Update::Front { is_settings });
     }
 
+    fn use_keys(&mut self, are_told: bool) {
+        self.show(Update::KeysTold(are_told));
+    }
+
     fn is_settings_open(&mut self) -> bool {
         self.settings.is_open()
     }
@@ -260,22 +267,41 @@ mod tests {
         assert_eq!(exit_code(&io::Error::other("lost").into()), 1);
     }
 
-    #[test]
-    fn missing_settings_do_not_stop_the_dial() {
+    type Switch = fn(bool) -> io::Result<()>;
+
+    /// Without devices, and with settings that are not in this folder.
+    fn hardware(folder: &Path, display: mpsc::UnboundedSender<Update>) -> Hardware<Switch> {
         #[cfg(target_os = "linux")]
         let output = Output::new(std::fs::File::open("/dev/null").unwrap());
         #[cfg(target_os = "windows")]
         let output = Output::new();
-        let missing = tempfile::tempdir().unwrap();
-        let mut hardware = Hardware {
+        Hardware {
             config: Config::parse("").unwrap(),
             output,
-            light: Lamp::new(None::<fn(bool) -> io::Result<()>>, watch::channel(None).1),
+            light: Lamp::new(None::<Switch>, watch::channel(None).1),
             pointer: None,
-            display: mpsc::unbounded_channel().0,
-            settings: Opener::new(missing.path().join("missing"), missing.path().join("lock")),
-        };
+            display,
+            settings: Opener::new(folder.join("missing"), folder.join("lock")),
+        }
+    }
+
+    #[test]
+    fn missing_settings_do_not_stop_the_dial() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut hardware = hardware(folder.path(), mpsc::unbounded_channel().0);
         assert!(hardware.perform(Effect::OpenSettings).is_ok());
+    }
+
+    #[test]
+    fn the_display_learns_whether_keys_are_told() {
+        let (sender, mut updates) = mpsc::unbounded_channel();
+        let folder = tempfile::tempdir().unwrap();
+        let mut hardware = hardware(folder.path(), sender);
+        for are_told in [true, false] {
+            hardware.use_keys(are_told);
+            let update = updates.try_recv();
+            assert!(matches!(update, Ok(Update::KeysTold(told)) if told == are_told), "{update:?}");
+        }
     }
 
     #[cfg(target_os = "linux")]

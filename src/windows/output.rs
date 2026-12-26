@@ -29,8 +29,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 
 use super::brightness::Brightness;
 use super::keys;
+use super::modifiers::{is_held, modifier};
 use super::value::Quantity;
-use crate::config::{Action, Config, Key};
+use crate::config::{Action, Config, Key, Modifier};
 use crate::output::{keys_used, run_command};
 
 /// Marks the keys and the scrolling that odial sends, in `dwExtraInfo` ("odia").
@@ -41,6 +42,7 @@ type SendEvents = dyn FnMut(&[INPUT]) -> io::Result<()>;
 pub struct Output {
     send: Box<SendEvents>,
     change_brightness: Box<dyn FnMut(i32)>,
+    is_held: Box<dyn Fn(Modifier) -> bool>,
     /// Keys without a match that the log has already.
     named: HashSet<Key>,
 }
@@ -49,17 +51,18 @@ impl Output {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         let mut brightness = Brightness::default();
-        Self::with(send, move |steps| brightness.step(steps))
+        Self::with(send, move |steps| brightness.step(steps), is_held)
     }
 
-    /// `send` gets the events that belong together, and `change_brightness` gets steps. So tests
-    /// can see what would happen.
+    /// `send` gets the events that belong together, `change_brightness` gets steps, and `is_held`
+    /// says which keys the user holds. So tests can see what would happen.
     pub fn with(
         send: impl FnMut(&[INPUT]) -> io::Result<()> + 'static,
         change_brightness: impl FnMut(i32) + 'static,
+        is_held: impl Fn(Modifier) -> bool + 'static,
     ) -> Self {
-        let change_brightness = Box::new(change_brightness);
-        Self { send: Box::new(send), change_brightness, named: HashSet::new() }
+        let (send, change_brightness) = (Box::new(send), Box::new(change_brightness));
+        Self { send, change_brightness, is_held: Box::new(is_held), named: HashSet::new() }
     }
 
     /// Names the keys that `config` uses and Windows does not have. There is nothing else to
@@ -78,7 +81,10 @@ impl Output {
     pub fn perform(&mut self, action: &Action) -> io::Result<()> {
         match action {
             Action::Keys(keys) => {
-                if let Some(shortcut) = keys::shortcut(keys) {
+                // Pressing and releasing Ctrl would also end the Ctrl that the user holds.
+                let is_there = |key: &Key| modifier(*key).is_some_and(&self.is_held);
+                let missing: Vec<_> = keys.iter().copied().filter(|key| !is_there(key)).collect();
+                if let Some(shortcut) = keys::shortcut(&missing) {
                     self.send(&shortcut.presses, &shortcut.releases);
                     if shortcut.brightness != 0 {
                         (self.change_brightness)(shortcut.brightness);

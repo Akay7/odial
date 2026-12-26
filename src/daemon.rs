@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, info, trace};
 
-use crate::config::{Active, Config, Profile};
+use crate::config::{Active, Config, Modifier, Profile};
 use crate::dial::{Dial, Effect};
 use crate::setup::Setup;
 use crate::touch::Touch;
@@ -46,6 +46,19 @@ pub trait Touches {
     fn next(&mut self) -> impl Future<Output = io::Result<Vec<Touch>>>;
 }
 
+/// Knows whether the user holds Shift, Ctrl or Alt, and nothing else about the keyboard.
+pub trait HeldKeys {
+    /// Whether the configuration has functions for keys. Called at the start and for each new one.
+    /// As long as there are none, nobody asks for keys, and the desktop need not be asked either.
+    fn need(&mut self, needed: bool);
+    /// Whether the desktop tells keys at all, as far as that is known by now.
+    fn are_told(&self) -> bool;
+    /// The key that is held now, if it is only one.
+    fn held(&mut self) -> Option<Modifier>;
+    /// Waits until that may have changed since `held` was called. Must be safe to cancel.
+    fn changed(&mut self) -> impl Future<Output = ()>;
+}
+
 /// Whether odial may act now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
@@ -77,6 +90,9 @@ pub trait Machine {
     /// Whether the settings window or another one is the active one now. Only called if the
     /// desktop tells it, and it has changed.
     fn use_front(&mut self, is_settings: bool);
+    /// Whether the desktop tells which keys are held. It does not until the first call, and each
+    /// change comes before the next effects.
+    fn use_keys(&mut self, are_told: bool);
     /// Whether the user has a settings window open. The dial then stays, used or not, unless the
     /// desktop tells that the window is hidden.
     fn is_settings_open(&mut self) -> bool;
@@ -99,6 +115,7 @@ pub async fn operate(
     inputs: Inputs,
     mut dial: Dial,
     touches: &mut impl Touches,
+    keys: &mut impl HeldKeys,
     presence: &mut impl Presence,
     machine: &mut impl Machine,
     stop: impl Future<Output = ()>,
@@ -110,6 +127,7 @@ pub async fn operate(
     let mut profile = Arc::new(setup.profile_for(&windows.borrow_and_update()).clone());
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
+    keys.need(setup.config.uses_keys());
     let mut here = false;
     // Why not, if that is known already.
     let mut reason = None;
@@ -117,6 +135,7 @@ pub async fn operate(
     let mut is_new = false;
     let mut find_profile = false;
     let mut front = None;
+    let mut are_keys_told = false;
     let mut hidden = windows.borrow().are_settings_hidden;
     if *windows.borrow() != Active::default() {
         find_front(&mut front, &windows, machine);
@@ -159,6 +178,11 @@ pub async fn operate(
                 Err(error) => break Err(error),
             }
         }
+        // First, so that the menu after a swipe is right. News alone changes nothing on the screen.
+        if !effects.is_empty() && keys.are_told() != are_keys_told {
+            are_keys_told = !are_keys_told;
+            machine.use_keys(are_keys_told);
+        }
         // Carry out all of them, so that a failure does not leave the pointer held.
         let results = effects.drain(..).map(|effect| {
             debug!("{effect:?}");
@@ -187,11 +211,16 @@ pub async fn operate(
                 Ok(touches) => {
                     let now = now();
                     stay_with_settings(&mut dial, machine, hidden, now);
+                    if dial.uses_keys() {
+                        effects = dial.hold_key(keys.held());
+                    }
                     touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
                 Err(error) => break Err(error),
             },
+            // Not all the time, because the user also types.
+            () = keys.changed(), if dial.waits_for_keys() => effects = dial.hold_key(keys.held()),
             changed = presence.changed() => match changed {
                 Ok(()) => check = true,
                 Err(error) => break Err(error),
@@ -211,6 +240,7 @@ pub async fn operate(
             }
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();
+                keys.need(setup.config.uses_keys());
                 machine.use_config(&setup.config);
                 effects = dial.configure(setup.config.settings.clone(), setup.layout);
                 is_new = true;

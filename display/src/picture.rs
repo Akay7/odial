@@ -14,6 +14,10 @@ use crate::look::{Fill, Line, Look, Shades};
 use crate::message::{Slice, View};
 use crate::platform::icons;
 
+use self::keys::Keys;
+
+mod keys;
+
 /// The dial is described with this width and height, and then drawn in the size of its style.
 const SIZE: f64 = 236.0;
 const MIDDLE: f64 = SIZE / 2.0;
@@ -50,7 +54,7 @@ impl Painter {
         let scale = f64::from(picture.width()) / SIZE;
         let (slices, selected) = match view {
             View::Off => return picture,
-            View::Menu { slices, selected } => (slices.as_slice(), *selected),
+            View::Menu { slices, selected, .. } => (slices.as_slice(), *selected),
             _ => (&[][..], None),
         };
         let size = icon_size(slices.len());
@@ -164,11 +168,13 @@ fn svg(
     let mut mark = String::new();
     let mut text = String::new();
     let mut centre = (look.centre, look.rim);
+    // How far keys go up and down from the middle.
+    let mut reach = None;
     let labels = Labels { scale: look.text_scale, outline: look.outline };
     let accent = hex(look.accent);
     match view {
         View::Off => {}
-        View::Menu { slices, selected } => {
+        View::Menu { slices, selected, keys, key } => {
             for (index, slice) in slices.iter().enumerate() {
                 let (from, to) = (part(index, slices.len()), part(index + 1, slices.len()));
                 let is_selected = *selected == Some(index);
@@ -207,6 +213,13 @@ fn svg(
             let title = selected.and_then(|index| slices.get(index)?.title.as_deref());
             let title = title.unwrap_or_default();
             labels.add(&mut text, title, (MIDDLE, MIDDLE), look.title, 16.0, 118.0);
+            match (selected, key) {
+                (None, _) if !keys.is_empty() => {
+                    reach = Some(Keys::new(look).list(&mut text, keys, &text_width));
+                }
+                (Some(_), Some(key)) => reach = Some(Keys::new(look).or_hold(&mut text, key)),
+                _ => {}
+            }
         }
         View::Pressed { title } => {
             track(&mut ring, look);
@@ -262,7 +275,7 @@ fn svg(
     let behind = look.label.and_then(|fill| {
         let width = text_width(&text)?;
         let has_value = matches!(view, View::Function { value: Some(_), .. });
-        Some(label(width, has_value, look.text_scale, fill))
+        Some(label(width, has_value, reach, look.text_scale, fill))
     });
     let behind = behind.unwrap_or_default();
     format!(
@@ -277,15 +290,25 @@ fn svg(
     )
 }
 
-/// A rounded background for texts in the centre that are this wide.
-fn label(width: f64, has_value: bool, scale: f64, fill: Fill) -> String {
+/// A rounded background for texts in the centre that are this wide. `reach` is how far keys go up
+/// and down from the middle, if there are any.
+fn label(width: f64, has_value: bool, reach: Option<(f64, f64)>, scale: f64, fill: Fill) -> String {
     const SPACE: f64 = 11.0;
     const ROUND: f64 = 13.0;
 
     // Not from the height of the letters, or it would change from one name to the next.
     let (above, below) = if has_value { (14.0, 16.0 + 17.0 * scale) } else { (0.0, 14.5 * scale) };
-    let (top, bottom) = (MIDDLE - above - 14.5 * scale, MIDDLE + below);
-    let (left, width, height) = (MIDDLE - width / 2.0 - SPACE, width + 2.0 * SPACE, bottom - top);
+    let (mut top, mut bottom) = (MIDDLE - above - 14.5 * scale, MIDDLE + below);
+    let mut space = SPACE;
+    if let Some((up, down)) = reach {
+        top = top.min(MIDDLE - up - SPACE / 2.0);
+        bottom = bottom.max(MIDDLE + down + SPACE / 2.0);
+        // It is high, so its round corners would not be in the centre any more.
+        let (inside, corner) = (CENTRE_RADIUS - ROUND, (MIDDLE - top).max(bottom - MIDDLE) - ROUND);
+        let half = ROUND + (inside * inside - corner * corner).max(0.0).sqrt();
+        space = (half - width / 2.0).clamp(SPACE / 2.0, SPACE);
+    }
+    let (left, width, height) = (MIDDLE - width / 2.0 - space, width + 2.0 * space, bottom - top);
     let (colour, opacity) = (hex(fill.top), fill.opacity);
     format!(
         r#"<rect x="{left:.2}" y="{top:.2}" width="{width:.2}" height="{height:.2}" rx="{ROUND}" fill="{colour}" fill-opacity="{opacity}"/>"#
@@ -388,6 +411,17 @@ fn add(svg: &mut String, element: std::fmt::Arguments) {
     svg.write_fmt(element).expect("writing to a string cannot fail");
 }
 
+/// How a line of text is written.
+#[derive(Clone, Copy)]
+struct Ink {
+    /// Which part of it is at its place: "start", "middle" or "end".
+    anchor: &'static str,
+    size: f64,
+    colour: Rgb,
+    /// From 0 to 1.
+    opacity: f64,
+}
+
 /// How texts are written in a style.
 struct Labels {
     scale: f64,
@@ -411,9 +445,7 @@ impl Labels {
 
         let (size, smallest) = (size * self.scale, SMALLEST * self.scale);
         let most = ((width / (smallest * LETTER)) as usize).max(1);
-        let lines =
-            text.trim().chars().map(|letter| if letter.is_whitespace() { ' ' } else { letter });
-        let mut letters: Vec<char> = lines.filter(|letter| is_allowed(*letter)).collect();
+        let mut letters = shown(text);
         if letters.len() > most {
             letters.truncate(most.saturating_sub(1));
             letters.push('…');
@@ -422,10 +454,21 @@ impl Labels {
             return;
         }
         let size = size.min(width / (letters.len() as f64 * LETTER)).max(smallest);
+        let ink = Ink { anchor: "middle", size, colour, opacity: 1.0 };
+        self.write(svg, &letters, (x, y), ink);
+    }
+
+    /// Writes it as it is, however wide that is.
+    fn write(&self, svg: &mut String, letters: &[char], (x, y): (f64, f64), ink: Ink) {
+        let Ink { anchor, size, colour, opacity } = ink;
         // `dominant-baseline` is not supported everywhere, so move the baseline instead.
         let y = y + size * 0.35;
-        let text: String = letters.into_iter().map(escape).collect();
+        let text: String = letters.iter().copied().map(escape).collect();
         let colour = hex(colour);
+        let opacity = match opacity {
+            1.0 => String::new(),
+            opacity => format!(r#" fill-opacity="{opacity}""#),
+        };
         let outline = self.outline.map_or(String::new(), |outline| {
             let (outline, width) = (hex(outline), OUTLINE * 2.0);
             format!(
@@ -435,10 +478,17 @@ impl Labels {
         add(
             svg,
             format_args!(
-                r#"<text x="{x:.2}" y="{y:.2}" font-family="sans-serif" font-size="{size:.2}" text-anchor="middle" fill="{colour}"{outline}>{text}</text>"#
+                r#"<text x="{x:.2}" y="{y:.2}" font-family="sans-serif" font-size="{size:.2}" text-anchor="{anchor}" fill="{colour}"{opacity}{outline}>{text}</text>"#
             ),
         );
     }
+}
+
+/// The letters of a text that can be shown in one line.
+fn shown(text: &str) -> Vec<char> {
+    let letters =
+        text.trim().chars().map(|letter| if letter.is_whitespace() { ' ' } else { letter });
+    letters.filter(|letter| is_allowed(*letter)).collect()
 }
 
 /// Whether XML can contain the character at all.
@@ -545,7 +595,11 @@ pub fn mouse_area(side: u32) -> Pixmap {
 mod tests {
     use std::io;
 
+    use odial::config::{Size, Style};
+    use odial::scheme::Scheme;
+
     use super::*;
+    use crate::message::parse;
 
     /// Never ends, but stops the test long before it could fill the memory.
     struct Endless(u64);
@@ -565,5 +619,55 @@ mod tests {
         let largest = vec![b'x'; LARGEST_ICON as usize];
         assert_eq!(read_icon(largest.as_slice()).as_ref(), Some(&largest));
         assert_eq!(read_icon([largest.as_slice(), b"x"].concat().as_slice()), None);
+    }
+
+    /// A sum of what is drawn for some views, which stays the same as long as they do. It is made
+    /// by hand, because that of the standard library may change.
+    fn sum(look: &Look) -> u64 {
+        let menu = |selected: &str| {
+            format!(
+                r#"{{"enabled":true,"titles":["Scroll","Volume","Volume of a <player>",null],"icons":[],"selected":{selected}}}"#
+            )
+        };
+        let function = |title: &str, value: &str| {
+            format!(r#"{{"enabled":true,"title":"{title}","value":{value},"unit":"%"}}"#)
+        };
+        let views = [
+            menu("null"),
+            menu("1"),
+            menu("2"),
+            menu("3"),
+            function("Volume", "null"),
+            function("Volume", r#""40""#),
+            function("A title that is too long for the centre", r#""100""#),
+            r#"{"enabled":true,"input":"center","value":1,"title":"Volume"}"#.into(),
+        ];
+        views.iter().fold(0xcbf2_9ce4_8422_2325, |sum, view| {
+            let view = parse(view.as_bytes()).unwrap().view;
+            // Not measured, so that the fonts of the computer do not matter.
+            let svg = svg(&view, look, &[true, false, false, false], |_| Some(50.0));
+            svg.bytes()
+                .fold(sum, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+        })
+    }
+
+    /// The numbers are from the version before the centre could name keys. If the dial is meant to
+    /// look different, take the new ones from the message of this test.
+    #[test]
+    fn without_keys_the_dial_looks_as_before_there_were_any() {
+        let sums = Style::ALL.map(|style| {
+            let look = |size| Look::of(style, size, || Some(Scheme::BREEZE_DARK));
+            Size::ALL.map(|size| sum(&look(size)))
+        });
+        let before = [
+            [0xb1bc_c0c2_bbc6_420d, 0x8ef3_b245_c621_5fd6],
+            [0x3ef4_7cd0_7fe8_f8bf, 0x9a80_01e5_e97d_ff92],
+            // The colours of the desktop, by both names
+            [0xe06c_32a2_bcdd_a6ab, 0x4a85_4ac3_39ff_c6b4],
+            [0xe06c_32a2_bcdd_a6ab, 0x4a85_4ac3_39ff_c6b4],
+            [0x8a81_438e_4ce8_01af, 0xeca3_3072_b387_9f26],
+            [0x5f3f_97e8_201a_1775, 0x42f2_3696_b545_65c8],
+        ];
+        assert_eq!(sums, before, "{sums:#x?}");
     }
 }

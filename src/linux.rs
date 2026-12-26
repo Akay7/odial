@@ -8,6 +8,7 @@ pub mod files;
 pub mod kde;
 pub mod link;
 pub mod log;
+pub mod modifiers;
 pub mod output;
 pub mod presence;
 pub mod privilege;

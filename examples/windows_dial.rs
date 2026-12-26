@@ -30,6 +30,7 @@ mod on_windows {
     use odial::dial::{Dial, Effect};
     use odial::setup::{Setup, Sources};
     use odial::windows::devices::{Devices, Light};
+    use odial::windows::modifiers::Modifiers;
     use odial::windows::output::Output;
     use odial::windows::reports::Description;
     use odial::windows::touchpad::{Device, TouchReader, choose, input, list};
@@ -227,7 +228,9 @@ mod on_windows {
         // Only the gestures of odial itself switch the dial here.
         let (_switch, switch) = watch::channel(None);
         let inputs = Inputs { setups, windows, switch };
-        operate(inputs, dial, &mut touches, &mut Always, &mut hardware, sleep(time)).await?;
+        let mut keys = Modifiers::new();
+        operate(inputs, dial, &mut touches, &mut keys, &mut Always, &mut hardware, sleep(time))
+            .await?;
         Ok(())
     }
 
@@ -275,6 +278,8 @@ mod on_windows {
         }
 
         fn use_front(&mut self, _: bool) {}
+
+        fn use_keys(&mut self, _: bool) {}
 
         fn is_settings_open(&mut self) -> bool {
             false
