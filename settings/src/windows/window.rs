@@ -5,7 +5,7 @@ use iced::window::raw_window_handle::RawWindowHandle;
 use iced::window::settings::PlatformSpecific;
 use iced::{Event, Font, Settings, Subscription, Task, event, window};
 use odial::windows::asus as service;
-use odial::windows::scheme;
+use odial::windows::{scheme, settings};
 use windows::Win32::Foundation::HWND;
 
 use super::{asus, changes, icon, order, service as own};
@@ -45,8 +45,9 @@ pub fn events() -> Subscription<Message> {
     Subscription::batch([focus, Subscription::run(changes::colours)])
 }
 
-/// Does what belongs to one of these events.
-pub fn follow(message: &Message) -> Task<Message> {
+/// Does what belongs to one of these events. `is_usual` says whether the window is for the usual
+/// configuration file.
+pub fn follow(message: &Message, is_usual: bool) -> Task<Message> {
     // The user can have stopped the service of ASUS in another window meanwhile, or used the
     // command for the start at sign-in.
     let ask = || {
@@ -58,17 +59,12 @@ pub fn follow(message: &Message) -> Task<Message> {
             Task::perform(async { own::starts_at_sign_in() }, Message::StartsAtSignIn),
         ])
     };
-    let with_handle = |id, act: fn(HWND)| {
-        let run = move |window: &dyn window::Window| {
-            if let Some(window) = handle(window) {
-                act(window);
-            }
-        };
-        window::run(id, run).discard()
-    };
     match message {
         Message::Opened(id) => Task::batch([
-            with_handle(*id, |window| {
+            with_handle(*id, move |window| {
+                if is_usual {
+                    settings::mark(window);
+                }
                 icon::give_own(window);
                 order::opened(window);
             }),
@@ -78,6 +74,15 @@ pub fn follow(message: &Message) -> Task<Message> {
         Message::Unfocused(id) => with_handle(*id, order::unfocused),
         _ => Task::none(),
     }
+}
+
+fn with_handle(id: window::Id, act: impl FnOnce(HWND) + Send + 'static) -> Task<Message> {
+    let run = |window: &dyn window::Window| {
+        if let Some(window) = handle(window) {
+            act(window);
+        }
+    };
+    window::run(id, run).discard()
 }
 
 /// Shows a window that asks something: its button in the taskbar can close it while it is

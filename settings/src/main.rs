@@ -77,10 +77,10 @@ fn open(config: Option<PathBuf>) -> anyhow::Result<()> {
     Ok(run(path?, is_usual, platform_specific)?)
 }
 
-fn run(path: PathBuf, has_preview: bool, platform_specific: PlatformSpecific) -> iced::Result {
+fn run(path: PathBuf, is_usual: bool, platform_specific: PlatformSpecific) -> iced::Result {
     let start = Instant::now();
     let programs = applications::search();
-    let link = if has_preview { link::connect() } else { Link::none() };
+    let link = if is_usual { link::connect() } else { Link::none() };
     let programs = in_time(programs, start + PATIENCE);
     let (drafts, opened) = (link.drafts, link.opened);
     let first = drafts.clone();
@@ -124,7 +124,7 @@ fn run(path: PathBuf, has_preview: bool, platform_specific: PlatformSpecific) ->
         ..Default::default()
     };
     let update = move |window: &mut Window, message| {
-        let task = update(window, message);
+        let task = Task::batch([native::follow(&message, is_usual), update(window, message)]);
         show(&drafts, window.draft());
         task
     };
@@ -149,8 +149,7 @@ fn show(drafts: &watch::Sender<Option<Draft>>, draft: Option<Draft>) {
 }
 
 fn update(window: &mut Window, message: Message) -> Task<Message> {
-    let native = native::follow(&message);
-    let task = match window.update(message) {
+    match window.update(message) {
         Some(Effect::Apply) => Task::perform(async { service::apply() }, Message::Applied),
         Some(Effect::StartAtSignIn(on)) => {
             Task::perform(async move { service::start_at_sign_in(on) }, move |result| {
@@ -164,8 +163,7 @@ fn update(window: &mut Window, message: Message) -> Task<Message> {
             operation::scroll_to(SEARCH_LIST, AbsoluteOffset { x: None, y: Some(position) })
         }
         None => Task::none(),
-    };
-    Task::batch([native, task])
+    }
 }
 
 fn subscription(window: &Window) -> Subscription<Message> {

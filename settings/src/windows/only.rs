@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 use odial::windows::pipe::Names;
 use odial::windows::settings::{self, is_active};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    E_ACCESSDENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::{HSTRING, Owned};
 
@@ -28,15 +30,29 @@ pub struct OnlyWindow {
 pub fn claim() -> anyhow::Result<Option<OnlyWindow>> {
     // With the names of the pipes, so that tests do not meet a window that is in use.
     let name = format!(r"Local\{}-settings", Names::own()?.prefix);
+    claim_with(&name, settings::find_usual, bring_to_front)
+}
+
+/// The same for this name. `find` looks for the window of whoever has it, and `raise` brings that
+/// one to the front.
+pub fn claim_with(
+    name: &str,
+    find: impl Fn() -> Option<HWND>,
+    raise: impl Fn(HWND) -> anyhow::Result<()>,
+) -> anyhow::Result<Option<OnlyWindow>> {
     let start = Instant::now();
     while start.elapsed() < PATIENCE {
-        if let Some(only) = OnlyWindow::new(&name)? {
+        if let Some(only) = OnlyWindow::new(name)? {
             return Ok(Some(only));
         }
         // It may still be opening, or just be closing.
-        if settings::find().is_some() {
-            raise()?;
-            return Ok(None);
+        if let Some(window) = find() {
+            match raise(window) {
+                Ok(()) => return Ok(None),
+                Err(error) if find().is_some() => return Err(error),
+                // It was closed meanwhile, so this one can open.
+                Err(_) => {}
+            }
         }
         sleep(RETRY_DELAY);
     }
@@ -46,11 +62,19 @@ pub fn claim() -> anyhow::Result<Option<OnlyWindow>> {
 impl OnlyWindow {
     /// Nothing if another program has it.
     fn new(name: &str) -> io::Result<Option<Self>> {
-        // SAFETY: the text lives long enough. The handle is new, and closed by its owner, also if
-        // the mutex is an old one. Then the last error says so.
+        // It has to live longer than the question below, because giving back its memory can change
+        // the last error.
+        let name = HSTRING::from(name);
+        // SAFETY: the handle is new, and closed by its owner, also if the mutex is an old one. Then
+        // the last error says so.
         unsafe {
-            let mutex = Owned::new(CreateMutexW(None, false, &HSTRING::from(name))?);
+            let mutex = match CreateMutexW(None, false, &name) {
+                // It belongs to a program with more rights, such as one of an administrator.
+                Err(error) if error.code() == E_ACCESSDENIED => return Ok(None),
+                mutex => mutex?,
+            };
             let is_new = GetLastError() != ERROR_ALREADY_EXISTS;
+            let mutex = Owned::new(mutex);
             Ok(is_new.then_some(Self { _mutex: mutex }))
         }
     }
@@ -60,6 +84,10 @@ impl OnlyWindow {
 /// not allow it. The button of the window in the taskbar flashes then.
 pub fn raise() -> anyhow::Result<()> {
     let Some(window) = settings::find() else { bail!("no settings window is open") };
+    bring_to_front(window)
+}
+
+fn bring_to_front(window: HWND) -> anyhow::Result<()> {
     let start = Instant::now();
     loop {
         settings::raise(window);

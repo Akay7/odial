@@ -15,8 +15,9 @@ use iced_test::runtime::task::into_stream;
 use iced_test::runtime::{Action, window};
 use odial::windows::asus::ServiceState;
 use odial_settings::start_menu::application;
+use odial_settings::window::Message;
 use odial_settings::windows::order::{self, Place, place, within};
-use odial_settings::windows::window::show;
+use odial_settings::windows::window::{follow, show};
 use odial_settings::windows::{applications, asus, changes, icon};
 use windows::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -332,6 +333,29 @@ fn a_question_restores_a_minimised_window() {
     assert!(restored);
 }
 
+/// The user can have come back from **Services**, or from a terminal.
+#[test]
+fn a_window_that_is_used_again_asks_what_has_changed() {
+    let id = iced::window::Id::unique();
+    let asked = |message: &Message| {
+        let mut asked = [0, 0];
+        for action in block_on_stream(into_stream(follow(message, true)).expect("nothing happens"))
+        {
+            match action {
+                Action::Output(Message::InTheWay(_)) => asked[0] += 1,
+                Action::Output(Message::StartsAtSignIn(_)) => asked[1] += 1,
+                Action::Output(other) => panic!("{other:?}"),
+                _ => {}
+            }
+        }
+        asked
+    };
+    assert_eq!(asked(&Message::Opened(id)), [1, 1]);
+    assert_eq!(asked(&Message::Focused(id)), [1, 1]);
+    assert_eq!(asked(&Message::Unfocused(id)), [0, 0]);
+    assert!(into_stream(follow(&Message::OpenScreen, true)).is_none());
+}
+
 /// Prints numbers and no names: which programs somebody has is their own business.
 #[test]
 fn the_start_menu_can_be_read() {
@@ -341,8 +365,14 @@ fn the_start_menu_can_be_read() {
     let known = entries.iter().filter(|entry| application(&entry.as_entry()).is_some()).count();
     println!("{} entries in {time:?}, {known} of them programs", entries.len());
     assert!(entries.iter().all(|entry| !entry.name.is_empty()));
+    let explorer = "=explorer".to_owned();
+    // Every Windows has it.
+    let is_explorer = |classes: &[String]| classes.contains(&explorer);
+    let found = entries.iter().filter_map(|entry| application(&entry.as_entry()));
+    assert_eq!(found.filter(|found| is_explorer(&found.classes)).count(), 1);
     // Its own thread is over, and the next one can start again.
     let programs = applications::search().recv_timeout(Duration::from_secs(60)).unwrap();
     println!("{} programs in the search", programs.len());
     assert!(programs.len() <= known);
+    assert_eq!(programs.iter().filter(|found| is_explorer(&found.classes)).count(), 1);
 }

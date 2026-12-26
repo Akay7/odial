@@ -1,25 +1,52 @@
 //! The settings window, which belongs to another program: finding it, and bringing it to the
 //! front. The on-screen dial and the settings program itself need that.
 
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
-    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetPropW, GetWindow,
+    GetWindowLongPtrW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, SetPropW,
+    ShowWindowAsync, WS_EX_TOOLWINDOW,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, PCWSTR, w};
 
 use super::window::{path_of, program_of, settings_program};
 
-/// The window of the settings program beside this one, if it is on the screen or minimised.
+/// The mark of the window for the usual configuration file. Windows removes it with the window.
+const USUAL: PCWSTR = w!("odial settings for the usual file");
+
+/// Tells the other programs that this window is for the usual configuration file, and not for one
+/// that was named at its start.
+pub fn mark(window: HWND) {
+    // SAFETY: the text lives for ever, and the value is only a number. Without the mark, a second
+    // start says that it does not find the window.
+    let _ = unsafe { SetPropW(window, USUAL, Some(HANDLE(1 as _))) };
+}
+
+/// The window of the settings program beside this one, if it is on the screen or minimised. The
+/// one for the usual file comes first.
 pub fn find() -> Option<HWND> {
     find_of(&settings_program()?)
+}
+
+/// Only the one for the usual file.
+pub fn find_usual() -> Option<HWND> {
+    find_usual_of(&settings_program()?)
 }
 
 /// The front window of the program with this path. Those that the user does not see as a window of
 /// their own do not count: hidden ones, dialogs of another window, and tool windows. winit has one
 /// of these in every program, which is visible for Windows and transparent for the user.
 pub fn find_of(program: &str) -> Option<HWND> {
-    let mut search = Search { program: program.to_lowercase(), found: None };
+    find_usual_of(program).or_else(|| search(program, false))
+}
+
+/// The same with the mark for the usual file.
+pub fn find_usual_of(program: &str) -> Option<HWND> {
+    search(program, true)
+}
+
+fn search(program: &str, is_usual: bool) -> Option<HWND> {
+    let mut search = Search { program: program.to_lowercase(), is_usual, found: None };
     // SAFETY: `search` is only used until this returns. It is an error if the search ends early.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
     search.found
@@ -27,12 +54,14 @@ pub fn find_of(program: &str) -> Option<HWND> {
 
 struct Search {
     program: String,
+    /// Whether only a window with the mark counts.
+    is_usual: bool,
     found: Option<HWND>,
 }
 
 /// Gets every window, from the front to the back, until it returns `false`.
 extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
-    // SAFETY: `find_of` gives it, and waits meanwhile.
+    // SAFETY: `search` gives it, and waits meanwhile.
     let search = unsafe { &mut *(search.0 as *mut Search) };
     let is_there = || {
         // SAFETY: these fail if the window is gone.
@@ -41,6 +70,7 @@ extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
             IsWindowVisible(window).as_bool()
                 && GetWindow(window, GW_OWNER).is_err()
                 && style & WS_EX_TOOLWINDOW.0 == 0
+                && (!search.is_usual || !GetPropW(window, USUAL).is_invalid())
         }
     };
     if is_there() && belongs_to(window, &search.program) {
