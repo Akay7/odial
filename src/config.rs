@@ -76,7 +76,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             show: true,
-            style: Style::Classic,
+            style: if cfg!(target_os = "windows") { Style::Windows } else { Style::Classic },
             size: Size::Normal,
             position: Position::Center,
             margin: 40,
@@ -110,14 +110,25 @@ impl Size {
 pub enum Style {
     Classic,
     Dusk,
-    /// With the colours that the user has chosen in KDE.
+    /// With the colours that the user has chosen for the desktop.
     Kde,
+    /// The same. Every system accepts both names, so that a file works on all of them.
+    Windows,
     Light,
     Minimal,
 }
 
 impl Style {
-    pub const ALL: [Self; 5] = [Self::Classic, Self::Dusk, Self::Kde, Self::Light, Self::Minimal];
+    /// All names, for reading a configuration.
+    pub const ALL: [Self; 6] =
+        [Self::Classic, Self::Dusk, Self::Kde, Self::Windows, Self::Light, Self::Minimal];
+
+    /// The usual name for the colours of the desktop on this system.
+    pub const DESKTOP: Self = if cfg!(target_os = "windows") { Self::Windows } else { Self::Kde };
+
+    /// Those that differ, to choose from.
+    pub const LOOKS: [Self; 5] =
+        [Self::Classic, Self::Dusk, Self::DESKTOP, Self::Light, Self::Minimal];
 
     /// As in the configuration.
     pub fn name(self) -> &'static str {
@@ -125,8 +136,17 @@ impl Style {
             Self::Classic => "classic",
             Self::Dusk => "dusk",
             Self::Kde => "kde",
+            Self::Windows => "windows",
             Self::Light => "light",
             Self::Minimal => "minimal",
+        }
+    }
+
+    /// The one of `LOOKS` that looks the same.
+    pub fn look(self) -> Self {
+        match self {
+            Self::Kde | Self::Windows => Self::DESKTOP,
+            other => other,
         }
     }
 }

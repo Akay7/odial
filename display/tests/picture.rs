@@ -3,7 +3,7 @@
 use odial::config::{Size, Style};
 use odial_display::look::Look;
 use odial_display::message::{Slice, View};
-use odial_display::picture::{Painter, strips};
+use odial_display::picture::{Painter, side_at, strips};
 use resvg::tiny_skia::Pixmap;
 
 const SIZE: u32 = 236;
@@ -29,7 +29,7 @@ fn at(picture: &Pixmap, angle: f64, radius: f64) -> Colour {
 }
 
 fn paint(view: &View) -> Pixmap {
-    Painter::new().paint(view, &classic(), 2)
+    Painter::new().paint(view, &classic(), 2.0)
 }
 
 fn menu(slices: &[(Option<&str>, Option<&str>)], selected: Option<usize>) -> View {
@@ -61,14 +61,41 @@ fn differences(a: &Pixmap, b: &Pixmap, from: f64, to: f64) -> usize {
 
 #[test]
 fn the_picture_fits_the_scale_and_is_clear_around_the_dial() {
-    for scale in [1, 2, 3] {
-        let picture = Painter::new().paint(&menu(&[EMPTY; 4], None), &classic(), scale);
-        assert_eq!((picture.width(), picture.height()), (SIZE * scale, SIZE * scale));
+    let compact = Look::of(Style::Classic, Size::Compact, || None);
+    for (look, scale, side) in [
+        (classic(), 1.0, 236),
+        (classic(), 1.25, 295),
+        (classic(), 1.5, 354),
+        (classic(), 2.0, 472),
+        (classic(), 3.0, 708),
+        (compact, 1.25, 198),
+    ] {
+        assert_eq!(side_at(look.size, scale), side);
+        let picture = Painter::new().paint(&menu(&[EMPTY; 4], None), &look, scale);
+        assert_eq!((picture.width(), picture.height()), (side, side), "at {scale}");
         assert_eq!(picture.pixel(0, 0).unwrap().alpha(), 0);
         assert_ne!(at(&picture, 45.0, RING), CLEAR);
     }
     let off = paint(&View::Off);
     assert!(off.pixels().iter().all(|pixel| pixel.alpha() == 0));
+}
+
+#[test]
+fn the_selected_part_is_at_the_same_angles_at_every_scale() {
+    // Beside the lines between the parts, which are soft.
+    let angles = [2.0, 45.0, 88.0, 92.0, 135.0, 178.0, 182.0, 225.0, 268.0, 272.0, 315.0, 358.0];
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        for selected in 0..4 {
+            let paint =
+                |selected| Painter::new().paint(&menu(&[EMPTY; 4], selected), &classic(), scale);
+            let (nothing, picture) = (paint(None), paint(Some(selected)));
+            for angle in angles {
+                let differs = at(&picture, angle, RING) != at(&nothing, angle, RING);
+                let is_inside = (angle / 90.0) as usize == selected;
+                assert_eq!(differs, is_inside, "{angle} degrees, part {selected} at {scale}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -30,6 +30,8 @@ zbus = { version = "6", default-features = false, features = ["proxy", "service"
 [target.'cfg(target_os = "windows")'.dependencies]
 tokio = { version = "1", features = ["io-util"] }
 windows = { version = "0.62", features = [
+    "UI",
+    "UI_ViewManagement",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",

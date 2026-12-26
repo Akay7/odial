@@ -533,6 +533,8 @@ impl Window {
         }
         let change = |document: &mut Document| match &message {
             Message::ShowDial(show) => document.show_dial(*show),
+            // A click on what is chosen leaves the file as it is, which may be from another system.
+            Message::Style(style) if *style == document.style().look() => {}
             Message::Style(style) => document.set_style(*style),
             Message::Size(size) => document.set_size(*size),
             Message::LeaveScreen(true) => document.set_hide_after(HIDE_AFTER as u32),
@@ -802,8 +804,8 @@ impl Window {
                  function you have chosen. You find this window in the program menu."
             ),
         ];
-        let chosen = document.style();
-        let styles = Style::ALL.into_iter().map(|style| {
+        let chosen = document.style().look();
+        let styles = Style::LOOKS.into_iter().map(|style| {
             button(text(describe_style(style).0))
                 .style(move |_, status| colours.option(style == chosen, status))
                 .on_press_maybe(is_shown.then_some(Message::Style(style)))
@@ -958,6 +960,7 @@ fn describe_style(style: Style) -> (&'static str, &'static str) {
             ("Dusk", "A raised centre, shades of slate, and amber for the selected function.")
         }
         Style::Kde => ("KDE colours", "The colours that you have chosen for your desktop."),
+        Style::Windows => ("Windows colours", "The colours that you have chosen for your desktop."),
         Style::Light => ("Light", "Light colours and a soft shadow."),
         Style::Minimal => {
             ("Minimal", "Only a thin ring, the icons, and the name on a small dark label.")

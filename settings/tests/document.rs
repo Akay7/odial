@@ -1,4 +1,4 @@
-use odial::config::{Config, DEFAULT_CONFIG, Style, Window};
+use odial::config::{Config, DEFAULT_CONFIG, Display, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
 use odial_settings::presets;
 
@@ -482,7 +482,7 @@ fn a_new_section_comes_after_the_last_comment() {
 
 #[test]
 fn the_style_of_the_dial_is_read_and_changed() {
-    assert_eq!(Document::parse("").unwrap().style(), Style::Classic);
+    assert_eq!(Document::parse("").unwrap().style(), Display::default().style);
     let file = "[display]\nmargin = 8 # small\nstyle = \"light\" # bright\n";
     let mut document = Document::parse(file).unwrap();
     assert_eq!(document.style(), Style::Light);

@@ -30,7 +30,7 @@ fn drawing_needs_little_memory() {
         let look = Look::of(style, Size::Normal, || Some(Scheme::BREEZE_DARK));
         for title in ["Volume", "Громкость", "音量", "العربية"] {
             let slices = vec![slice(title), slice("Zoom"), Slice::default()];
-            painter.paint(&View::Menu { slices, selected: Some(0) }, &look, 2);
+            painter.paint(&View::Menu { slices, selected: Some(0) }, &look, 2.0);
         }
     }
     let used = own_memory().saturating_sub(before);
