@@ -29,6 +29,14 @@ One installer SHALL install all programs for all accounts of the computer, with 
 - **WHEN** a newer installer runs while odial also runs for another account that is signed in
 - **THEN** the programs are replaced, and that account has the new odial from its next sign-in on
 
+#### Scenario: A file cannot be replaced
+- **WHEN** a newer installer has ended odial and then cannot replace all files
+- **THEN** it says that it has to be run again, and odial runs again if it ran before
+
+#### Scenario: Unsafe folder
+- **WHEN** somebody names a folder outside of Program Files on the command line of the installer
+- **THEN** the installer refuses it and changes nothing
+
 #### Scenario: Unsupported Windows
 - **WHEN** the computer has a Windows older than Windows 11 24H2
 - **THEN** the installer says so and changes nothing
@@ -43,6 +51,10 @@ Uninstalling SHALL stop the programs of odial in all accounts and remove all pro
 #### Scenario: Another account is signed in
 - **WHEN** odial also runs for another account while it is uninstalled
 - **THEN** it ends there too, and no file is left
+
+#### Scenario: Windows does not say what runs
+- **WHEN** the uninstaller cannot find out which programs run
+- **THEN** it says so, removes what it can, and brings the ASUS dial back if the installer had switched it off
 
 ### Requirement: Start at sign-in on Windows
 On Windows, odial and its display SHALL start when an account signs in, without that account installing anything. An administrator SHALL be able to switch the start off for all accounts in the settings of Windows. Every user SHALL be able to switch it off for their own account with `odial --autostart off`, without administrator rights, and on again with `odial --autostart on`. The settings window offers the same.

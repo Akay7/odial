@@ -48,7 +48,7 @@ Only looked at, nothing was changed.
 
 ## Goals / Non-Goals
 
-**Goals:** the installer that is published is the very file that was checked. Setup never leaves a mixture of old and new programs. What was changed for ASUS can always be undone.
+**Goals:** the installer that is published is the very file that was checked. Setup only replaces files when nothing of odial runs any more, and says so if not all of them could be replaced. What was changed for ASUS can always be undone.
 
 **Non-Goals:** a signature, winget, the Microsoft Store, updates by itself, Windows on ARM, other languages than English. A new `PATH`: the README names the full path of `odial.exe`.
 
@@ -97,10 +97,10 @@ SetupMutex=odial-setup,Global\odial-setup
 ```
 
 - **Files** in `C:\Program Files\odial`, all with `ignoreversion`: the three programs, `default.toml` (from `config/default-windows.toml`), and `LICENSE`, `THIRD-PARTY.txt` and `LICENSES` with `Apache-2.0.txt`, `GPL-3.0-or-later.txt` and `Fluent-icons-MIT.txt`. No `OFL-1.1.txt`: the font Cantarell comes with a library that is only used for Wayland.
-- **The folder** cannot be chosen in the window. It gets its access rights from `Program Files`. A folder such as `C:\odial` could be changed by every user.
+- **The folder** cannot be chosen in the window. It gets its access rights from `Program Files`. A folder such as `C:\odial` could be changed by every user. `/DIR=` still works, so `PrepareToInstall` refuses everything that is not below `Program Files`, with status 7.
 - **`[Icons]`**: `{commonprograms}\Dial settings`, without a folder of its own.
 - **`[Registry]`**: decision 4, with `uninsdeletevalue`. Uninstalling also deletes what Windows keeps for it under `StartupApproved`. Otherwise an odial that is installed later would stay switched off without a reason that anybody sees.
-- **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back.
+- **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back. It can still fail there, for example if another program has a file open. Then it takes back what it has added, also the start at sign-in, and what was replaced stays replaced. So `DeinitializeSetup` starts odial again if it ran before, and says that Setup has to be opened once more. A user can also choose to skip a file, against the advice in that window.
 - **`WinVersionTooLowError`** says "odial needs Windows 11 24H2 or newer".
 
 **Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. Each `build.rs` adds both with the crate `winresource`, only for Windows. They share `packaging/windows/resources.rs`, which also builds in the manifest of stage 4. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it: a flat dial with two colours and no shading, as the owner wants it. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
@@ -123,16 +123,22 @@ The original plan was to start `odial --session` there and said that every user 
 
 Alternatives: an entry in the `Run` key of each user would show the switch to everybody. But a new account would not have it, and uninstalling could not remove it from accounts that are not signed in. Task Scheduler does not show its tasks among the startup apps, and ordinary users cannot change those for all accounts.
 
-**Not with an administrator's rights.** `--session`, and so also `--autostart`, refuses with status 2 if its token was elevated by the prompt (`TokenElevationType` is `TokenElevationTypeFull`) or if it runs in session 0, where services and tools for remote installation run. Otherwise a Setup that was started as administrator would start odial with these rights, and every command of the dial would have them. If Windows has the prompts switched off, there is no other token, and odial runs. The rule is a pure function. Tests of stage 4 start the real program on GitHub, where everything is elevated. They set `ODIAL_PIPES`, and then this rule does not apply.
+**Not with an administrator's rights.** `--session`, and so also `--autostart`, refuses with status 2 if its token was elevated by the prompt (`TokenElevationType` is `TokenElevationTypeFull`) or if it runs in session 0, where services and tools for remote installation run. Otherwise a Setup that was started as administrator would start odial with these rights, and every command of the dial would have them. If Windows has the prompts switched off, there is no other token, and odial runs.
+
+For the built-in administrator, the type is the same as for an ordinary user (`TokenElevationTypeDefault`), although it has all rights. That is right if this account has signed in itself. But if a user starts Setup as administrator with its password, odial would run with its rights at the desktop of the user. So `--session` also refuses if the desktop belongs to somebody else: `WTSEnumerateProcessesW` tells the user of the program that owns `GetShellWindow`, normally Explorer. An administrator gets this for all programs, an ordinary user only for their own. So if nothing is told, also because of an error, odial runs. Both sides are compared by their security identifiers and not by their names, which differ in form for accounts of Microsoft and of companies. That Windows tells the own user was tried on the laptop. The case with the other administrator was not: the account is switched off there, as usual.
+
+The rule is a pure function. Tests of stage 4 start the real program on GitHub, where everything is elevated. They set `ODIAL_PIPES`, and then this rule does not apply.
 
 ### 5. Replacing and removing programs that run
 
-`PrepareToInstall` does this if the program folder already exists. The same steps run in `CurUninstallStepChanged(usAppMutexCheck)`, which comes after the confirmation and can still stop with `Abort`.
+`PrepareToInstall` does this, also for a first installation: it finds nothing then, but Setup knows that WMI answers before it changes anything. The same steps run in `CurUninstallStepChanged(usAppMutexCheck)`, which comes after the confirmation and can still stop with `Abort`.
 
-1. **Look.** WMI (`WbemScripting.SWbemLocator`, `Win32_Process`) lists the processes with odial's three names whose `ExecutablePath` is in `{app}`, with their session. A program that somebody built themselves is in another folder and stays alone. Setup remembers whether odial ran.
+1. **Look.** WMI (`WbemScripting.SWbemLocator`, `Win32_Process`) lists the processes with odial's three names whose `ExecutablePath` is in `{app}`, with their session. A program that somebody built themselves is in another folder and stays alone. Setup remembers whether odial ran, and looks again after the next step, because saving in the settings window starts odial.
 2. **Settings window.** `taskkill /PID` without `/F` closes it like a click on its cross. If it is still there after three seconds, it has a question for the user. Setup says so, with "Retry" and "Cancel". In the session of another account it cannot be closed kindly: Setup says that changes there get lost, with "OK" and "Cancel". Unattended, it is ended by force after ten seconds. This is the first step, so "Cancel" leaves everything as it was.
 3. **odial and the display.** `odial --stop`, by `ExecAsOriginalUser`, or by `Exec` while uninstalling. That switches light and dial off properly.
 4. **The rest.** `taskkill /F /PID` for everything that is still in the list, in one go: `--session` waits three seconds before it starts something again. This repeats until the list is empty, for ten seconds at most. Otherwise Setup names the program, starts odial again and stops.
+
+**If WMI does not answer**, Setup starts odial again if it has stopped it, and ends with status 7. Uninstalling goes on: it calls `odial --stop`, says that files in use stay, and brings the dial of ASUS back, which needs no WMI. Otherwise odial could never be removed, and that dial would stay off.
 
 Ending odial by force in the session of another account does no harm. Only one session is at the screen, and in all others the dial is off and the pointer free.
 
@@ -148,16 +154,16 @@ Alternative: Setup's own way with the Restart Manager. It cannot end programs of
 
 Only `ASUSDialService` is switched off. `AsusDialPadService` belongs to the driver of the touchpad and stays, because odial goes along with the dial of that driver (`follow-windows-desktop`, decision 6). Settings of the driver are not changed.
 
-A `[Tasks]` entry `asusdial`, selected, with `Check: OfferAsusDial`. The check is true if `ASUSDialService` exists and runs or is not disabled, and if Setup has a window or `/TASKS` or `/MERGETASKS` names `asusdial`. So nothing happens unattended without being asked for, and an update only offers it again if ASUS has switched something on. Setup remembers an earlier "no" by itself (`UsePreviousTasks`).
+A `[Tasks]` entry `asusdial`, selected, with `Check: OfferAsusDial`. The check is true if `ASUSDialService` exists and runs or is not disabled, and if Setup has a window or `/TASKS` or `/MERGETASKS` names `asusdial`. So nothing happens unattended without being asked for, and an update only offers it again if ASUS has switched something on. Setup remembers an earlier "no" by itself (`UsePreviousTasks`), but only until the next update without the offer, such as an unattended one: that one stores that there was nothing to choose. The offer is selected again after it.
 
 If it is selected, `CurStepChanged(ssPostInstall)` does this before it starts odial:
 
-1. Unless there is a note already: write `Start`, `DelayedAutostart` and `Running` below `HKLM\SOFTWARE\odial\AsusDial`. The first two are copied from the service's own key; the state comes from `Win32_Service`. The note comes first, so that a crash cannot lose it.
+1. Unless there is a note already: write `Start`, `DelayedAutostart` and `Running` below `HKLM\SOFTWARE\odial\AsusDial`. The first two are copied from the service's own key; the state comes from `Win32_Service`. If Windows does not tell it, the dial of ASUS stays on, and the last page says so. The note comes first, so that a crash cannot lose it.
 2. `sc.exe config ASUSDialService start= disabled`, then `sc.exe stop ASUSDialService`. In this order nothing can start it in between. Status 1062 means that it did not run.
 3. Wait up to 30 seconds until it is stopped. If it is not, the last page says that the ASUS dial is off after the next restart. Until then odial waits, as stage 3 does it.
 4. End `AsusDialAgent.exe` and `AsusDial.exe` if they are still there, in all sessions. Only if their path is below `Program Files\ASUS\`, or in `WindowsApps` with the name of the package from the table. Task 4.1 tells whether this is needed.
 
-Uninstalling reads the note after odial has ended, in `CurUninstallStepChanged(usUninstall)`: start type back (`auto`, `delayed-auto`, `demand` or `disabled`), `sc.exe start` if it ran and is not disabled, then delete the note. A service that does not exist any more is skipped. If something fails, the note stays and the uninstaller names the service. The key is made by the code and not by `[Registry]`, so that nothing else deletes it.
+Uninstalling reads the note after odial has ended, in `CurUninstallStepChanged(usUninstall)`: start type back (`auto`, `delayed-auto`, `demand` or `disabled`), `sc.exe start` if it ran and is not disabled, then delete the note. A service that does not exist any more is skipped, and so is one that is not disabled any more: whoever has changed it wants it so. If something fails, the note stays, and the uninstaller shows the two commands that switch the dial on again. Both are needed, because Windows does not start a disabled service. Unattended, they are only in the log. The status is 0 nevertheless: Inno Setup decides it when it deletes its own data, before the last steps, and only stopping would change it. Then odial would stay. The key is made by the code and not by `[Registry]`, so that nothing else deletes it.
 
 Switching off is not a function of odial itself, because that never has the rights for it.
 
@@ -175,16 +181,16 @@ The programs keep their licences: `odial-settings` is under GPL 3 or later on Wi
 
 ### 8. The check
 
-`packaging/windows/test-installer.ps1 -Setup … -TooOld …` changes the computer. It only runs with `CI=true`, and refuses if odial or a service of ASUS is already there. So it cannot hit the laptop by mistake.
+`packaging/windows/test-installer.ps1 -Setup … -TooOld …` changes the computer. It only runs with `CI=true`, `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`, so also not on a computer of somebody that takes work from GitHub, and refuses if odial or a service of ASUS is already there. So it cannot hit the laptop by mistake.
 
 | Part | How |
 |---|---|
 | Too old | The second Setup of `build-installer.ps1`, with `/DMinimum=10.0.65000`, ends with status 1 and leaves nothing |
-| First installation, unattended | Status 0; exactly the expected files, so also no font; shortcut; `Run` value; entry among the installed apps with the version; name and version in the programs; services of ASUS as before |
+| First installation, unattended | Status 0; exactly the expected files, so also no font; shortcut; `Run` value; entry among the installed apps with the version; name and version in the programs; services of ASUS as before. Before that, two folders outside of `Program Files` are refused |
 | Rights | A local user made for this cannot write into the folder. odial does not run, because Setup was started as administrator there |
 | Programs | As that user: `--version` of all three, `--check`, and `--session`, which keeps running |
-| Update | While that user's odial runs, and with a changed file in the folder: the programs end, the file is replaced, and nothing asks for a restart |
-| Dial of ASUS | Stand-in services with the same names, from a few lines of C# that Windows PowerShell can compile. Without being asked, with `/MERGETASKS=asusdial`, with `!asusdial`, after two updates, and with `ASUSDialService` removed. `AsusDialPadService` is never changed |
+| Update | While that user's odial runs, and with a changed file in the folder: the programs end, the file is replaced, and nothing asks for a restart. With a file that is held open: Setup fails and says so, and the next one repairs it |
+| Dial of ASUS | Stand-in services with the same names, from a few lines of C# that Windows PowerShell can compile. Without being asked, with `/MERGETASKS=asusdial`, with `!asusdial`, after two updates, with `ASUSDialService` changed by somebody else, and with it removed. `AsusDialPadService` is never changed |
 | Uninstalling | While odial runs: folder, shortcut, keys and notes are gone within ten seconds; the start types are back and the services run; the user's configuration is still there |
 
 It cannot check the prompt for an administrator, the window with the offer, and the start as the ordinary user after it. Those are on the list for the laptop in docs/releasing.md, like everything that needs a touchpad.
@@ -202,7 +208,7 @@ For the laptop, the artifact of the branch is used. So it needs neither Inno Set
 - [A virus scanner distrusts odial] → README asks to report it. Nothing is hidden or packed.
 - [Uninstalling from an account without administrator rights runs as the administrator, whom `odial --stop` does not see as the same user] → odial is then ended by force, and if the dial is on at that moment, its light can stay on. With the driver of ASUS, a swipe switches it off. The list for the laptop has this case.
 - [An update by ASUS brings its services back] → odial waits and the settings window says why. The next Setup offers to switch them off again.
-- [WMI is broken on a computer] → Setup says that it cannot look for running programs and stops before it changes anything.
+- [WMI is broken on a computer] → Setup says so and stops before it changes anything. Uninstalling goes on, see decision 5. Neither can be tried on GitHub.
 - [The list for the laptop is not done before a release] → docs/releasing.md puts it before the tag.
 
 ## Migration Plan

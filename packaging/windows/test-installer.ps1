@@ -35,8 +35,11 @@ function Get-Value([string]$Key, [string]$Name) {
 }
 
 # Why this must not run here. Nothing if it may.
-function Get-Refusal([string]$Ci) {
-    if ($Ci -ne 'true') { return 'this changes the computer, so it only runs on GitHub' }
+function Get-Refusal([string]$Ci, [string]$Actions, [string]$Runner) {
+    # Not on a computer of somebody that only takes work from GitHub, either.
+    if ($Ci -ne 'true' -or $Actions -ne 'true' -or $Runner -ne 'github-hosted') {
+        return "this changes the computer, so it only runs on GitHub's own ones"
+    }
     if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $entry) -or
         $null -ne (Get-Value $run 'odial')) {
         return 'odial is already installed on this computer'
@@ -172,7 +175,21 @@ function Test-TooOld {
     Expect 'nothing was installed' $false ((Test-Path -LiteralPath $app) -or (Test-Path $entry))
 }
 
+# The last lines of Setup's log have this text.
+function Expect-Logged([string]$What, [string]$Text) {
+    $log = Get-ChildItem -LiteralPath $work -Filter '*.log' | Sort-Object Name | Select-Object -Last 1
+    $told = Select-String -LiteralPath $log.FullName -SimpleMatch $Text
+    Expect $What $true ($null -ne $told)
+}
+
 function Test-First {
+    # Every user could change the programs there.
+    $unsafe = "$env:SystemDrive\odial-check"
+    Expect "Setup refuses $unsafe" 7 (Invoke-Setup $Setup "/DIR=`"$unsafe`"")
+    # Setup itself has another status for this one.
+    $status = Invoke-Setup $Setup "/DIR=`"$env:ProgramFiles\..\odial-check`""
+    Expect 'also if it is named in another way' $true ($status -ne 0)
+    Expect 'nothing is there' $false (Test-Path -LiteralPath $unsafe)
     Install
     $expected = 'LICENSE', 'LICENSES\Apache-2.0.txt', 'LICENSES\Fluent-icons-MIT.txt',
         'LICENSES\GPL-3.0-or-later.txt', 'THIRD-PARTY.txt', 'default.toml', 'odial-display.exe',
@@ -263,6 +280,14 @@ function Test-Update {
     Expect 'no restart is needed' $null $restart
     Expect 'a program elsewhere goes on' $false $other.HasExited
     $other.Kill()
+
+    # A file that cannot be replaced
+    $held = [IO.File]::Open("$app\THIRD-PARTY.txt", 'Open', 'Read', 'Read')
+    try { $status = Invoke-Setup $Setup } finally { $held.Dispose() }
+    Expect 'Setup fails if it cannot replace a file' $true ($status -ne 0)
+    Expect-Logged 'Setup says that it is not complete' 'odial is not completely installed'
+    Install
+    Expect 'the next Setup repairs it' "`"$app\odial.exe`" --autostart" (Get-Value $run 'odial')
 }
 
 function Test-Uninstall {
@@ -316,6 +341,13 @@ function Test-AsusDial {
     Uninstall
     Expect 'it is as before, and does not run' '3 0 Stopped' (Get-Facts $dial)
 
+    New-Dial 'auto' $true
+    Install '/MERGETASKS=asusdial'
+    sc.exe config $dial start= demand | Out-Null
+    Uninstall
+    Expect 'whoever changed it meanwhile keeps that' '3 0 Stopped' (Get-Facts $dial)
+    Expect 'the note is gone, too' $false (Test-Path -LiteralPath $notes)
+
     New-Dial 'disabled' $false
     Install '/MERGETASKS=asusdial'
     Expect 'there is nothing to switch off' $false (Test-Path -LiteralPath $notes)
@@ -334,9 +366,7 @@ function Test-AsusDial {
     }
     Install '/MERGETASKS=asusdial'
     Expect 'it is off after a restart' '4 0 Running' (Get-Facts $dial)
-    $log = Get-ChildItem -LiteralPath $work -Filter '*.log' | Sort-Object Name | Select-Object -Last 1
-    $told = Select-String -LiteralPath $log.FullName -SimpleMatch 'off after the next restart'
-    Expect 'Setup says so' $true ($null -ne $told)
+    Expect-Logged 'Setup says so' 'off after the next restart'
     Expect 'only the program of ASUS was ended' $true, $false ($others | ForEach-Object { $_.HasExited })
     $others[1].Kill()
     Uninstall
@@ -362,7 +392,7 @@ function Test-AsusDial {
     Expect 'the service of the driver was left alone' $on (Get-Facts $driver)
 }
 
-$refusal = Get-Refusal $env:CI
+$refusal = Get-Refusal $env:CI $env:GITHUB_ACTIONS $env:RUNNER_ENVIRONMENT
 if ($refusal) { throw "refused: $refusal" }
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath

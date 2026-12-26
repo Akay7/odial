@@ -30,7 +30,7 @@ If the ASUS dial can start or runs, the installer SHALL offer to end it and to k
 - **THEN** odial is installed, the installer says that the ASUS dial is off after the next restart, and the service does not start again
 
 ### Requirement: Bringing the ASUS dial back
-Uninstalling odial SHALL give the service, if its installer switched it off, the start type it had before, and SHALL start it if it ran.
+Uninstalling odial SHALL give the service, if its installer switched it off and it is still switched off, the start type it had before, and SHALL start it if it ran. If that fails, the uninstaller SHALL say how to do it by hand.
 
 #### Scenario: Uninstalled
 - **WHEN** odial switched the ASUS dial off, was updated twice, and is then uninstalled
@@ -39,6 +39,10 @@ Uninstalling odial SHALL give the service, if its installer switched it off, the
 #### Scenario: Never switched off
 - **WHEN** the user declined the offer and switched the service off without odial
 - **THEN** uninstalling odial does not switch it on
+
+#### Scenario: Changed meanwhile
+- **WHEN** odial switched the ASUS dial off, and an update of ASUS or the user has given its service another start type since
+- **THEN** uninstalling odial leaves the service as it is
 
 #### Scenario: Removed meanwhile
 - **WHEN** odial switched the ASUS dial off, the user removed the software of ASUS, and then uninstalls odial
