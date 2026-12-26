@@ -6,6 +6,7 @@
 - [x] 1.2 Write a failing test that a new window in front is news, then follow it in `session::follow`; it passes
 - [x] 1.3 Measure how long `facts` takes before and after; it stays below a tenth of a millisecond more *(on the PX13, 3000 times: 0.16 ms instead of 0.11 ms in the middle)*
 - [x] 1.4 README, docs/features.md, and a line in docs/windows-trials.md
+- [x] 1.5 After the review: a test that `facts` has the program in front, seen failing without it
 
 ## 2. Checks and review
 

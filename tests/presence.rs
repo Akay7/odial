@@ -14,12 +14,13 @@ use odial::setup::Setup;
 use odial::touch::{Point, Touch};
 use odial::windows::asus::{self, ServiceState};
 use odial::windows::presence::{Facts, NOBODY, Station, Watcher, why_away};
-use odial::windows::{events, session};
+use odial::windows::{events, session, window};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, timeout};
 use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GetDesktopWindow, OBJID_WINDOW, WM_APP, WM_WTSSESSION_CHANGE,
+    EVENT_SYSTEM_FOREGROUND, GetDesktopWindow, GetForegroundWindow, OBJID_WINDOW, WM_APP,
+    WM_WTSSESSION_CHANGE,
 };
 
 const LOCKED: &str = "the screen is locked";
@@ -191,6 +192,28 @@ async fn windows_itself_can_be_asked() {
     watcher.check().await.unwrap();
 }
 
+/// Without that, nobody would notice the lock picture.
+#[tokio::test]
+async fn the_program_in_front_belongs_to_the_facts() {
+    let mut computer = session::Computer::new(Arc::new(Notify::new())).unwrap();
+    for _ in 0..20 {
+        // SAFETY: always allowed.
+        let in_front = || unsafe { GetForegroundWindow() };
+        let before = in_front();
+        let front = computer.facts().unwrap().front;
+        let seen = (!before.is_invalid()).then(|| window::read(before));
+        // An app from the Store is in a frame of another program, which `read` looks through.
+        let is_framed = seen.as_ref().is_some_and(|seen| seen.kind == "ApplicationFrameWindow");
+        if in_front() == before && !is_framed {
+            let path = seen.map(|seen| seen.executable).filter(|path| !path.is_empty());
+            assert_eq!(front, path);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eprintln!("skipped: an app from the Store is in front, or the window changes all the time");
+}
+
 /// Sent here as Windows does it when the screen is locked or covered.
 #[tokio::test]
 async fn what_windows_tells_about_the_session_is_news() {
@@ -210,7 +233,8 @@ async fn what_windows_tells_about_the_session_is_news() {
     panic!("everything is news");
 }
 
-/// Nothing else tells that the lock picture has come or gone.
+/// This is how odial learns at once that the lock picture has come or gone. Otherwise it only knows
+/// when it asks again.
 #[tokio::test]
 async fn another_window_in_front_is_news() {
     let news = Arc::new(Notify::new());
