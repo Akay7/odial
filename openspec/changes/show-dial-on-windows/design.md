@@ -38,6 +38,8 @@ From the earlier stages this one needs:
 
 ### Not known yet
 
+What has to be tried by hand is in docs/windows-trials.md.
+
 - Whether a mouse or finger that moves fast loses the dial (decision 4).
 - Whether new colours can be read as soon as Windows tells about them (decision 5), and how the light mode and a contrast theme look on a real screen. The colours of these modes were only calculated, because nobody may change the settings of the laptop without its owner.
 - Whether the dial moves on when its screen is unplugged, its scale changes or the taskbar moves, and whether it is on a second virtual desktop.
@@ -98,7 +100,7 @@ While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPIC
 
 The mouse comes from `GetMessagePos`, in pixels of the screen. The coordinates in the message count from the disc, which moves. Both halves are signed: a screen on the left has negative ones.
 
-Not certain: Microsoft's page on `SetCapture` says that a window in the background keeps the mouse while the button is down, and also that only the active window can. Nobody has dragged the dial with a real mouse yet; task 5.4 finds out. If the dial loses a fast mouse, a timer reads `GetCursorPos` and `GetAsyncKeyState` during the drag instead.
+Not certain: Microsoft's page on `SetCapture` says that a window in the background keeps the mouse while the button is down, and also that only the active window can. The owner has dragged the dial once, and it stayed where it was dropped. Whether a fast mouse can leave it behind is not known, see task 5.8. If so, a timer reads `GetCursorPos` and `GetAsyncKeyState` during the drag instead.
 
 ### 5. Colours of Windows
 
@@ -198,7 +200,7 @@ Only the last test shows the dial on the visible desktop for a moment, and says 
 ## Risks / Trade-offs
 
 - [Something is above the dial: the Start menu, a program that has the whole screen for itself (exclusive mode), or another topmost window that appears later] → Windows does not allow more for an ordinary program. The dial goes on top each time it appears.
-- [The dial is missing on another virtual desktop] → Windows without an entry in the taskbar should be on all of them. Task 5.6 checks that.
+- [The dial is missing on another virtual desktop] → Windows without an entry in the taskbar should be on all of them. Task 5.10 checks that.
 - [While the pointer is on the dial, scrolling reaches the dial and not the window below] → As on Linux today. Changing it is a change of its own for both systems.
 - [An icon is on this computer and still slow: a link to another computer, or a file that is only in the cloud] → The dial waits for it, as on Linux with a network folder. It only affects who has chosen such an icon.
 - [`UISettings` and DirectWrite need much memory] → They do not, see "Measured there".

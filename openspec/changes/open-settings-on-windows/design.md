@@ -102,7 +102,7 @@ Closing a minimised window with changes, for example from its picture in the tas
 
 ### 3. Changes in Windows while the window is open
 
-`UISettings.ColorValuesChanged` reports mode, accent and contrast themes. It calls from a thread of its own, and only as long as the object lives. The handler sends into a channel, and the stream from it, which also keeps the object, becomes `Message::Colours`, in the same way as `Recalled` today. For every event `scheme::chosen` is read again. An unchanged scheme is not sent. Whether the new colours can already be read when the event comes is not certain, so it is read once more 200 ms later. Task 1.5 tries it. `changes::follow` has these rules, and gets the events, the pause and what to read, so its test needs no Windows settings.
+`UISettings.ColorValuesChanged` reports mode, accent and contrast themes. It calls from a thread of its own, and only as long as the object lives. The handler sends into a channel, and the stream from it, which also keeps the object, becomes `Message::Colours`, in the same way as `Recalled` today. For every event `scheme::chosen` is read again. An unchanged scheme is not sent. Whether the new colours can already be read when the event comes is not certain, so it is read once more 200 ms later. Task 1.8 tries it. `changes::follow` has these rules, and gets the events, the pause and what to read, so its test needs no Windows settings.
 
 `Message::Mode` stays for Linux without KDE.
 
@@ -146,7 +146,7 @@ If nothing is left, the entry is left out. Merging and sorting stay as they are.
 
 The window saves this form for what it finds in the Start menu, for example `match = ["=firefox"]`. Only a name that has lost a version stays without it: `gimp` has to fit `gimp-3.2.exe`, too. On Linux nothing changes, because a class there often is a part of another one that belongs to the same program. A pattern without `=` works as before, so do all existing files.
 
-What this costs: a program whose windows belong to another file of its folder, such as `tool.exe` with `toolui.exe`, was found by chance before and is not any more. The README says how to find the right name.
+What this costs: a program whose windows belong to another file of its folder, such as `tool.exe` with `toolui.exe`, was found by chance before and is not any more. The README says what to do then: hold the centre of the dial in that program, and the settings add it with the right name.
 
 COM needs a thread with a single-threaded apartment, so this runs on its own, started before the window. The window waits for it for up to 500 ms, together with the menu from odial. If it comes later, `Message::Programs` replaces the list. Names in the list of apps then change from the pattern to the name.
 
@@ -165,7 +165,7 @@ Presets and layouts keep one table with a branch where the systems differ.
 | Inkscape, LibreOffice, MuseScore | Both, so Ctrl + Y | `share/keys/inkscape.xml`, `Accelerators.xcu`, Qt's standard keys |
 | Blender, Krita, Kdenlive | Ctrl + Shift + Z | `blender_default.py`, `kritamenu.action`, `kstandardshortcut.cpp` in KConfig |
 
-Every other function of `layouts` has the same shortcut on Windows. Checked on 2026-12-26 against the newest sources: Firefox and Thunderbird (`browser-sets`, `ShortcutUtils`, `mainKeySet`), Chrome (`accelerator_table.cc` and its help for Windows), LibreOffice, Shotcut, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC (`libvlc-module.c`), mpv (`input.conf`), Okular and VS Code. For **Cuts** in Kdenlive only lists of shortcuts by others were found, which agree. None of it was tried in the programs on Windows, see task 3.5.
+Every other function of `layouts` has the same shortcut on Windows. Checked on 2026-12-26 against the newest sources: Firefox and Thunderbird (`browser-sets`, `ShortcutUtils`, `mainKeySet`), Chrome (`accelerator_table.cc` and its help for Windows), LibreOffice, Shotcut, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC (`libvlc-module.c`), mpv (`input.conf`), Okular and VS Code. For **Cuts** in Kdenlive only lists of shortcuts by others were found, which agree. None of it was tried in the programs on Windows yet, see task 3.5.
 
 Names: `chrome.exe` needs the entry `=chrome` in `layouts`. It must be the whole class, because websites that Chrome installed have the id `Chrome._crx_…`. All others are found by the names that are there already.
 
@@ -204,7 +204,7 @@ The dial makes itself topmost each time it appears, and would then cover an acti
 `Opener` in the display opens the window or starts `odial-settings --raise`, as on Linux. Two things differ on Windows:
 
 - **The lock.** On Linux, the new window gets the locked file as its input and so counts as open at once. On Windows that does not work, see above: odial would let the dial hide while the window is still starting. So the display keeps its lock until the window ends. A thread waits for that and then drops the lock. `is_open` asks whether the thread has finished, and then the file as before. Both ways are in `platform::started`.
-- **The right to come to the front.** Windows only gives it to the program that got the last input, which is the display with its click. It passes it on with `AllowSetForegroundWindow` before it starts the program, and to all programs until the next click or key (`ASFW_ANY`): for the new program alone, Windows answers "The parameter is incorrect", because that has no window yet. Task 5.3 finds out whether the display has it, because its window takes no focus. If not, `keybd_event` with an unused key is tried, and otherwise the button in the taskbar flashes, which is what Windows does by itself.
+- **The right to come to the front.** Windows only gives it to the program that got the last input, which is the display with its click. It passes it on with `AllowSetForegroundWindow` before it starts the program, and to all programs until the next click or key (`ASFW_ANY`): for the new program alone, Windows answers "The parameter is incorrect", because that has no window yet. It was not certain that the display has it, because its window takes no focus. `settings-by-holding-on-windows` has made that harmless: if Windows refuses, the settings program sends an empty mouse event and asks again. If Windows still refuses, the button in the taskbar flashes, which is what Windows does by itself.
 
 The program is `odial-settings.exe` beside the display. It is not looked for in `PATH`, as on Linux: all programs of odial are in one folder here.
 
@@ -247,16 +247,16 @@ At the start and with every `Focused`, the window asks `windows::asus`. On Linux
 
 It is called `ASUSDialService` inside, but **Services** lists it under this name. `AsusDialPadService` must stay on, see `follow-windows-desktop`, decision 6.
 
-If Windows refuses the answer, stage 3 counts that as in the way, too. The bar then says so instead. The installer will offer to do this; `install-on-windows` adds that to the text.
+If Windows refuses the answer, stage 3 counts that as in the way, too. The bar then says so instead. The installer offers to do this as well, see `install-on-windows`. The text does not say so, because it has to be right for an odial without the installer, too.
 
-While the driver of ASUS switches the dial, the idle time has no effect. If the page of the dial shows one of these settings, it says so beside it.
+While the driver of ASUS switches the dial, the setting `idle_timeout` has no effect. The page of the dial does not show it, so the window has nothing to say about that.
 
 Asking each time the window becomes active needs no timer, and that is when the user comes back from **Services**.
 
 ## Risks / Trade-offs
 
-- [Rules for the Start menu miss a program: its window belongs to another file, as with Git Bash] → Its menu never applies. The user can write the right name into the file, and the README says how to find it. New hosts and helpers are added to the list.
-- [Reading the Start menu takes longer after the computer has just started] → The window opens anyway, and names come later. Task 3.2 measures it.
+- [Rules for the Start menu miss a program: its window belongs to another file, as with Git Bash] → Its menu never applies. The user can hold the centre of the dial in it, and the settings then add the right name. New hosts and helpers are added to the list.
+- [Reading the Start menu takes longer after the computer has just started] → The window opens anyway, and names come later. Task 3.7 tries it.
 - [The window flashes white before its first picture in dark mode: iced shows it, and draws after that] → Its surface was dark from the start, see above. Task 1.6 looks with eyes. If it does flash: open it with `visible: false`, hide it from the user with `DWMWA_CLOAK` in `window::run`, show it with `set_mode`, and take the cloak away after the first frame. A window that is only hidden would never draw that frame. This way is not tried yet.
 - [Two starts at the same moment] → The mutex decides, and only one opens a window.
 - [A program that runs as administrator is in front] → Windows lets no ordinary program come before it. The button in the taskbar flashes.
