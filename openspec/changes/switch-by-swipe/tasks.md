@@ -1,5 +1,7 @@
 # Tasks
 
+This change can only be archived after `follow-windows-desktop`, which adds the spec `asus-dial`.
+
 ## 1. Swipe
 
 - [x] 1.1 Write failing tests in `tests/dial.rs` and `tests/daemon.rs`: holding the icon does nothing, the swipe opens the dial, a second finger after it changes nothing, a dial that is already on stays closed at the start and after a pause; change `dial` and `daemon`
@@ -11,4 +13,4 @@
 ## 2. Checks and review
 
 - [x] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems
-- [ ] 2.2 Independent review done and findings resolved
+- [x] 2.2 Independent review done and findings resolved

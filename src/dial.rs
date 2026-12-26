@@ -243,11 +243,12 @@ impl Dial {
         effects
     }
 
-    /// `follow` for a change that the user has just made, with a swipe.
+    /// `follow` for a change while odial runs. If the driver has switched its dial on, the user has
+    /// swiped. If it has only just begun to switch, its dial may have been on for long.
     pub fn swiped(&mut self, switch: Option<bool>, now: Instant) -> Vec<Effect> {
-        let was_on = self.on;
+        let was_off = self.is_switched_elsewhere && !self.on;
         let mut effects = self.follow(switch);
-        if self.on && !was_on {
+        if self.on && was_off {
             self.open(now, &mut effects);
         }
         effects

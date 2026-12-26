@@ -1444,6 +1444,9 @@ fn a_change_of_that_switch_opens_the_menu_on_the_screen() {
     assert_eq!(rig.dial.swiped(Some(false), rig.now), [Effect::Switch(false)]);
     assert_eq!(rig.dial.swiped(Some(true), rig.now), opened, "each time");
     assert_eq!(rig.dial.swiped(None, rig.now), [], "the driver is gone");
+    // It comes back, for example after an update, and nobody has swiped.
+    rig.flick();
+    assert_eq!(rig.dial.swiped(Some(true), rig.now), [Effect::Switch(true)]);
 }
 
 #[test]

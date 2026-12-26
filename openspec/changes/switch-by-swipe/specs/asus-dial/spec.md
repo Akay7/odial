@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Dial of the touchpad driver
-The touchpad driver of ASUS has a dial of its own, which a swipe from the corner icon switches together with the light. While that driver switches the dial, odial's dial SHALL be on exactly while the driver's is, also after a start and after a pause, and odial SHALL NOT switch the light or the dial itself. When the driver switches its dial on while odial runs and does not pause, odial's dial SHALL also open. After a start or a pause it SHALL stay closed. Without that driver, or with its dial switched off for good, odial SHALL switch the dial and the light as on Linux.
+The touchpad driver of ASUS has a dial of its own, which a swipe from the corner icon switches together with the light. While that driver switches the dial, odial's dial SHALL be on exactly while the driver's is, also after a start and after a pause, and odial SHALL NOT switch the light or the dial itself. When the driver switches its dial on while odial runs and does not pause, odial's dial SHALL also open. After a start, after a pause, and when a driver with its dial on has only just begun to do that, it SHALL stay closed. Without that driver, or with its dial switched off for good, odial SHALL switch the dial and the light as on Linux.
 
 #### Scenario: Swipe
 - **WHEN** a finger swipes from the corner icon to the centre, and later again
@@ -11,6 +11,10 @@ The touchpad driver of ASUS has a dial of its own, which a swipe from the corner
 
 #### Scenario: On before odial starts
 - **WHEN** odial starts while the light of the dial is on
+- **THEN** odial's dial is on, but not on the screen
+
+#### Scenario: Update of the driver
+- **WHEN** odial's dial is off, and the driver of ASUS comes back with its dial on
 - **THEN** odial's dial is on, but not on the screen
 
 #### Scenario: Unlocked again

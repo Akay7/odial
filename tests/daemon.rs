@@ -97,6 +97,8 @@ struct Recorder {
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
     broken: bool,
+    /// Also logs that the dial opens. Otherwise, touches of the dial would log it, too.
+    tells_opening: bool,
 }
 
 impl Machine for Recorder {
@@ -132,6 +134,9 @@ impl Machine for Recorder {
             Effect::Run(Action::Scroll(_)) if self.broken => return Err(io::Error::other("gone")),
             Effect::Run(Action::Scroll(steps)) => log.push(format!("scroll {steps}")),
             Effect::Feedback(Feedback::Closed) => log.push("closed".into()),
+            Effect::Feedback(Feedback::View { selected: None, .. }) if self.tells_opening => {
+                log.push("opened".into());
+            }
             _ => {}
         }
         Ok(())
@@ -178,7 +183,7 @@ impl Rig {
     /// With a light, and a driver that may switch it together with its own dial.
     fn with_driver(standing: Standing, switch: Option<bool>) -> Self {
         let (switch, switched) = watch::channel(switch);
-        let mut machine = Recorder::default();
+        let mut machine = Recorder { tells_opening: true, ..Default::default() };
         let log = machine.log.clone();
         let set = move |on| {
             log.lock().unwrap().push(format!("light {on}"));
@@ -636,7 +641,8 @@ async fn stopping_during_a_pause_touches_nothing() {
 async fn the_dial_is_on_from_the_start_if_that_of_the_driver_is() {
     let rig = Rig::with_driver(Standing::Here, Some(true));
     rig.touch(&[TOP, TURN, Touch::Up]).await;
-    let expected = ["profile Scroll", "switch true", "hold true", "scroll 1", "hold false"];
+    let expected =
+        ["profile Scroll", "switch true", "hold true", "opened", "scroll 1", "hold false"];
     assert_eq!(rig.take_log(), expected);
 
     let rig = Rig::with_driver(Standing::Here, Some(false));
@@ -664,13 +670,13 @@ async fn the_dial_goes_along_with_that_of_the_driver_and_leaves_the_light_alone(
     rig.wait(0.01).await;
     rig.take_log();
     rig.driver(Some(true)).await;
-    assert_eq!(rig.take_log(), ["switch true"]);
+    assert_eq!(rig.take_log(), ["switch true", "opened"]);
     // Neither odial's own swipe nor time does anything.
     rig.touch(&SWIPE).await;
     rig.wait(600.0).await;
     assert_eq!(rig.take_log(), ["closed"], "the swipe has opened it on the screen");
     rig.touch(&[TOP]).await;
-    assert_eq!(rig.take_log(), ["hold true"]);
+    assert_eq!(rig.take_log(), ["hold true", "opened"]);
     rig.driver(Some(false)).await;
     assert_eq!(rig.take_log(), ["hold false", "switch false"]);
     rig.driver(Some(true)).await;
@@ -706,7 +712,7 @@ async fn without_such_a_driver_the_dial_has_its_own_gestures_and_light() {
     rig.wait(0.01).await;
     assert_eq!(rig.take_log(), ["profile Scroll", "light false"], "may be on from a crash");
     rig.touch(&SWIPE).await;
-    assert_eq!(rig.take_log(), ["light true", "switch true"]);
+    assert_eq!(rig.take_log(), ["light true", "switch true", "opened"]);
     // The light goes off although odial may not act any more.
     rig.stand(away("the ASUS dial runs"));
     rig.announce().await;

@@ -265,8 +265,9 @@ async fn a_value_of_windows_is_shown_at_once_and_followed_for_a_moment() {
         times.push(start.elapsed());
         assert!(start.elapsed() < Duration::from_secs(5), "it never ends");
     }
-    println!("{times:?}");
-    assert!(times.len() >= 3, "{times:?}");
+    // The first comes before any pause of the pace, and then one after the other.
+    assert!(times[0] < Duration::from_millis(45), "{times:?}");
+    assert!(times.len() >= 9, "{times:?}");
     assert!(*times.last().unwrap() >= Duration::from_millis(100), "{times:?}");
 }
 
@@ -278,11 +279,13 @@ async fn messages_are_not_sent_faster_than_the_display_reads() {
     while start.elapsed() < Duration::from_millis(500) {
         rig.step(0);
         tokio::time::sleep(Duration::from_millis(2)).await;
+        // Again, because looking for a message takes as long on Windows as the pause.
+        rig.step(0);
         while rig.screen.as_ref().unwrap().has_message().await {
             messages += 1;
         }
     }
-    assert!((10..=42).contains(&messages), "{messages} messages in half a second");
+    assert!((20..=42).contains(&messages), "{messages} messages in half a second");
 }
 
 /// For Windows, the tests of `output::read` do this.

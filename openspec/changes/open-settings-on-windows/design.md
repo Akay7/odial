@@ -249,7 +249,7 @@ It is called `ASUSDialService` inside, but **Services** lists it under this name
 
 If Windows refuses the answer, stage 3 counts that as in the way, too. The bar then says so instead. The installer will offer to do this; `install-on-windows` adds that to the text.
 
-While the driver of ASUS switches the dial, holding the icon, the swipe and the idle time have no effect. If the page of the dial shows one of these settings, it says so beside it.
+While the driver of ASUS switches the dial, the idle time has no effect. If the page of the dial shows one of these settings, it says so beside it.
 
 Asking each time the window becomes active needs no timer, and that is when the user comes back from **Services**.
 
