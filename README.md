@@ -276,8 +276,8 @@ If a virus scanner complains about odial, please [report it](https://github.com/
   .\odial --autostart off
   ```
 
-- An administrator can switch it off for all accounts, in the settings of Windows under **Apps**, **Startup**.
-- **Dial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. Switching it on there also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
+- An administrator can switch it off for all accounts under **Startup Apps**. Search for that in the Start menu, or open **Apps**, **Startup** in the settings of Windows.
+- **Dial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. If it is switched off for all accounts, a button there opens **Startup Apps**. Switching it on in **Dial settings** also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
 - `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **Dial settings**:
 
   ```powershell

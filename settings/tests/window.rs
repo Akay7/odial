@@ -2119,8 +2119,8 @@ fn the_page_of_the_dial_explains_a_start_that_is_switched_off() {
     let off = "This is only for your own account. While it is off, odial starts when you save a \
                change in this window.";
     let title = "odial does not start when you sign in.";
-    let for_all = "It is switched off for all accounts, in the settings of Windows under Apps, \
-                   Startup. An administrator can switch it on there.";
+    let for_all = "It is switched off for all accounts under Startup Apps, in the settings of \
+                   Windows. An administrator can switch it on there.";
     let mut rig = Rig::new("");
     rig.click(DIAL_PAGE);
     for (start, has_switch, shown) in [
@@ -2134,7 +2134,25 @@ fn the_page_of_the_dial_explains_a_start_that_is_switched_off() {
         for text in [own, off, title, for_all] {
             assert_eq!(rig.shows(text), shown.contains(&text), "{start:?}: {text}");
         }
+        let is_for_all = start == Some(Start::OffForAll);
+        assert_eq!(rig.shows(STARTUP_APPS), is_for_all, "{start:?}");
     }
+}
+
+const STARTUP_APPS: &str = "Open Startup Apps";
+
+#[test]
+fn the_startup_apps_of_windows_can_be_opened() {
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    rig.send(vec![Message::StartsAtSignIn(Some(Start::OffForAll))]);
+    rig.click(STARTUP_APPS);
+    assert_eq!(rig.effects, [Effect::OpenStartupApps]);
+    rig.send(vec![Message::StartupAppsOpened(Ok(()))]);
+    assert_eq!(rig.window.notice(), None, "the user sees it");
+    rig.send(vec![Message::StartupAppsOpened(Err("why".into()))]);
+    assert!(rig.shows("Windows does not open Startup Apps: why"));
+    assert!(!rig.window.is_changed() && rig.file().is_none());
 }
 
 #[test]

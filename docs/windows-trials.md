@@ -67,7 +67,7 @@ Do this before the first release, from top to bottom. The Setup is the file `win
 - [ ] Look at the three programs in the Explorer, in the light and in the dark mode. Each one has the icon of odial, also in small sizes.
 - [ ] End the odial that you have used so far, and open Setup with a double click. It asks for an administrator, offers to switch the dial of ASUS off, and says on its last page how to start. odial runs after it, and the Task Manager shows it without the rights of an administrator.
 - [ ] Restart. odial runs, the dial of ASUS does not, and the pointer, scrolling with two fingers and the other functions of ASUS work as before.
-- [ ] Switch odial off under the startup apps of Windows and restart: it does not run. Switch it on again, and it is back after the next restart.
+- [ ] Switch odial off under **Startup Apps** and restart: it does not run. Switch it on again, and it is back after the next restart.
 - [ ] Open the settings, change something without saving, and open Setup again. It waits for your answer. With "Cancel", nothing is changed and odial still runs. It does not offer again to switch the dial of ASUS off.
 - [ ] Type `& "C:\Program Files\odial\odial.exe" --session; $LASTEXITCODE` in a PowerShell that runs as administrator. It says why it does not start, and the number is 2.
 - [ ] Install, use and update odial from a second account without the rights of an administrator.

@@ -7,7 +7,7 @@ When the owner tried the installer, the start at sign-in was switched off in the
 ## What Changes
 
 - If odial does not start at sign-in, the window says so at the bottom of the pages for the menus, as long as there is nothing else to say there.
-- The page **Dial on the screen** says what that means below the switch. If the start is switched off in the settings of Windows, the page says so in place of the switch, and where it can be switched on again.
+- The page **Dial on the screen** says what that means below the switch. If the start is switched off in the settings of Windows, the page says so in place of the switch, with a button that opens **Startup Apps**, where it can be switched on again. In the trial, the owner had to search for it, and Windows finds it by this name.
 - An odial that no installer has set up still says nothing, because nothing is switched off then.
 - Switching the start on in the window also starts odial, if it does not run. Otherwise whoever follows the message would still have no dial until the next sign-in.
 

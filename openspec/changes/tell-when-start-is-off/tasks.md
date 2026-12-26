@@ -6,6 +6,7 @@
 - [x] 1.2 Write failing tests in `settings/tests/window.rs` for the message at the bottom, what comes before it, the page of the dial with both kinds of "off", and starting odial by switching it on; and one in `settings/tests/windows_service.rs` for what the window learns. Then change `settings/src/window.rs` and `settings/src/windows/service.rs`
 - [x] 1.3 Add pages to the example `pages`, and look at them in the looks of both systems, also at the smallest width
 - [x] 1.4 The README and docs/features.md
+- [x] 1.5 Write a failing test in `settings/tests/window.rs` for the button that opens Startup Apps, then add it and use this name everywhere
 
 ## 2. Checks and review
 

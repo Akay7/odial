@@ -47,6 +47,8 @@ pub enum Effect {
     Apply,
     /// Start odial when the user signs in, or no longer.
     StartAtSignIn(bool),
+    /// Show the page of Windows on which that is switched off for all accounts.
+    OpenStartupApps,
     Close,
     /// The window asks something. The user has to see that, and keys must not reach any field.
     Ask,
@@ -67,6 +69,7 @@ pub enum Message {
     /// After how long, as it was entered.
     Seconds(String),
     StartAtSignIn(bool),
+    OpenStartupApps,
     /// The user has clicked on the dial while they were there.
     Recalled(Current),
     AddApp,
@@ -131,6 +134,8 @@ pub enum Message {
     StartsAtSignIn(Option<Start>),
     /// What was asked for, and why it failed.
     StartChanged(bool, Result<(), String>),
+    /// Or why Windows does not show them.
+    StartupAppsOpened(Result<(), String>),
     /// The window is on the screen, or has got or lost the focus. Only for `platform::window`.
     Opened(window::Id),
     Focused(window::Id),
@@ -476,6 +481,12 @@ impl Window {
                 self.applying += 1;
                 return Some(Effect::Apply);
             }
+            Message::StartupAppsOpened(result) => {
+                if let Err(error) = result {
+                    self.notice = Some(format!("Windows does not open Startup Apps: {error}"));
+                }
+                return None;
+            }
             Message::Opened(_) | Message::Focused(_) | Message::Unfocused(_) => return None,
             // Such as keys, which a field behind the dialog still gets.
             _ if self.is_asking => return None,
@@ -638,6 +649,7 @@ impl Window {
             }
             Message::Save => return self.save(),
             Message::StartAtSignIn(on) => return Some(Effect::StartAtSignIn(on)),
+            Message::OpenStartupApps => return Some(Effect::OpenStartupApps),
             Message::Modifier(key) => {
                 let Page::Edit(editor) = &mut self.page else { return None };
                 let other =
@@ -1104,7 +1116,11 @@ impl Window {
                 Start::Off => {
                     column![own(false), hint(format!("{OWN_START} {OWN_START_OFF}"), colours)]
                 }
-                Start::OffForAll => column![NEVER_STARTS, hint(OFF_FOR_ALL, colours)],
+                Start::OffForAll => {
+                    let open = plain_button(text("Open Startup Apps"), colours);
+                    let open = open.on_press(Message::OpenStartupApps);
+                    column![NEVER_STARTS, hint(OFF_FOR_ALL, colours), open]
+                }
             }
         });
         column![
@@ -1408,8 +1424,8 @@ const START_OFF: &str = "odial does not start when you sign in, see Dial on the 
 const OWN_START: &str = "This is only for your own account.";
 const OWN_START_OFF: &str = "While it is off, odial starts when you save a change in this window.";
 const NEVER_STARTS: &str = "odial does not start when you sign in.";
-const OFF_FOR_ALL: &str = "It is switched off for all accounts, in the settings of Windows under \
-                           Apps, Startup. An administrator can switch it on there.";
+const OFF_FOR_ALL: &str = "It is switched off for all accounts under Startup Apps, in the \
+                           settings of Windows. An administrator can switch it on there.";
 const UNSAVED: &str = "There are changes that are not saved.";
 /// Beside a menu that is not saved.
 const MARK: &str = "●";

@@ -27,3 +27,8 @@ pub fn apply_with(systemctl: &Path) -> Result<bool, String> {
 pub fn start_at_sign_in(_: bool) -> Result<(), String> {
     Err("systemd starts odial".into())
 }
+
+/// Only Windows has such a page, so the window never asks for it.
+pub fn open_startup_apps() -> Result<(), String> {
+    Err("systemd starts odial".into())
+}
