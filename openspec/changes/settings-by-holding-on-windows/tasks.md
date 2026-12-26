@@ -2,7 +2,7 @@
 
 ## 1. To the front
 
-- [ ] 1.1 Try on the PX13 that Windows refuses a program in the background, and allows it after an empty mouse event which does not move the pointer
+- [x] 1.1 Try on the PX13 that Windows refuses a program in the background, and allows it after an empty mouse event which does not move the pointer
 - [x] 1.2 Write failing tests for raising: no event if Windows allows it at once, one after a refusal, and a report if it refuses again. Then implement it in `windows::settings` and `windows::output`
 
 ## 2. Hidden settings
