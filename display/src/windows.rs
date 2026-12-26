@@ -5,7 +5,7 @@ pub(crate) mod fonts;
 pub(crate) mod icons;
 pub mod layers;
 pub mod monitor;
-mod overlay;
+pub mod overlay;
 pub mod receiver;
 pub mod screen;
 pub mod started;

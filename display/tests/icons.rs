@@ -117,9 +117,31 @@ mod on_windows {
         // Several, because only looking at the file takes one, too.
         let _servers: Vec<_> =
             (0..4).map(|_| ServerOptions::new().create(&name).unwrap()).collect();
+        assert!(paint_in_time(&name) == paint(Some("Title"), None));
+    }
+
+    /// Windows tries for 21 seconds to reach a computer that does not answer, and the dial would
+    /// stay on the screen meanwhile. These addresses are reserved for examples.
+    #[test]
+    fn an_icon_on_another_computer_is_not_looked_for() {
+        // Windows remembers for a while that nobody has answered.
+        let host = |first: u32| format!("192.0.2.{}", (std::process::id() / 4 + first) % 254 + 1);
+        let title = paint(Some("Title"), None);
+        for path in [
+            format!(r"\\{}\share\icon.svg", host(0)),
+            format!("//{}/share/icon.svg", host(1)),
+            format!(r"\\?\UNC\{}\share\icon.svg", host(2)),
+            format!(r"\\.\UNC\{}\share\icon.svg", host(3)),
+            format!(r"\\?\GLOBALROOT\??\UNC\{}\share\icon.svg", host(4)),
+        ] {
+            assert!(paint_in_time(&path) == title, "{path}");
+        }
+    }
+
+    fn paint_in_time(icon: &str) -> Vec<u8> {
         let (sender, result) = mpsc::channel();
+        let name = icon.to_owned();
         thread::spawn(move || sender.send(paint(Some("Title"), Some(&name))));
-        let picture = result.recv_timeout(LIMIT).expect("it waits for the pipe");
-        assert!(picture == paint(Some("Title"), None));
+        result.recv_timeout(LIMIT).unwrap_or_else(|_| panic!("it waits for {icon}"))
     }
 }

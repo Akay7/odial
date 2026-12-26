@@ -18,6 +18,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, HBITMAP, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessagePos, HWND_TOPMOST, IDC_HAND,
@@ -45,7 +46,7 @@ pub enum Event {
     Pressed((i32, i32)),
     Moved((i32, i32)),
     Released((i32, i32)),
-    /// The mouse belongs to another window now.
+    /// The mouse belongs to another window now, or no button is down any more.
     Lost,
     /// Perhaps the screens or the colours are others now.
     Changed,
@@ -83,7 +84,9 @@ extern "system" fn answer(window: HWND, id: u32, wparam: WPARAM, lparam: LPARAM)
     let event = match id {
         ARRIVED => Event::Arrived,
         WM_LBUTTONDOWN => Event::Pressed(mouse()),
-        WM_MOUSEMOVE => Event::Moved(mouse()),
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON.0 as usize != 0 => Event::Moved(mouse()),
+        // Perhaps it was released while another window had the mouse.
+        WM_MOUSEMOVE => Event::Lost,
         WM_LBUTTONUP => Event::Released(mouse()),
         WM_CAPTURECHANGED => Event::Lost,
         // All settings, because it is cheap to look, and there are few changes.
@@ -115,8 +118,8 @@ pub struct Layers {
     /// Before the disc, so that it is destroyed first.
     picture: Window,
     disc: Window,
-    /// Whether they are on the screen.
-    is_shown: bool,
+    /// The width of the disc while they are on the screen.
+    shown: Option<u32>,
 }
 
 impl Layers {
@@ -125,7 +128,7 @@ impl Layers {
         let disc = Window::new(WINDOW_EX_STYLE(0), None)?;
         // Windows always keeps it above its owner.
         let picture = Window::new(WS_EX_TRANSPARENT, Some(disc.0))?;
-        Ok(Self { picture, disc, is_shown: false })
+        Ok(Self { picture, disc, shown: None })
     }
 
     /// Lets the loop have an `Arrived`, from any thread.
@@ -139,16 +142,38 @@ impl Layers {
 
     /// Puts the picture on the screen, above all other windows if it was not there. The corner is
     /// in pixels of all screens. `settings` finds the settings window if the user works with it.
+    ///
+    /// After an error, they are not on the screen: a disc without a picture would take clicks.
     pub fn show(
         &mut self,
         picture: &Pixmap,
         corner: (i32, i32),
         settings: impl FnOnce() -> Option<HWND>,
     ) -> io::Result<()> {
+        let result = self.put(picture, corner, settings);
+        if result.is_err() {
+            self.hide();
+        }
+        result
+    }
+
+    fn put(
+        &mut self,
+        picture: &Pixmap,
+        corner: (i32, i32),
+        settings: impl FnOnce() -> Option<HWND>,
+    ) -> io::Result<()> {
+        let side = picture.width();
         // With everything in one call each, nothing can be seen at an old place.
-        self.disc.draw(&mouse_area(picture.width()), corner)?;
+        if self.shown == Some(side) {
+            // It has looked the same since the dial appeared. Drawing it again takes a third of the
+            // time for the picture.
+            self.disc.move_to(corner)?;
+        } else {
+            self.disc.draw(&mouse_area(side), corner)?;
+        }
         self.picture.draw(picture, corner)?;
-        if !self.is_shown {
+        if self.shown.is_none() {
             let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             for window in [&self.disc, &self.picture] {
                 // SAFETY: the window belongs to this thread.
@@ -161,18 +186,14 @@ impl Layers {
                 // SAFETY: always allowed. It fails if the window is gone.
                 let _ = unsafe { SetWindowPos(settings, Some(HWND_TOPMOST), 0, 0, 0, 0, how) };
             }
-            self.is_shown = true;
         }
+        self.shown = Some(side);
         Ok(())
     }
 
-    pub fn move_to(&self, (x, y): (i32, i32)) -> io::Result<()> {
-        let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-        for window in [&self.disc, &self.picture] {
-            // SAFETY: the window belongs to this thread.
-            unsafe { SetWindowPos(window.0, None, x, y, 0, 0, how) }?;
-        }
-        Ok(())
+    pub fn move_to(&self, corner: (i32, i32)) -> io::Result<()> {
+        self.disc.move_to(corner)?;
+        self.picture.move_to(corner)
     }
 
     pub fn hide(&mut self) {
@@ -180,7 +201,7 @@ impl Layers {
             // SAFETY: as above. The answer is whether it was visible.
             let _ = unsafe { ShowWindow(window.0, SW_HIDE) };
         }
-        self.is_shown = false;
+        self.shown = None;
     }
 
     /// Gets the mouse also outside of the disc, until `release` or `Event::Lost`.
@@ -221,6 +242,12 @@ impl Window {
             CreateWindowExW(style, CLASS, None, WS_POPUP, 0, 0, 0, 0, owner, None, program, None)
         };
         Ok(Self(window?))
+    }
+
+    fn move_to(&self, (x, y): (i32, i32)) -> io::Result<()> {
+        let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: the window belongs to this thread.
+        Ok(unsafe { SetWindowPos(self.0, None, x, y, 0, 0, how) }?)
     }
 
     /// Replaces what is in the window, and moves it.

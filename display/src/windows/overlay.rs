@@ -6,7 +6,11 @@ use std::io;
 use anyhow::Context;
 use odial::config::{Config, Display};
 use odial::files;
+use odial::scheme::Scheme;
 use odial::windows::{log, scheme, settings};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -41,7 +45,11 @@ pub fn run(
     // Before anything else with windows. Otherwise Windows would stretch the picture.
     // SAFETY: always allowed. It fails if it was called before, which is fine.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut overlay = Overlay::new(configured).context("cannot make the window of the dial")?;
+    // While other programs use all processors, single pictures took ten times as long without it.
+    // SAFETY: always allowed, and only for this thread. If it fails, the dial works as well.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+    let mut overlay = Overlay::new(configured, Surroundings::default())
+        .context("cannot make the window of the dial")?;
     requests.wake_with(overlay.layers.waker());
     let mut message = MSG::default();
     loop {
@@ -76,8 +84,27 @@ pub fn is_for_the_user(error: &anyhow::Error) -> bool {
     error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::AddrInUse)
 }
 
-struct Overlay {
+/// What the dial asks Windows about. Tests have answers of their own.
+pub struct Surroundings {
+    pub scheme: Box<dyn Fn() -> Option<Scheme>>,
+    /// The screen that the user is working on.
+    pub active: Box<dyn Fn() -> Monitor>,
+    pub screen: Box<dyn Fn(Monitor) -> Option<Screen>>,
+}
+
+impl Default for Surroundings {
+    fn default() -> Self {
+        Self {
+            scheme: Box::new(scheme::chosen),
+            active: Box::new(Monitor::active),
+            screen: Box::new(Monitor::screen),
+        }
+    }
+}
+
+pub struct Overlay {
     layers: Layers,
+    surroundings: Surroundings,
     painter: Painter,
     /// The style of `configured`. While the dial is on the screen, its colours are the ones that
     /// Windows has now.
@@ -102,20 +129,13 @@ struct Shown {
     configured: Display,
 }
 
-impl Shown {
-    /// On the screen that the user is working on. `None` if Windows has none at this moment.
-    fn new(configured: Display) -> Option<Self> {
-        let monitor = Monitor::active();
-        Some(Self { monitor, screen: monitor.screen()?, configured })
-    }
-}
-
 impl Overlay {
-    fn new(configured: Display) -> io::Result<Self> {
+    pub fn new(configured: Display, surroundings: Surroundings) -> io::Result<Self> {
         let overlay = Self {
             layers: Layers::new()?,
             painter: Painter::new(),
-            look: look(&configured),
+            look: look(&configured, &surroundings),
+            surroundings,
             configured,
             place: files::display_place().ok().and_then(|path| Place::load(&path)),
             drag: None,
@@ -130,7 +150,7 @@ impl Overlay {
         Ok(overlay)
     }
 
-    fn show(&mut self, view: View) {
+    pub fn show(&mut self, view: View) {
         let is_new = view != self.view;
         self.view = view;
         if is_new || self.has_failed || self.shown.is_some() != self.is_visible() {
@@ -141,11 +161,7 @@ impl Overlay {
     /// Uses other settings, also for a dial that is on the screen.
     fn reconfigure(&mut self, configured: Display) {
         self.configured = configured;
-        if self.shown.is_some() != self.is_visible() {
-            self.update();
-        } else {
-            self.refresh();
-        }
+        self.refresh();
     }
 
     fn is_visible(&self) -> bool {
@@ -160,10 +176,17 @@ impl Overlay {
         }
         if self.shown.is_none() {
             // The colours may be others than the last time.
-            self.look = look(&self.configured);
-            self.shown = Shown::new(self.configured);
+            self.look = look(&self.configured, &self.surroundings);
+            self.shown = self.appear();
         }
         self.draw();
+    }
+
+    /// On the screen that the user is working on. `None` if Windows has none at this moment.
+    fn appear(&self) -> Option<Shown> {
+        let monitor = (self.surroundings.active)();
+        let screen = (self.surroundings.screen)(monitor)?;
+        Some(Shown { monitor, screen, configured: self.configured })
     }
 
     /// Takes the dial off the screen, also while it is dragged.
@@ -176,11 +199,15 @@ impl Overlay {
 
     /// Looks for other colours and another size of the screen while the dial is on it.
     fn refresh(&mut self) {
+        // There may have been no screen for a moment.
+        if self.shown.is_some() != self.is_visible() {
+            return self.update();
+        }
         let Some(shown) = &mut self.shown else { return };
-        let look = look(&self.configured);
+        let look = look(&self.configured, &self.surroundings);
         let is_same_look = look == self.look;
         self.look = look;
-        let screen = shown.monitor.screen();
+        let screen = (self.surroundings.screen)(shown.monitor);
         let is_same_screen = screen == Some(shown.screen);
         if is_same_look && is_same_screen {
             return;
@@ -188,7 +215,7 @@ impl Overlay {
         match screen {
             Some(screen) => shown.screen = screen,
             // It is not connected any more, so the dial moves to another one.
-            None => self.shown = Shown::new(self.configured),
+            None => self.shown = self.appear(),
         }
         if !is_same_screen {
             // It has begun on a screen that is not like that any more.
@@ -198,7 +225,9 @@ impl Overlay {
     }
 
     fn draw(&mut self) {
-        let (Some(shown), Some(place)) = (&self.shown, self.place()) else { return };
+        let (Some(shown), Some(place)) = (&self.shown, self.place()) else {
+            return self.layers.hide();
+        };
         let picture = self.painter.paint(&self.view, &self.look, shown.screen.scale);
         let corner = shown.screen.corner(place, picture.width());
         let result = self.layers.show(&picture, corner, settings::active);
@@ -219,7 +248,7 @@ impl Overlay {
         room(shown.screen.area(), self.look.size)
     }
 
-    fn handle(&mut self, event: Event) {
+    pub fn handle(&mut self, event: Event) {
         match event {
             Event::Pressed(mouse) => self.grab(mouse),
             Event::Moved(mouse) => self.follow(mouse),
@@ -285,6 +314,6 @@ impl Overlay {
 }
 
 /// With the colours that Windows has now.
-fn look(configured: &Display) -> Look {
-    Look::of(configured.style, configured.size, scheme::chosen)
+fn look(configured: &Display, surroundings: &Surroundings) -> Look {
+    Look::of(configured.style, configured.size, &surroundings.scheme)
 }
