@@ -87,3 +87,11 @@ fn both_keys_of_a_modifier_are_known_by_their_names() {
         assert_eq!(modifier(other), None, "{other:?}");
     }
 }
+
+#[test]
+fn windows_always_tells_the_keys() {
+    let mut modifiers = Modifiers::with(|key| panic!("nobody has asked for {key:?}"));
+    assert!(modifiers.are_told());
+    modifiers.need(true);
+    assert!(modifiers.are_told());
+}

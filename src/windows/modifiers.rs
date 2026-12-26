@@ -36,6 +36,10 @@ impl HeldKeys for Modifiers {
     /// There is nothing to prepare.
     fn need(&mut self, _needed: bool) {}
 
+    fn are_told(&self) -> bool {
+        true
+    }
+
     fn held(&mut self) -> Option<Modifier> {
         let is_held = |modifier| sides(modifier).map(&self.is_down).contains(&true);
         let pressed = Pressed {

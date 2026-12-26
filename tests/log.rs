@@ -27,6 +27,10 @@ struct NoKeys;
 impl HeldKeys for NoKeys {
     fn need(&mut self, _: bool) {}
 
+    fn are_told(&self) -> bool {
+        false
+    }
+
     fn held(&mut self) -> Option<Modifier> {
         None
     }
@@ -78,6 +82,8 @@ struct Nothing;
 
 impl Machine for Nothing {
     fn use_front(&mut self, _: bool) {}
+
+    fn use_keys(&mut self, _: bool) {}
 
     fn use_profile(&mut self, _: &Arc<Profile>) {}
 

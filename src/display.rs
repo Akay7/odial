@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, trace};
 
-use crate::config::{Function, Profile};
+use crate::config::{Function, Modifier, Profile};
 use crate::dial::Feedback;
 use crate::platform::link::ToDisplay;
 use crate::platform::output;
@@ -40,6 +40,8 @@ pub enum Update {
     Front {
         is_settings: bool,
     },
+    /// Whether the desktop tells which keys are held. Otherwise no function has one on the screen.
+    KeysTold(bool),
     Feedback(Feedback),
 }
 
@@ -60,6 +62,7 @@ pub async fn feed(
         active: None,
         quick: None,
         other_active: None,
+        are_keys_told: false,
         value: None,
     };
     while let Some(update) = updates.recv().await {
@@ -110,6 +113,7 @@ struct Screen {
     quick: Option<usize>,
     /// Whether another window than the settings is active, if the desktop tells it.
     other_active: Option<bool>,
+    are_keys_told: bool,
     /// What the open function's command has printed, until something may have changed it.
     value: Option<Option<String>>,
 }
@@ -132,6 +136,7 @@ impl Screen {
                 self.open = false;
             }
             Update::MenuSlices(slices) => self.menu_slices = slices,
+            Update::KeysTold(are_told) => self.are_keys_told = are_told,
             Update::Front { is_settings } => self.other_active = Some(!is_settings),
             Update::Feedback(Feedback::View { group, selected, active }) => {
                 self.group = group;
@@ -200,18 +205,52 @@ impl Screen {
             let is_quick = function.value.as_deref().is_some_and(output::is_quick);
             self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
-            return json!({"enabled": true, "title": title, "value": value, "unit": unit});
+            let mut message =
+                json!({"enabled": true, "title": title, "value": value, "unit": unit});
+            // Whoever has opened it does not need the key now.
+            if let Some(key) = self.quick.and_then(|_| self.key_of(function)) {
+                message["key"] = key.into();
+            }
+            return message;
         }
         let padded = |text: fn(&Function) -> Option<&String>| -> Vec<_> {
             let slices = functions.len().max(self.menu_slices);
             functions.iter().map(text).chain(std::iter::repeat(None)).take(slices).collect()
         };
-        json!({
+        let mut message = json!({
             "enabled": true,
             "titles": padded(|function| Some(&function.title)),
             "icons": padded(|function| function.icon.as_ref()),
             "selected": self.selected,
-        })
+        });
+        match self.selected.and_then(|index| functions.get(index)) {
+            Some(function) => {
+                if let Some(key) = self.key_of(function) {
+                    message["key"] = key.into();
+                }
+            }
+            None => {
+                let keys = self.keys_of(profile);
+                if !keys.is_empty() {
+                    message["keys"] = json!(keys);
+                }
+            }
+        }
+        message
+    }
+
+    /// What is printed on the key of a function, if it has one that works.
+    fn key_of(&self, function: &Function) -> Option<&'static str> {
+        function.modifier.filter(|_| self.are_keys_told).map(Modifier::label)
+    }
+
+    /// The keys that work with this profile, each with the title of its function.
+    fn keys_of<'p>(&self, profile: &'p Profile) -> Vec<(&'static str, &'p str)> {
+        let find = |key| {
+            let function = &profile.quick[profile.function_for(key)?];
+            Some((self.key_of(function)?, function.title.as_str()))
+        };
+        Modifier::ALL.into_iter().filter_map(find).collect()
     }
 }
 
@@ -232,7 +271,7 @@ fn encode(mut message: Value) -> Vec<u8> {
     encoded.into_bytes()
 }
 
-/// Cuts every text in the message to `length` characters.
+/// Cuts every text in the message to `length` characters, which is more than the name of a key has.
 fn shorten(value: &mut Value, length: usize) {
     match value {
         Value::String(text) => *text = text.chars().take(length).collect(),

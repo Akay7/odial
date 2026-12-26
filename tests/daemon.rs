@@ -99,6 +99,8 @@ struct Keyboard {
     waited: usize,
     /// What odial has said about its need for keys.
     needs: Vec<bool>,
+    /// Whether the desktop tells keys.
+    are_told: bool,
 }
 
 struct Keys {
@@ -109,6 +111,10 @@ struct Keys {
 impl HeldKeys for Keys {
     fn need(&mut self, needed: bool) {
         self.keyboard.lock().unwrap().needs.push(needed);
+    }
+
+    fn are_told(&self) -> bool {
+        self.keyboard.lock().unwrap().are_told
     }
 
     fn held(&mut self) -> Option<Modifier> {
@@ -187,6 +193,10 @@ impl Machine for Recorder {
 
     fn use_front(&mut self, is_settings: bool) {
         self.fronts.lock().unwrap().push(is_settings);
+    }
+
+    fn use_keys(&mut self, are_told: bool) {
+        self.log.lock().unwrap().push(format!("keys {are_told}"));
     }
 
     fn is_settings_open(&mut self) -> bool {
@@ -1148,4 +1158,30 @@ async fn nobody_asks_for_keys_while_the_dial_is_off_or_the_user_away() {
     rig.announce().await;
     rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert_eq!(rig.asked(), asked);
+}
+
+/// Whoever draws the menu has to know it before the menu comes. It is late, as on Linux, where the
+/// connection to KWin only begins with odial.
+#[tokio::test(start_paused = true)]
+async fn whether_the_desktop_tells_the_keys_is_passed_on_before_the_first_menu() {
+    let machine = Recorder { tells_opening: true, ..Default::default() };
+    let rig = Rig::start_as(Standing::Here, Active::default(), watch::channel(None), machine);
+    let tell = |are_told| rig.keyboard.lock().unwrap().are_told = are_told;
+    rig.wait(0.01).await;
+    assert_eq!(rig.take_log(), ["profile Scroll"], "nothing is known yet");
+    tell(true);
+    rig.touch(&SWIPE).await;
+    assert_eq!(rig.take_log(), ["keys true", "switch true", "opened"]);
+    rig.touch(&[TOP, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold true", "hold false"], "only changes are passed on");
+
+    // KWin has ended. The menu that is there stays as it is until something happens.
+    tell(false);
+    rig.wait(0.01).await;
+    assert!(rig.take_log().is_empty());
+    rig.touch(&SWIPE).await;
+    assert_eq!(rig.take_log(), ["keys false", "switch false"]);
+    tell(true);
+    rig.touch(&SWIPE).await;
+    assert_eq!(rig.take_log(), ["keys true", "switch true", "opened"]);
 }

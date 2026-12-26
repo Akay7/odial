@@ -38,6 +38,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(500);
 pub struct Modifiers {
     needed: watch::Sender<bool>,
     held: watch::Receiver<Option<Modifier>>,
+    are_told: watch::Receiver<bool>,
 }
 
 impl Modifiers {
@@ -52,15 +53,20 @@ impl Modifiers {
     pub fn at(socket: PathBuf) -> Self {
         let (needed, wanted) = watch::channel(false);
         let (keys, held) = watch::channel(None);
-        let follower = Follower { socket, keys, is_settled: false, failures: 0 };
+        let (tells, are_told) = watch::channel(false);
+        let follower = Follower { socket, keys, tells, is_settled: false, failures: 0 };
         tokio::spawn(follower.follow(wanted));
-        Self { needed, held }
+        Self { needed, held, are_told }
     }
 }
 
 impl HeldKeys for Modifiers {
     fn need(&mut self, needed: bool) {
         self.needed.send_if_modified(|current| std::mem::replace(current, needed) != needed);
+    }
+
+    fn are_told(&self) -> bool {
+        *self.are_told.borrow()
     }
 
     fn held(&mut self) -> Option<Modifier> {
@@ -78,6 +84,8 @@ impl HeldKeys for Modifiers {
 struct Follower {
     socket: PathBuf,
     keys: watch::Sender<Option<Modifier>>,
+    /// Whether KWin tells keys over the connection that there is now.
+    tells: watch::Sender<bool>,
     /// It has worked, or the log says that it does not. Later problems are nothing new, and they
     /// also come when the user signs out.
     is_settled: bool,
@@ -94,6 +102,7 @@ impl Follower {
                 () = async { drop(needed.wait_for(|needed| !needed).await) } => None,
             };
             self.tell(None);
+            self.tells.send_replace(false);
             let Some(error) = end else { continue };
             if std::mem::replace(&mut self.is_settled, true) {
                 debug!("the desktop does not tell which keys are held: {error:#}");
@@ -136,6 +145,7 @@ impl Follower {
             if desktop.has_keys {
                 self.is_settled = true;
                 self.failures = 0;
+                self.tells.send_replace(true);
             } else if desktop.is_complete && !std::mem::replace(&mut self.is_settled, true) {
                 warn!(
                     "this desktop does not tell which keys are held, so a function with a key only works from the menu. KDE Plasma tells it from 6.6 on"

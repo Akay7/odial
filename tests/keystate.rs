@@ -202,6 +202,16 @@ async fn becomes(modifiers: &mut Modifiers, expected: Option<Modifier>) {
     timeout(LIMIT, waiting).await.expect(&what);
 }
 
+/// Waits until odial knows whether the desktop tells keys.
+async fn becomes_told(modifiers: &Modifiers, expected: bool) {
+    let waiting = async {
+        while modifiers.are_told() != expected {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(LIMIT, waiting).await.expect("it never changes");
+}
+
 /// Whether nothing changes for a moment.
 async fn is_quiet(modifiers: &mut Modifiers) -> bool {
     modifiers.held();
@@ -360,6 +370,40 @@ async fn the_keys_work_again_when_kwin_is_back() {
     assert_eq!(log.take(), "", "it has worked, so this is nothing to worry about");
 }
 
+/// The dial on the screen only names keys that work.
+#[tokio::test]
+async fn whether_kwin_tells_the_keys_is_known() {
+    if !has_library() {
+        return;
+    }
+    let mut desktop = Desktop::new();
+    let mut modifiers = Modifiers::at(desktop.socket());
+    assert!(!modifiers.are_told(), "nobody has asked KWin");
+    modifiers.need(true);
+    for version in [Some(4), Some(1), None] {
+        let mut client = desktop.accept().await;
+        client.greet(version).await;
+        sleep(MOMENT).await;
+        assert!(!modifiers.are_told(), "version {version:?}");
+        desktop.stop();
+        drop(client);
+        sleep(MOMENT).await;
+        desktop.start();
+    }
+    let mut client = desktop.accept().await;
+    client.greet_with_keys().await;
+    becomes_told(&modifiers, true).await;
+    desktop.stop();
+    drop(client);
+    becomes_told(&modifiers, false).await;
+    desktop.start();
+    let mut client = desktop.accept().await;
+    client.greet_with_keys().await;
+    becomes_told(&modifiers, true).await;
+    modifiers.need(false);
+    becomes_told(&modifiers, false).await;
+}
+
 #[tokio::test]
 async fn a_missing_desktop_is_named_once() {
     let log = Log::default();
@@ -371,6 +415,7 @@ async fn a_missing_desktop_is_named_once() {
     // Three tries
     sleep(Duration::from_millis(1700)).await;
     assert_eq!(modifiers.held(), None);
+    assert!(!modifiers.are_told());
     let written = log.take();
     assert_eq!(written.matches("cannot ask the desktop").count(), 1, "{written}");
     let socket = desktop.socket();

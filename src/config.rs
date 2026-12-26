@@ -255,6 +255,15 @@ impl Modifier {
             Self::Alt => "alt",
         }
     }
+
+    /// As it is printed on the key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shift => "Shift",
+            Self::Ctrl => "Ctrl",
+            Self::Alt => "Alt",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

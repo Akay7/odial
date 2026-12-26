@@ -245,6 +245,10 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         self.show(Update::Front { is_settings });
     }
 
+    fn use_keys(&mut self, are_told: bool) {
+        self.show(Update::KeysTold(are_told));
+    }
+
     fn is_settings_open(&mut self) -> bool {
         self.settings.is_open()
     }

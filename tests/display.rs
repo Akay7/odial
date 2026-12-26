@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use odial::config::{Config, Profile};
+use odial::config::{Config, Modifier, Profile};
 use odial::dial::{Direction, Feedback};
 use odial::display::{self, MAX_MESSAGE, Update};
 use serde_json::{Value, json};
@@ -251,6 +251,146 @@ async fn a_function_for_a_key_is_shown_like_an_open_one() {
         rig.send(Update::Feedback(Feedback::Closed));
         assert_eq!(rig.shown().await, json!({"enabled": false}));
     }
+}
+
+/// `MENU` with a key for Volume, and for one that is in a group.
+const KEYS: &str = r#"
+[[default.function]]
+title = "Scroll"
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Undo"
+modifier = "ctrl"
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "Volume"
+modifier = "shift"
+clockwise = { scroll = 1 }
+
+[[default.function]]
+title = "View"
+
+[[default.function.function]]
+title = "Rotate"
+modifier = "alt"
+clockwise = { scroll = 1 }
+
+[[default.function.function]]
+title = "Tilt"
+clockwise = { scroll = 1 }
+
+[[app]]
+match = ["a"]
+
+[[app.function]]
+title = "Zoom"
+clockwise = { scroll = 1 }
+
+[[app.function]]
+title = "Brush"
+modifier = "ctrl"
+clockwise = { scroll = 1 }
+"#;
+
+/// What the last message says about keys: that of the menu, and that of a function.
+async fn named(rig: &Rig) -> (Value, Value) {
+    let shown = rig.shown().await;
+    (shown["keys"].clone(), shown["key"].clone())
+}
+
+#[tokio::test]
+async fn the_menu_names_every_key_until_something_is_selected() {
+    let rig = Rig::new(true);
+    let config = Config::parse(KEYS).unwrap();
+    rig.send(Update::KeysTold(true));
+    rig.send(Update::Profile(Arc::new(config.default.clone())));
+    let view = |group, selected| {
+        rig.send(Update::Feedback(Feedback::View { group, selected, active: None }));
+    };
+    let keys = || json!([["Shift", "Volume"], ["Ctrl", "Undo"], ["Alt", "Rotate"]]);
+    // In the menu, and in the group.
+    for (group, selected, expected) in [
+        (None, None, (keys(), Value::Null)),
+        (None, Some(0), (Value::Null, Value::Null)),
+        (None, Some(1), (Value::Null, json!("Ctrl"))),
+        (None, Some(2), (Value::Null, json!("Shift"))),
+        (None, Some(3), (Value::Null, Value::Null)),
+        (Some(3), None, (keys(), Value::Null)),
+        (Some(3), Some(0), (Value::Null, json!("Alt"))),
+        (Some(3), Some(1), (Value::Null, Value::Null)),
+    ] {
+        view(group, selected);
+        assert_eq!(named(&rig).await, expected, "{group:?} {selected:?}");
+    }
+
+    // The application has its own function for Ctrl.
+    rig.send(Update::Profile(Arc::new(config.apps[0].profile.clone())));
+    let keys = json!([["Shift", "Volume"], ["Ctrl", "Brush"], ["Alt", "Rotate"]]);
+    assert_eq!(named(&rig).await, (keys, Value::Null));
+}
+
+#[tokio::test]
+async fn a_function_names_its_key_only_while_that_is_held() {
+    let rig = Rig::new(true);
+    rig.send(Update::KeysTold(true));
+    rig.send(Update::Profile(profile(KEYS)));
+    let index = profile(KEYS).function_for(Modifier::Shift).unwrap();
+    rig.send(Update::Feedback(Feedback::Quick(index)));
+    let mut expected = function("Volume", None, None);
+    expected["key"] = json!("Shift");
+    assert_eq!(rig.shown().await, expected);
+    rig.view(Some(2), Some(2));
+    assert_eq!(rig.shown().await, function("Volume", None, None), "opened from the menu");
+}
+
+#[tokio::test]
+async fn no_key_is_named_while_the_desktop_does_not_tell_them() {
+    let rig = Rig::new(true);
+    rig.send(Update::Profile(profile(KEYS)));
+    rig.view(None, None);
+    let nothing = (Value::Null, Value::Null);
+    assert_eq!(named(&rig).await, nothing, "nobody has said so");
+    rig.send(Update::KeysTold(true));
+    assert_ne!(named(&rig).await, nothing);
+    rig.send(Update::KeysTold(false));
+    assert_eq!(named(&rig).await, nothing);
+    rig.view(Some(2), None);
+    assert_eq!(named(&rig).await, nothing);
+    rig.send(Update::Feedback(Feedback::Quick(0)));
+    assert_eq!(named(&rig).await, nothing);
+}
+
+#[tokio::test]
+async fn a_long_message_leaves_the_names_of_the_keys_as_they_are() {
+    let rig = Rig::new(true);
+    rig.shown().await;
+    // The first three have keys. In JSON, one of these letters takes six bytes.
+    let functions: String = (0..36)
+        .map(|i| {
+            let key = ["alt", "ctrl", "shift"].get(i).map(|key| format!("modifier = \"{key}\"\n"));
+            let title = "\\u0001".repeat(300);
+            format!(
+                "[[default.function]]\ntitle = \"{i} {title}\"\nclockwise = {{ scroll = 1 }}\n{}",
+                key.unwrap_or_default()
+            )
+        })
+        .collect();
+    rig.send(Update::KeysTold(true));
+    rig.send(Update::Profile(profile(&functions)));
+    rig.view(None, None);
+    let message = rig.raw().await;
+    assert!(message.len() <= MAX_MESSAGE, "{} bytes", message.len());
+    let message: Value = serde_json::from_slice(&message).unwrap();
+    for (index, (key, title)) in [("Shift", "2 "), ("Ctrl", "1 "), ("Alt", "0 ")].iter().enumerate()
+    {
+        assert_eq!(message["keys"][index][0], *key);
+        let shortened = message["keys"][index][1].as_str().unwrap();
+        assert!(shortened.starts_with(title) && shortened.len() < 300, "{shortened:?}");
+    }
+    rig.view(Some(1), None);
+    assert_eq!(rig.shown().await["key"], "Ctrl");
 }
 
 #[tokio::test]

@@ -51,6 +51,8 @@ pub trait HeldKeys {
     /// Whether the configuration has functions for keys. Called at the start and for each new one.
     /// As long as there are none, nobody asks for keys, and the desktop need not be asked either.
     fn need(&mut self, needed: bool);
+    /// Whether the desktop tells keys at all, as far as that is known by now.
+    fn are_told(&self) -> bool;
     /// The key that is held now, if it is only one.
     fn held(&mut self) -> Option<Modifier>;
     /// Waits until that may have changed since `held` was called. Must be safe to cancel.
@@ -88,6 +90,9 @@ pub trait Machine {
     /// Whether the settings window or another one is the active one now. Only called if the
     /// desktop tells it, and it has changed.
     fn use_front(&mut self, is_settings: bool);
+    /// Whether the desktop tells which keys are held. It does not until the first call, and each
+    /// change comes before the next effects.
+    fn use_keys(&mut self, are_told: bool);
     /// Whether the user has a settings window open. The dial then stays, used or not, unless the
     /// desktop tells that the window is hidden.
     fn is_settings_open(&mut self) -> bool;
@@ -130,6 +135,7 @@ pub async fn operate(
     let mut is_new = false;
     let mut find_profile = false;
     let mut front = None;
+    let mut are_keys_told = false;
     let mut hidden = windows.borrow().are_settings_hidden;
     if *windows.borrow() != Active::default() {
         find_front(&mut front, &windows, machine);
@@ -171,6 +177,11 @@ pub async fn operate(
                 }
                 Err(error) => break Err(error),
             }
+        }
+        // First, so that the menu after a swipe is right. News alone changes nothing on the screen.
+        if !effects.is_empty() && keys.are_told() != are_keys_told {
+            are_keys_told = !are_keys_told;
+            machine.use_keys(are_keys_told);
         }
         // Carry out all of them, so that a failure does not leave the pointer held.
         let results = effects.drain(..).map(|effect| {
