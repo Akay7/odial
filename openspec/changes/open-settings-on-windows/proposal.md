@@ -27,6 +27,7 @@ Nothing changes on Linux. The Python driver only supports Linux.
 
 - `settings-window`: look, words, programs, shortcuts, saving and one window on Windows.
 - `active-window`: the window above the dial.
+- `configuration`: whole names in `match`.
 - `on-screen-dial`: a click on the dial raises the window.
 - `asus-dial`, from `follow-windows-desktop`: telling the user.
 

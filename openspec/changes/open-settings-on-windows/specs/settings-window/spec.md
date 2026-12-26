@@ -21,6 +21,10 @@ On Windows, the window SHALL look like the settings of Windows 11: its light or 
 - **WHEN** a contrast theme of Windows is on
 - **THEN** texts, backgrounds, borders and the chosen entry have the colours of that theme
 
+#### Scenario: Contrast theme while the dial is off
+- **WHEN** a contrast theme is on and the dial on the screen is switched off
+- **THEN** the page for the dial still shows which style and size are chosen
+
 ### Requirement: Words of Windows
 On Windows, the window SHALL call things as Windows does: "Win" for the Windows key, and "Don't save" for discarding changes.
 
@@ -44,7 +48,7 @@ The page for the dial SHALL offer only the style with the colours of the desktop
 - **THEN** "Windows colours" is selected, and the file is not changed by that
 
 ### Requirement: Programs on Windows
-On Windows, the window SHALL offer the programs of the Start menu, also those from the Microsoft Store, with the names they have there. It SHALL leave out uninstallers, documents and links to websites. A menu SHALL apply to the windows of its program, also if the Start menu only starts a helper that opens the program.
+On Windows, the window SHALL offer the programs of the Start menu, also those from the Microsoft Store, with the names they have there. It SHALL leave out uninstallers, documents and links to websites. A menu SHALL apply to the windows of its program, also if the Start menu only starts a helper that opens the program, and SHALL NOT apply to a program that only has the same text in its name or its folder.
 
 #### Scenario: Adding Firefox
 - **WHEN** Firefox is installed and the user adds it
@@ -53,6 +57,10 @@ On Windows, the window SHALL offer the programs of the Start menu, also those fr
 #### Scenario: Started by a helper
 - **WHEN** the entry for Blender in the Start menu starts `blender-launcher.exe`, and the user adds Blender
 - **THEN** the menu applies to the window of `blender.exe`
+
+#### Scenario: Name inside of another one
+- **WHEN** the user adds a program whose file is `steam.exe`, and works in a program in the folder `C:\Steam\steamapps\common`
+- **THEN** the menu does not apply there
 
 #### Scenario: Website behind another program
 - **WHEN** an entry of the Start menu opens a website with `explorer.exe`
@@ -74,10 +82,14 @@ On Windows, the ready-made functions and menus SHALL use the shortcuts that are 
 - **THEN** its ready-made menu is offered as on Linux, with the shortcuts that it has on Windows
 
 ### Requirement: Shortcuts that Windows keeps
-Windows carries out many shortcuts with the Windows key itself, so the window does not see all of their keys. On Windows, the window SHALL NOT record a part of such a shortcut as if it were the whole one. It SHALL say that the shortcut has to be written into the file.
+Windows carries out many shortcuts with the Windows key itself, so the window does not see all of their keys. On Windows, the window SHALL NOT record a part of such a shortcut as if it were the whole one. It SHALL say that the shortcut has to be written into the file. The same applies to PrtScn, of which the window only sees the release.
 
 #### Scenario: Win + Tab
 - **WHEN** the user records a shortcut and presses the Windows key and Tab, and Windows shows all windows
+- **THEN** the function has the shortcut it had before, and the window says what to do
+
+#### Scenario: PrtScn
+- **WHEN** the user records a shortcut and presses PrtScn, and the window gets its release
 - **THEN** the function has the shortcut it had before, and the window says what to do
 
 ### Requirement: Saved changes on Windows
@@ -96,11 +108,22 @@ On Windows, saving SHALL make a running odial and its display use the new config
 - **THEN** the window says that the changes are saved but not used yet, and names the folder with the log
 
 ### Requirement: One window on Windows
-On Windows, opening the settings from the Start menu while the window is open SHALL bring that window to the front instead of opening another one.
+On Windows, opening the settings from the Start menu while the window is open SHALL bring that window to the front instead of opening another one. A window that was opened for another file does not count.
 
 #### Scenario: Opened twice
 - **WHEN** the window is minimised with changes that are not saved, and the user opens it from the Start menu
 - **THEN** the same window is in front, with these changes
+
+#### Scenario: Window for another file
+- **WHEN** a window that was started with `--config` is in front of the usual one, and the user opens the settings from the Start menu
+- **THEN** the usual window is in front
+
+### Requirement: Whole window on the screen
+On Windows, the window SHALL open inside of the part of the screen that the taskbar leaves free. If it has no room there, it SHALL be made smaller.
+
+#### Scenario: Large scale
+- **WHEN** the window opens on a screen with 2880 x 1800 points at 250 %
+- **THEN** all of it can be seen, with the button "Save", and nothing of it is behind the taskbar
 
 ## MODIFIED Requirements
 

@@ -16,3 +16,11 @@ On Windows, the settings window SHALL be above the on-screen dial while it is th
 #### Scenario: Back to work
 - **WHEN** the user activates another window
 - **THEN** that window covers the settings window where they overlap, and the dial is above both
+
+#### Scenario: Dialog of another program
+- **WHEN** the user activates a dialog of another program
+- **THEN** the settings window is behind the dialog and the window it belongs to
+
+#### Scenario: Empty desktop
+- **WHEN** the user clicks on the empty desktop
+- **THEN** the settings window stays where it can be seen

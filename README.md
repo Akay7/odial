@@ -159,6 +159,8 @@ clockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"] }
 counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
 ```
 
+`match` looks for the text everywhere in the class of the window and in the path of the program, so "code" is also found in "Encoder". After `=` it has to be the whole class or the whole name of the program's file: `match = ["=code"]`.
+
 Check the file and apply it:
 
 ```sh
@@ -311,7 +313,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
   Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle
   ```
 
-  Save a menu for the program in the settings, and then change its line `match` in the file to that name. For Git Bash it becomes `match = ["mintty"]`.
+  Save a menu for the program in the settings, and then change its line `match` in the file to that name after `=`. For Git Bash it becomes `match = ["=mintty"]`.
 
 - **Shortcuts that you cannot record:** Windows keeps many shortcuts with the Windows key for itself, and PrtScn. The settings then say so. Write such a shortcut into the file, where the Windows key is `KEY_LEFTMETA` and PrtScn is `KEY_SYSRQ`. This changes to another virtual desktop:
 
