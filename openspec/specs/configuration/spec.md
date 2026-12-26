@@ -11,7 +11,7 @@ The system SHALL work without a configuration file. Any omitted setting SHALL ta
 
 #### Scenario: Empty configuration
 - **WHEN** the configuration is empty
-- **THEN** the activation time is 1 second, the idle timeout is 120 seconds, the rotation threshold is 90 degrees and the menu has at least 4 slices
+- **THEN** the dial does not switch off because it is idle, the rotation threshold is 90 degrees and the menu has at least 4 slices
 - **AND** the default profile offers Scroll, Volume and Brightness
 
 ### Requirement: Actions
@@ -34,7 +34,7 @@ An action SHALL be exactly one of: a key combination, a scroll of 1 to 100 steps
 - **THEN** the configuration is rejected
 
 ### Requirement: Application profiles
-The system SHALL use the first application entry that matches the active window, and the default profile when none matches. Matching SHALL ignore case and look for the configured text inside the window class or executable path, or inside the window title for title patterns. Text for the class or executable that ends with a digit SHALL only match where no other digit follows.
+The system SHALL use the first application entry that matches the active window, and the default profile when none matches. Matching SHALL ignore case and look for the configured text inside the window class or executable path, or inside the window title for title patterns. A pattern for a whole name is the exception. Text for the class or executable that ends with a digit SHALL only match where no other digit follows.
 
 #### Scenario: Match by executable
 - **WHEN** an entry matches "code" and the active executable is `/usr/share/code/code`
@@ -109,15 +109,8 @@ The configuration SHALL accept a `[display]` section with the position of the on
 - **WHEN** the position is none of the known ones
 - **THEN** the dial is in the centre, and the setting and its line are reported
 
-### Requirement: Swipe setting
-The configuration SHALL accept the setting `swipe`, which switches the corner swipe on or off. It SHALL be on by default.
-
-#### Scenario: Switched off
-- **WHEN** `swipe` is false
-- **THEN** only holding the icon switches the dial
-
 ### Requirement: Values of the built-in functions
-The built-in Volume and Brightness functions SHALL show their current value in percent, using only what a KDE Plasma system already has.
+The built-in Volume and Brightness functions SHALL show their current value in percent, using only what a KDE Plasma system, or Windows with odial, already has.
 
 #### Scenario: Volume
 - **WHEN** the built-in Volume function is open and the default output is at 45 %
@@ -126,6 +119,10 @@ The built-in Volume and Brightness functions SHALL show their current value in p
 #### Scenario: Brightness
 - **WHEN** the built-in Brightness function is open and the backlight is at 300000 of 400000
 - **THEN** its value is 75 with the unit %
+
+#### Scenario: On Windows
+- **WHEN** one of them is open on Windows
+- **THEN** its value is the number that Windows itself shows for the volume or the brightness
 
 #### Scenario: No backlight
 - **WHEN** the computer has no backlight, or its brightness or maximum cannot be read
@@ -157,15 +154,19 @@ The section `[display]` SHALL accept the setting `show`, which switches the dial
 - **THEN** the dial appears on the screen
 
 ### Requirement: Style setting
-The section `[display]` SHALL accept the setting `style`, which is one of `classic`, `dusk`, `kde`, `light` and `minimal`. It SHALL be `classic` by default.
+The section `[display]` SHALL accept the setting `style`, which is one of `classic`, `dusk`, `kde`, `windows`, `light` and `minimal`. It SHALL be `classic` by default on Linux and `windows` on Windows.
 
 #### Scenario: Left out
-- **WHEN** the configuration does not mention `style`
+- **WHEN** the configuration does not mention `style` on Linux
 - **THEN** the dial looks as it did before there were styles
 
 #### Scenario: Unknown style
 - **WHEN** the style is none of these
-- **THEN** the style is `classic`, and the setting and its line are reported
+- **THEN** the style is the default one, and the setting and its line are reported
+
+#### Scenario: Left out on Windows
+- **WHEN** the configuration does not mention `style` on Windows
+- **THEN** the dial has the colours of Windows
 
 ### Requirement: Size setting
 The section `[display]` SHALL accept the setting `size`, which is `normal` or `compact`. It SHALL be `normal` by default, and SHALL apply to every style.
@@ -216,8 +217,60 @@ The system SHALL skip settings and sections that it does not know, and report ea
 - **THEN** the configuration is rejected, and the message names the time
 
 ### Requirement: Files of earlier versions
-The system SHALL accept every file that a released version accepts, and report nothing in it. Its settings SHALL keep their meaning, except that text for a class or executable that ends with a digit no longer matches a longer number, see "Application profiles".
+The system SHALL accept every file that a released version accepts, and report nothing in it but `swipe = false`. Its settings SHALL keep their meaning, except for those in "Settings without effect", and except that text for a class or executable that ends with a digit no longer matches a longer number, see "Application profiles".
 
 #### Scenario: After an update
 - **WHEN** the user updates odial and has a file with every setting of an earlier release
-- **THEN** the file is used, and nothing in it is reported
+- **THEN** the file is used, and nothing in it is reported but `swipe = false`
+
+### Requirement: Icons on Windows
+On Windows, an icon that is only a file name SHALL be looked for among the icons that come with odial, and nowhere else. An icon on another computer or a network drive SHALL NOT be opened. The built-in functions, the ready-made ones and the ready-made menus SHALL use these.
+
+#### Scenario: Built-in function
+- **WHEN** the dial opens without a configuration file
+- **THEN** Scroll, Volume and Brightness have an icon each
+
+#### Scenario: Configuration from Linux
+- **WHEN** an icon is a path that does not exist on Windows
+- **THEN** the dial shows the title of that function instead
+
+#### Scenario: Unknown name
+- **WHEN** an icon is a file name that odial has no icon for
+- **THEN** the dial shows the title of that function instead, also if a file with that name is in the current folder
+
+#### Scenario: Icon on another computer
+- **WHEN** an icon is a path to a computer in the network, and that does not answer
+- **THEN** the dial shows the title of that function instead, without waiting for it
+
+### Requirement: Same file on both systems
+A configuration that one system accepts SHALL be accepted by the other. The styles `kde` and `windows` SHALL both mean the colours of the desktop that odial runs on.
+
+#### Scenario: File from Linux
+- **WHEN** a file with `style = "kde"` is used on Windows
+- **THEN** the dial has the colours of Windows
+
+#### Scenario: File from Windows
+- **WHEN** a file with `style = "windows"` is used on Linux
+- **THEN** the dial has the colours of the KDE colour scheme
+
+### Requirement: Whole names
+A pattern for the class or executable that starts with `=` SHALL only match if the rest of it is the whole window class, the file name of the executable with or without `.exe`, or the application id that Windows has for the window. The folders of the executable SHALL NOT count. An `=` without a name SHALL be rejected.
+
+#### Scenario: Whole name
+- **WHEN** an entry matches "=Code" and the active executable is `C:\Programs\code.exe`
+- **THEN** that entry's functions are used
+
+#### Scenario: Whole name in another one
+- **WHEN** an entry matches "=Code" and the active executable is `C:\Code\Adobe Media Encoder.exe`
+- **THEN** the entry is not used
+
+### Requirement: Settings without effect
+The configuration SHALL accept the settings `activation_time` and `swipe` of earlier versions with any value. They SHALL have no effect. `swipe = false` SHALL be reported with its line, because the user had switched the swipe off. The others SHALL NOT be reported, because every copy of the earlier defaults has them.
+
+#### Scenario: File of an earlier version
+- **WHEN** a file has `activation_time = 1.0` and `swipe = false`
+- **THEN** it is accepted, the swipe switches the dial, and the second setting and its line are reported
+
+#### Scenario: Copy of the earlier defaults
+- **WHEN** a file has `activation_time = 1.0` and `swipe = true`
+- **THEN** it is accepted, and nothing is reported

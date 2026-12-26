@@ -7,7 +7,7 @@ Tells `odial-display`, a separate program, what to draw on the screen.
 ## Requirements
 
 ### Requirement: Messages
-The system SHALL describe the complete picture in each JSON datagram to `odial-display.sock` in the user's runtime directory: whether the dial is on, and the menu, the open function or the pressed centre. A selection SHALL be sent as its number. A message SHALL NOT be longer than 16 KiB.
+The system SHALL describe the complete picture in each JSON message to the display, on Linux as a datagram to `odial-display.sock` in the user's runtime directory: whether the dial is on, and the menu, the open function or the pressed centre. A selection SHALL be sent as its number. A message SHALL NOT be longer than 16 KiB.
 
 #### Scenario: Menu
 - **WHEN** the dial shows a menu of 3 functions on 4 slices with the second selected
@@ -30,10 +30,10 @@ The system SHALL describe the complete picture in each JSON datagram to `odial-d
 - **THEN** the message has the titles and icons of these functions, the last two empty, like a menu
 
 ### Requirement: Pace
-The system SHALL send at most one message every 50 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
+The system SHALL send at most one message every 12 milliseconds and only the latest state. If the display cannot take it, the system SHALL try again until it can.
 
 #### Scenario: Fast rotation
-- **WHEN** many steps happen within 50 milliseconds
+- **WHEN** many steps happen within 12 milliseconds
 - **THEN** one message shows the result
 
 #### Scenario: Display stalls
@@ -73,7 +73,7 @@ The system SHALL only send messages to a socket that belongs to its own user.
 While the dial is switched on but closed or hidden, the system SHALL tell the display the same as when it is off, and SHALL NOT run value commands.
 
 #### Scenario: Switched on
-- **WHEN** the dial is switched on
+- **WHEN** the dial is switched on without a swipe, as at the start of odial
 - **THEN** nothing appears on the screen until the dial opens
 
 #### Scenario: Unused
@@ -101,3 +101,33 @@ On KDE Plasma, every message that shows the dial SHALL also tell whether another
 #### Scenario: Older display
 - **WHEN** the display does not know this part of the message
 - **THEN** it shows the dial as before
+
+### Requirement: Own programs only on Windows
+On Windows, the programs of odial SHALL only talk to those of the same user in the same session, and not to those of this user that Windows trusts less than usual programs. Before one of them sends anything to another, it SHALL check that the other one belongs to its own user.
+
+#### Scenario: Another account
+- **WHEN** another account offers a display under the same name
+- **THEN** odial does not send anything to it
+
+#### Scenario: Part of a browser
+- **WHEN** a program that runs with low integrity tries to connect, even only to read
+- **THEN** Windows refuses it
+
+#### Scenario: Two accounts signed in
+- **WHEN** two accounts are signed in and both run odial
+- **THEN** each odial reaches its own display and settings window
+
+### Requirement: Values without a program
+On Windows, the system SHALL answer the value commands `odial --value volume` and `odial --value brightness` itself instead of running them. It SHALL show such a value without a pause, and SHALL read it again for 0.2 seconds after the last change, so that the last picture has the value that Windows has in the end. For a second after it has set the brightness, the value SHALL be the one that it has set.
+
+#### Scenario: One step
+- **WHEN** the volume function is open and the finger turns by one step
+- **THEN** a picture is sent at once, and more follow until Windows has acted on the step
+
+#### Scenario: Turning the brightness
+- **WHEN** the finger turns the brightness steadily down, and Windows still tells older values while the screen changes
+- **THEN** the pictures have the values that odial has set, and none goes back up
+
+#### Scenario: More than that in the command
+- **WHEN** a value command has anything besides these words, such as `odial --value volume & echo`
+- **THEN** it is run like any other command

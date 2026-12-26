@@ -10,8 +10,8 @@ Runs the dial as one program that a user can start, check and stop without surpr
 The system SHALL react to touches, to time passing without touches and to the active window changing, and SHALL carry out the dial's effects in order.
 
 #### Scenario: Time passes
-- **WHEN** a finger rests on the corner icon for the activation time and no event arrives
-- **THEN** the dial switches on
+- **WHEN** a swipe has opened the dial and no event arrives for the time after which an unused dial hides
+- **THEN** the dial leaves the screen
 
 #### Scenario: Window changes
 - **WHEN** an application with its own functions becomes active
@@ -203,3 +203,129 @@ When the system starts, is reloaded or checks the configuration, it SHALL name e
 #### Scenario: Checking
 - **WHEN** the user checks a file with a misspelled setting with `--check`
 - **THEN** the program names the setting and its line, and ends with status 0
+
+### Requirement: Who is at the screen on Windows
+On Windows, the system SHALL act only while its session is the one at the computer's own screen, the screen is not locked, and Windows does not cover the desktop with its own prompt for an administrator. It SHALL learn that from Windows, also immediately before it acts, and SHALL otherwise switch the dial off, release the pointer and ignore touches. If Windows does not tell, it SHALL wait as if somebody else were there, and ask again.
+
+#### Scenario: Switching users
+- **WHEN** the dial is on and another user signs in without the first one signing out
+- **THEN** the dial of the first user switches off, and touches do nothing in that session until the user is back
+
+#### Scenario: Locked
+- **WHEN** the user locks the screen while the dial is on
+- **THEN** the dial switches off, and works again after unlocking
+
+#### Scenario: Prompt for an administrator
+- **WHEN** Windows darkens the screen to ask for an administrator while a finger is on the dial
+- **THEN** the dial switches off, and the pointer is free when the prompt is gone
+
+#### Scenario: No answer
+- **WHEN** Windows refuses to tell about the session for a moment
+- **THEN** the dial switches off, the log says why, and the dial works again once there is an answer
+
+#### Scenario: Remote desktop
+- **WHEN** odial runs in a remote desktop session
+- **THEN** it does nothing, not even to the light
+
+### Requirement: Commands to a running odial
+On Windows, `odial --reload` SHALL make a running odial and its display read the configuration again, and `odial --stop` SHALL end both cleanly and return when they have ended. If one of them does not end in time, `odial --stop` SHALL still end the others, name it and end with status 1. Reloading SHALL follow the same rules as on Linux. Both SHALL only reach programs of the same user in the same session.
+
+#### Scenario: Edited by hand
+- **WHEN** the user edits the file and runs `odial --reload`
+- **THEN** both use the new configuration, and the dial stays on
+
+#### Scenario: Mistake in the file
+- **WHEN** the file has a mistake and the user runs `odial --reload`
+- **THEN** odial goes on with the old configuration, and the log names the file and the problem
+
+#### Scenario: Reloading during the start
+- **WHEN** the user edits the file and runs `odial --reload` while odial starts
+- **THEN** odial uses the new configuration, whether the command has reached it or not
+
+#### Scenario: One program hangs
+- **WHEN** a program does not react and the user runs `odial --stop`
+- **THEN** the other programs end, and the command names the one that is left
+
+#### Scenario: Not running
+- **WHEN** neither odial, its display nor `odial --session` runs
+- **THEN** both commands say so and end with status 1
+
+#### Scenario: Stopped to replace the programs
+- **WHEN** `odial --stop` has ended with status 0
+- **THEN** no program that `odial --session` runs is left or started again, so that the files can be replaced
+
+### Requirement: Stopping on Windows
+On Windows, the system SHALL also release the pointer and switch the dial off when the user signs out, the computer shuts down, or the terminal that odial runs in is closed.
+
+#### Scenario: Signing out
+- **WHEN** the user signs out while a finger is on the dial
+- **THEN** the pointer is free, the dial is off, and so is its light, unless the touchpad driver of ASUS switches that, as `asus-dial` describes
+
+#### Scenario: Another program keeps the user signed in
+- **WHEN** the user begins to sign out, but another program prevents it
+- **THEN** odial goes on
+
+### Requirement: Log on Windows
+On Windows, the programs SHALL write their log to files in the user's local application data, together at most 4 MB. The log SHALL NOT contain touches unless the user asks for them. The programs SHALL NOT wait for the log or for what they print, except for a moment at their end. If lines are left out because of that, the log SHALL say how many.
+
+#### Scenario: Problem
+- **WHEN** the configuration has a mistake at sign-in
+- **THEN** the log has the time, the file and the problem
+
+#### Scenario: Nobody takes what is printed
+- **WHEN** odial runs in a terminal that takes nothing at the moment, for example because text is selected
+- **THEN** the dial goes on and the pointer is released as always, and the log file has every line
+
+#### Scenario: Months of use
+- **WHEN** the programs have logged far more than 4 MB
+- **THEN** the log files together are not larger than 4 MB, and have the latest messages
+
+#### Scenario: Turning the dial
+- **WHEN** the user turns the dial and has not asked for touches in the log
+- **THEN** the log has no positions of the finger
+
+### Requirement: Running both programs on Windows
+On Windows, `odial --session` SHALL run odial and its display for the current user. It SHALL start each of them again after a failure, but not after one that only the user can fix, and SHALL end them when it is stopped. Applications that the dial started SHALL go on, and so SHALL an odial or a display that it has not started.
+
+#### Scenario: Touchpad lost
+- **WHEN** odial ends because it lost a device
+- **THEN** it is started again after a short delay, and the display keeps running
+
+#### Scenario: Configuration error
+- **WHEN** odial ends with status 2
+- **THEN** it is not started again until `odial --session` is run anew
+
+#### Scenario: Fails again and again
+- **WHEN** a program fails 20 times within two minutes
+- **THEN** it is not started again, and the log says so
+
+#### Scenario: Run twice
+- **WHEN** `odial --session` already runs for the user and is run again
+- **THEN** programs that had ended for good are started, and none runs twice
+
+#### Scenario: Run again while it ends
+- **WHEN** `odial --session` is run while an earlier one still ends its programs
+- **THEN** it waits for that, and then runs both programs
+
+#### Scenario: Application from the dial
+- **WHEN** the dial has started an application and `odial --session` is stopped
+- **THEN** the application goes on
+
+### Requirement: Settings in front on Windows
+On Windows, holding the centre SHALL bring the settings window to the front and make it the active one, whether it was open or not, and also when the user has used neither the mouse nor a key since another window became active. This SHALL NOT press a key or a button and SHALL NOT move the pointer.
+
+#### Scenario: New window
+- **WHEN** no settings window is open, and the user holds the centre in a game that fills the screen
+- **THEN** the new settings window is in front of the game and active
+
+#### Scenario: Behind another window
+- **WHEN** the settings window is open behind a browser, and the user turns the dial for a while and then holds the centre
+- **THEN** the settings window is in front of the browser and active
+
+#### Scenario: Minimised
+- **WHEN** the settings window is minimised with changes that are not saved, and the user holds the centre
+- **THEN** the same window is visible and active, with these changes
+
+#### Scenario: Windows refuses
+- **WHEN** Windows does not bring the window to the front, for example because an administrator prompt is open
+- **THEN** the dial goes on working, and the log of the settings says so
