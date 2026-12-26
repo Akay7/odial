@@ -56,7 +56,10 @@ impl Setup {
         touchpad: (u16, u16),
         known_first: bool,
     ) -> anyhow::Result<Self> {
-        Ok(Self::new(files::load_config(named)?, touchpad, known_first)?)
+        let config = files::load_config(named)?;
+        // Before anything else can be wrong with it: it may be the reason.
+        config.warn_of_ignored();
+        Ok(Self::new(config, touchpad, known_first)?)
     }
 }
 

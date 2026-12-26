@@ -62,6 +62,8 @@ impl Touches for Untouched {
 struct Nothing;
 
 impl Machine for Nothing {
+    fn use_front(&mut self, _: bool) {}
+
     fn use_profile(&mut self, _: &Arc<Profile>) {}
 
     fn use_config(&mut self, _: &Config) {}

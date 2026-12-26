@@ -36,6 +36,10 @@ pub enum Update {
     Switch(bool),
     /// The menu ring has at least this many slices.
     MenuSlices(usize),
+    /// Which window is the active one.
+    Front {
+        is_settings: bool,
+    },
     Feedback(Feedback),
 }
 
@@ -54,6 +58,8 @@ pub async fn feed(
         group: None,
         selected: None,
         active: None,
+        other_active: None,
+        value: None,
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
@@ -99,10 +105,17 @@ struct Screen {
     group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
+    /// Whether another window than the settings is active, if the desktop tells it.
+    other_active: Option<bool>,
+    /// What the open function's command has printed, until something may have changed it.
+    value: Option<Option<String>>,
 }
 
 impl Screen {
     fn apply(&mut self, update: Update) {
+        if !matches!(update, Update::Front { .. }) {
+            self.value = None;
+        }
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
@@ -115,6 +128,7 @@ impl Screen {
                 self.open = false;
             }
             Update::MenuSlices(slices) => self.menu_slices = slices,
+            Update::Front { is_settings } => self.other_active = Some(!is_settings),
             Update::Feedback(Feedback::View { group, selected, active }) => {
                 self.group = group;
                 self.open = true;
@@ -130,7 +144,8 @@ impl Screen {
 
     /// Whether it shows a value that can be read often.
     fn is_quick(&self) -> bool {
-        let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
+        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
+        let Some(profile) = self.profile.as_ref().filter(is_shown) else {
             return false;
         };
         let function = self.active.and_then(|index| profile.menu(self.group).get(index));
@@ -138,10 +153,19 @@ impl Screen {
         !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
-    async fn message(&self) -> Value {
-        let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
+    async fn message(&mut self) -> Value {
+        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
+        let Some(profile) = self.profile.as_ref().filter(is_shown).cloned() else {
             return json!({"enabled": false});
         };
+        let mut message = self.picture(&profile).await;
+        if let Some(other_active) = self.other_active {
+            message["other_active"] = other_active.into();
+        }
+        message
+    }
+
+    async fn picture(&mut self, profile: &Profile) -> Value {
         let functions = profile.menu(self.group);
         let function = |index: Option<usize>| index.and_then(|index| functions.get(index));
         let title = |function: Option<&Function>| function.map(|function| function.title.clone());
@@ -150,10 +174,15 @@ impl Screen {
             return json!({"enabled": true, "input": "center", "value": 1, "title": title});
         }
         if let Some(function) = function(self.active) {
-            let value = match &function.value {
-                Some(command) => read_value(command).await,
-                None => None,
+            // The settings wait behind the dial for this message, so it must not take long.
+            let value = match (&function.value, self.value.take()) {
+                (_, Some(value)) => value,
+                (Some(command), None) => read_value(command).await,
+                (None, None) => None,
             };
+            // One that is read quickly is followed for a moment instead.
+            let is_quick = function.value.as_deref().is_some_and(output::is_quick);
+            self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
             return json!({"enabled": true, "title": title, "value": value, "unit": unit});
         }

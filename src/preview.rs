@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 
-use crate::config::{Active, Config, ConfigError, Menu};
+use crate::config::{Active, Config, ConfigError, Menu, Window};
 use crate::setup::Setup;
 
 /// What the dial has while the settings window is open.
@@ -24,16 +24,24 @@ pub struct Draft {
     pub menu: Menu,
 }
 
-/// odial's end. `Window` is what the connection tells windows apart by.
-pub struct Desk<Window> {
+/// What the user came from.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Current {
+    pub menu: Menu,
+    /// Empty if odial does not tell it.
+    pub window: Window,
+}
+
+/// odial's end. `Id` is what the connection tells the settings windows apart by.
+pub struct Desk<Id> {
     setups: watch::Receiver<Arc<Setup>>,
     windows: watch::Receiver<Active>,
     previews: watch::Sender<Option<Preview>>,
     /// The window that the preview is from.
-    owner: Option<Window>,
+    owner: Option<Id>,
 }
 
-impl<Window: PartialEq> Desk<Window> {
+impl<Id: PartialEq> Desk<Id> {
     /// The receiver has the latest preview.
     pub fn new(
         setups: watch::Receiver<Arc<Setup>>,
@@ -43,9 +51,10 @@ impl<Window: PartialEq> Desk<Window> {
         (Self { setups, windows, previews, owner: None }, receiver)
     }
 
-    /// The menu for the window that was used last.
-    pub fn current(&self) -> Menu {
-        self.setups.borrow().config.menu_for(&self.windows.borrow().window)
+    /// The window that was used last, and its menu.
+    pub fn current(&self) -> Current {
+        let window = self.windows.borrow().window.clone();
+        Current { menu: self.setups.borrow().config.menu_for(&window), window }
     }
 
     /// Whether the settings window is the active one.
@@ -55,7 +64,7 @@ impl<Window: PartialEq> Desk<Window> {
 
     /// Uses the draft of a window from now on, also instead of that of another one. Tells
     /// whether it is another one: then call `leave` when it ends, however it does.
-    pub fn show(&mut self, window: Window, draft: Draft) -> Result<bool, ConfigError> {
+    pub fn show(&mut self, window: Id, draft: Draft) -> Result<bool, ConfigError> {
         let config = draft.text.as_deref().map(Config::parse).transpose()?;
         let preview = Preview { config, menu: draft.menu };
         self.previews.send_if_modified(|current| {
@@ -69,7 +78,7 @@ impl<Window: PartialEq> Desk<Window> {
     }
 
     /// Ends the preview with its window, unless another one has taken over.
-    pub fn leave(&mut self, window: &Window) {
+    pub fn leave(&mut self, window: &Id) {
         if self.owner.as_ref() == Some(window) {
             self.owner = None;
             self.previews.send_replace(None);

@@ -26,6 +26,7 @@ pub mod requests;
 pub mod scheme;
 pub mod session;
 pub mod settings;
+pub mod started;
 pub mod supervisor;
 pub mod touchpad;
 pub mod value;

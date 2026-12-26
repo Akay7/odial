@@ -14,7 +14,7 @@ use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
 use odial::config::{self, Action, Config, Display, Size, Style, Window as ActiveWindow};
-use odial::preview::Draft;
+use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::Menu;
@@ -110,6 +110,14 @@ impl Rig {
     fn saved_titles(&self, class: &str) -> Vec<String> {
         self.saved(class).into_iter().map(|function| function.title).collect()
     }
+}
+
+fn at(menu: config::Menu) -> Current {
+    Current { menu, window: ActiveWindow::default() }
+}
+
+fn recalled(menu: config::Menu) -> Message {
+    Message::Recalled(at(menu))
 }
 
 const KATE: &str = r#"
@@ -1125,7 +1133,7 @@ fn nothing_else_reacts_while_the_window_asks() {
     assert!(rig.window.is_asking() && !rig.window.is_recording());
     rig.send(vec![
         Message::Title("x".into()),
-        Message::Recalled(config::Menu::Others),
+        recalled(config::Menu::Others),
         Message::Cancel,
         Message::Save,
     ]);
@@ -1185,7 +1193,7 @@ fn a_click_on_the_dial_does_not_leave_a_wrong_time() {
     let mut rig = Rig::new(KATE);
     rig.click(DIAL_PAGE);
     rig.enter_seconds("");
-    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    rig.send(vec![recalled(config::Menu::App(0))]);
     assert!(rig.shows(BAD_TIME) && !rig.shows("The menu for Kate"));
 }
 
@@ -1201,7 +1209,7 @@ fn previewed(rig: &mut Rig) -> Vec<String> {
 fn the_window_opens_on_the_menu_of_the_current_app() {
     let open = |menu| {
         let mut rig = Rig::new(KATE);
-        rig.window = Window::new(rig.dir.path().join("config.toml"), vec![]).opened_on(menu);
+        rig.window = Window::new(rig.dir.path().join("config.toml"), vec![]).opened_on(at(menu));
         rig
     };
     assert!(open(config::Menu::App(0)).shows("The menu for kate"));
@@ -1272,7 +1280,7 @@ fn a_menu_that_odial_refuses_has_no_draft() {
 fn a_click_on_the_dial_changes_to_the_menu_of_the_current_app() {
     let gimp = KATE.replace("kate", "gimp").replace("Undo", "Zoom");
     let mut rig = Rig::new(&format!("{KATE}{gimp}"));
-    let recall = |rig: &mut Rig, menu| rig.send(vec![Message::Recalled(menu)]);
+    let recall = |rig: &mut Rig, menu| rig.send(vec![recalled(menu)]);
     rig.click("Kate");
     rig.click_id("delete-1".into());
     rig.click(DIAL_PAGE);
@@ -1302,11 +1310,11 @@ fn a_click_on_the_dial_leaves_an_open_form_alone() {
     rig.click("Add function");
     rig.click("Own function");
     rig.click_id("record-right".into());
-    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    rig.send(vec![recalled(config::Menu::App(0))]);
     assert!(rig.window.is_recording() && rig.shows("Choose Done or Cancel first."));
     rig.click("Cancel");
     rig.click("Add group");
-    rig.send(vec![Message::Recalled(config::Menu::App(0))]);
+    rig.send(vec![recalled(config::Menu::App(0))]);
     assert!(rig.shows("New group"));
 }
 
@@ -1319,7 +1327,7 @@ fn the_dial_means_the_apps_that_odial_has_got() {
     assert_eq!(rig.window.draft(), None, "odial would refuse it");
     rig.click("Kate");
     rig.click("Remove app");
-    rig.send(vec![Message::Recalled(config::Menu::App(1))]);
+    rig.send(vec![recalled(config::Menu::App(1))]);
     assert!(rig.shows("The menu for gimp"));
 
     // odial goes on with the old file and what the window sends.
@@ -1394,6 +1402,381 @@ fn a_changed_group_and_its_new_functions_are_marked() {
     assert!(rig.shows("Not saved"));
     rig.click("Back");
     assert!(rig.shows("Not saved"));
+}
+
+#[test]
+fn the_picture_can_be_off_for_an_app() {
+    let mut rig = Rig::new(KATE);
+    let label = "Show the dial on the screen for this app";
+    assert!(!rig.shows(label), "the page for the dial has the one for all others");
+    rig.click("Kate");
+    rig.click_id("show-app".into());
+    assert!(rig.shows("Not saved: Kate"));
+    let draft = rig.window.draft().unwrap().text.unwrap();
+    assert!(!Config::parse(&draft).unwrap().apps[0].profile.show, "the dial goes at once");
+    rig.click_id("show-app".into());
+    assert!(!rig.window.is_changed());
+    rig.click_id("show-app".into());
+    rig.click("Save");
+    let saved = Config::parse(&rig.file().unwrap()).unwrap();
+    assert!(!saved.apps[0].profile.show && saved.default.show);
+
+    let mut rig = Rig::new(&format!("[display]\nshow = false\n{KATE}"));
+    rig.click("Kate");
+    rig.click_id("show-app".into());
+    assert!(!rig.window.is_changed(), "it is off for all apps");
+}
+
+// The current app
+
+const ADDS: &str = "Add a menu for this app?";
+
+fn used(class: &str, executable: &str, title: &str) -> Current {
+    let (class, executable, title) = (class.into(), executable.into(), title.into());
+    Current { menu: config::Menu::Others, window: ActiveWindow { class, executable, title } }
+}
+
+/// The class of the game, and what it is saved as.
+#[cfg(target_os = "linux")]
+const GAME: (&str, &str) = ("steam_app_123", "steam_app_123");
+#[cfg(target_os = "windows")]
+const GAME: (&str, &str) = ("BEGame", "=BEGame");
+
+fn game() -> Current {
+    let program = if cfg!(target_os = "windows") {
+        r"C:\Games\Blue Estate\BEGame.exe"
+    } else {
+        "/x/wine64-preloader"
+    };
+    used(GAME.0, program, "Blue Estate")
+}
+
+fn recall(rig: &mut Rig, current: Current) {
+    rig.send(vec![Message::Recalled(current)]);
+}
+
+#[test]
+fn the_window_asks_to_add_the_app_used_last() {
+    let mut rig = Rig::new(KATE);
+    assert!(!rig.shows(ADDS), "odial has not told any");
+    rig.window = Window::new(rig.dir.path().join("config.toml"), vec![]).opened_on(game());
+    assert!(rig.shows(ADDS) && rig.shows("The menu for all other apps"));
+    rig.click_id("add-add".into());
+    assert!(!rig.shows(ADDS));
+    assert!(rig.shows("The menu for Blue Estate") && rig.shows("No functions yet."));
+    rig.send(vec![Message::PickPreset(0)]);
+    assert!(rig.shows("Not saved: Blue Estate"));
+    rig.click("Save");
+    let entry = format!("name = \"Blue Estate\"\nmatch = [\"{}\"]", GAME.1);
+    assert!(rig.file().unwrap().contains(&entry));
+    assert_eq!(rig.saved_titles(GAME.0).len(), 1);
+    recall(&mut rig, game());
+    assert!(!rig.shows(ADDS), "it has a menu");
+    rig.click("Remove app");
+    assert!(!rig.shows(ADDS), "only after a click on the dial");
+    recall(&mut rig, game());
+    assert!(rig.shows(ADDS), "it has none again");
+}
+
+#[test]
+fn an_app_does_not_have_to_be_added() {
+    let mut rig = Rig::new(KATE);
+    recall(&mut rig, game());
+    rig.type_into("app-name", "!");
+    assert!(!rig.window.is_changed());
+    rig.click_id("add-not-now".into());
+    assert!(!rig.shows(ADDS) && !rig.window.is_changed());
+    assert!(rig.shows("The menu for all other apps"));
+    recall(&mut rig, game());
+    assert!(rig.shows(ADDS), "it asks again");
+    rig.effects.clear();
+    rig.send(vec![Message::CloseRequested]);
+    assert_eq!(rig.effects, [Effect::Close], "nothing to lose");
+}
+
+#[test]
+fn the_name_of_the_app_can_be_another_one() {
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("krita", "", "Untitled"));
+    rig.send(vec![Message::AppName("  ".into())]);
+    rig.click_id("add-add".into());
+    rig.send(vec![Message::AddCurrent]);
+    assert!(rig.shows(ADDS) && !rig.window.is_changed(), "it needs a name");
+    rig.send(vec![Message::AppName(" Drawing ".into())]);
+    // The same app, which has another title by now.
+    recall(&mut rig, used("krita", "", "Untitled *"));
+    rig.click_id("add-add".into());
+    assert!(rig.shows("The menu for Drawing"));
+    rig.send(vec![Message::PickPreset(0), Message::Save]);
+    assert_eq!(rig.saved_titles("krita").len(), 1);
+    assert!(rig.file().unwrap().contains("name = \"Drawing\""));
+
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("krita", "", "Untitled"));
+    recall(&mut rig, game());
+    rig.click_id("add-add".into());
+    assert!(rig.shows("The menu for Blue Estate"), "it is about the last one");
+}
+
+#[test]
+fn an_installed_app_is_added_as_from_the_search() {
+    let mut searched = Rig::new("");
+    searched.send(vec![Message::PickApp(0), Message::Save]);
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("Firefox", "/usr/lib/firefox", "News"));
+    assert!(rig.shows("Firefox has no menu of its own yet."));
+    assert!(rig.ui().find(selector::id("app-name")).is_err());
+    rig.click_id("add-add".into());
+    assert!(rig.shows("The menu for Firefox") && rig.shows("Switch tab"));
+    rig.send(vec![Message::AddCurrent]);
+    rig.click("Save");
+    assert_eq!(rig.file(), searched.file());
+
+    // Only the whole class is the program.
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("code vein", "", "CODE VEIN"));
+    assert!(rig.ui().find(selector::id("app-name")).is_ok());
+}
+
+#[test]
+fn some_windows_are_not_asked_about() {
+    // On Windows, the desktop has no class.
+    let of_kde = if cfg!(target_os = "linux") {
+        &[("plasmashell", "Desktop"), ("org.kde.plasmashell", "Desktop settings")][..]
+    } else {
+        &[]
+    };
+    for (class, title) in [("", "Mystery"), ("org.kde.kate", "")].iter().chain(of_kde) {
+        let mut rig = Rig::new(KATE);
+        recall(&mut rig, used(class, "", title));
+        assert!(!rig.shows(ADDS), "{class}");
+    }
+    // By the title.
+    let mut rig = Rig::new(&KATE.replace("match", "title"));
+    recall(&mut rig, used("viewer", "", "About Kate"));
+    assert!(!rig.shows(ADDS), "it has a menu");
+
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("", "/games/mystery", ""));
+    rig.click_id("add-add".into());
+    assert!(rig.shows("The menu for mystery"));
+    rig.send(vec![Message::PickPreset(0), Message::Save]);
+    let pattern = if cfg!(target_os = "windows") { "=mystery" } else { "/games/mystery" };
+    assert!(rig.file().unwrap().contains(&format!("match = [\"{pattern}\"]")));
+}
+
+#[test]
+fn nothing_else_reacts_while_the_window_asks_to_add() {
+    let mut rig = Rig::new(KATE);
+    recall(&mut rig, game());
+    assert!(rig.window.is_adding());
+    assert_eq!(rig.window.draft().unwrap().menu, config::Menu::Others);
+    rig.send(vec![Message::Choose(Menu::App(0)), Message::Delete(0), Message::AddFunction]);
+    rig.click_id("add-not-now".into());
+    assert!(!rig.window.is_adding() && !rig.window.is_changed());
+    assert!(rig.shows("The menu for all other apps") && rig.shows("Add function"));
+
+    // The question about unsaved changes comes first.
+    rig.click_id("delete-0".into());
+    recall(&mut rig, game());
+    rig.send(vec![Message::CloseRequested]);
+    assert!(rig.shows(ASKS) && !rig.shows(ADDS) && !rig.window.is_adding());
+    rig.click_id("ask-cancel".into());
+    assert!(rig.shows(ADDS));
+    // An app with a menu needs no question.
+    recall(&mut rig, at(config::Menu::App(0)));
+    assert!(rig.shows("The menu for Kate") && !rig.shows(ADDS));
+}
+
+#[test]
+fn a_name_in_the_file_is_shown() {
+    let mut rig = Rig::new(&KATE.replace("[[app]]\n", "[[app]]\nname = \"My editor\"\n"));
+    rig.click("My editor");
+    assert!(rig.shows("The menu for My editor") && !rig.shows("Kate"));
+}
+
+#[test]
+fn the_page_behind_the_question_is_the_menu_for_all_others() {
+    for page in ["Add app", DIAL_PAGE] {
+        let mut rig = Rig::new(KATE);
+        rig.click(page);
+        recall(&mut rig, used("", "", ""));
+        assert!(!rig.shows("The menu for all other apps"), "{page}: nothing to ask");
+        recall(&mut rig, game());
+        assert!(rig.shows(ADDS) && rig.shows("The menu for all other apps"), "{page}");
+    }
+    let mut rig =
+        Rig::new(&GROUP.replace("[[app]]\nmatch = [\"kate\"]\n", "").replace("app.", "default."));
+    rig.send(vec![Message::Choose(Menu::Normal.group(1))]);
+    recall(&mut rig, game());
+    assert!(rig.shows(ADDS));
+    rig.click_id("add-not-now".into());
+    assert!(rig.shows("A group in the menu for all other apps"));
+}
+
+#[test]
+fn a_form_is_finished_before_the_window_asks() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Add group");
+    recall(&mut rig, game());
+    assert!(rig.shows("New group") && !rig.shows(ADDS));
+    assert!(rig.shows("Choose Done or Cancel first."));
+
+    let mut rig = Rig::new(KATE);
+    rig.click(DIAL_PAGE);
+    rig.send(vec![Message::Seconds("x".into())]);
+    recall(&mut rig, game());
+    assert!(!rig.shows(ADDS) && rig.shows("Style"));
+}
+
+#[test]
+fn an_added_app_without_functions_keeps_its_page() {
+    let mut rig = Rig::new("");
+    recall(&mut rig, game());
+    rig.click_id("add-add".into());
+    // odial does not know it yet.
+    recall(&mut rig, game());
+    assert!(rig.shows("The menu for Blue Estate") && !rig.shows(ADDS));
+    rig.click("All other apps");
+    recall(&mut rig, game());
+    assert!(rig.shows("The menu for Blue Estate"));
+}
+
+#[test]
+fn saving_and_closing_is_no_answer_to_whether_to_add() {
+    let mut rig = Rig::new(KATE);
+    rig.click_id("delete-0".into());
+    recall(&mut rig, game());
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    assert!(!rig.window.is_adding());
+    rig.send(vec![Message::AddCurrent, Message::Applied(Ok(true))]);
+    assert_eq!(rig.effects, [Effect::Apply, Effect::Close]);
+
+    // The reason is not behind a dialog.
+    let mut rig = Rig::new(KATE);
+    rig.click_id("delete-0".into());
+    recall(&mut rig, game());
+    fs::write(rig.dir.path().join("config.toml"), "# mine\n").unwrap();
+    rig.send(vec![Message::CloseRequested, Message::SaveAndClose]);
+    assert!(!rig.shows(ADDS) && rig.window.notice().unwrap().starts_with("Not saved"));
+}
+
+#[test]
+fn the_dial_does_not_ask_during_the_question_about_changes() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("delete-0".into());
+    rig.send(vec![Message::CloseRequested]);
+    recall(&mut rig, game());
+    rig.click_id("ask-cancel".into());
+    assert!(rig.shows("The menu for Kate") && !rig.shows(ADDS));
+    recall(&mut rig, game());
+    assert!(rig.shows("The menu for all other apps") && rig.shows(ADDS));
+}
+
+#[test]
+fn a_name_that_was_not_entered_follows_the_title() {
+    let mut rig = Rig::new("");
+    recall(&mut rig, used("steam_app_123", "", "Loading"));
+    recall(&mut rig, game());
+    rig.click_id("add-add".into());
+    assert!(rig.shows("The menu for Blue Estate"));
+}
+
+#[test]
+fn the_page_behind_the_question_gets_no_keys() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Add app");
+    assert_eq!(rig.window.update(Message::Recalled(game())), Some(Effect::Ask));
+}
+
+#[test]
+fn settings_of_a_later_version_are_named() {
+    let mut rig = Rig::new("[display]\nstyle = \"neon\"\n");
+    let note = "Not known to this version of odial, so without effect";
+    assert!(rig.shows(note) && rig.shows("line 2: the style `neon` is not known"));
+    rig.click("Dial on the screen");
+    assert!(rig.shows(note));
+    rig.click("Light");
+    assert_eq!(rig.file().unwrap(), "[display]\nstyle = \"light\"\n");
+    assert!(!rig.shows(note));
+    assert!(!Rig::new(KATE).shows(note));
+
+    let many: String = (1..6).map(|number| format!("new{number} = 1\n")).collect();
+    let rig = Rig::new(&many);
+    assert!(rig.shows("line 3: `new3` is not known") && !rig.shows("line 4: `new4` is not known"));
+    assert!(rig.shows("and 2 more"));
+}
+
+#[test]
+fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
+    let later = include_str!("../../tests/configs/later.toml");
+    // An application and a group can have something else than functions there.
+    let file = format!(
+        "{later}\n[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nwheel = 1\n"
+    );
+    let mut rig = Rig::new(&file);
+    rig.click_id("delete-0".into());
+    rig.click("Save");
+    assert_eq!(rig.window.notice(), Some("Saved."), "{:?}", rig.window.notice());
+    assert!(rig.window.draft().is_none_or(|draft| draft.text.is_some()));
+    let saved = rig.file().unwrap();
+    assert!(
+        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("wheel = 1")
+    );
+
+    // One that becomes empty here is still a mistake.
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    while rig.shows("Delete") {
+        rig.click_id("delete-0".into());
+    }
+    rig.click("Save");
+    assert!(rig.window.notice().unwrap().contains("no functions"));
+}
+
+#[test]
+fn an_app_without_functions_of_a_later_version_does_not_shift_the_others() {
+    let function =
+        |title| format!("[[app.function]]\ntitle = \"{title}\"\npress = {{ scroll = 1 }}\n");
+    let file = format!(
+        "[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
+        function("One"),
+        function("Two")
+    );
+    // What odial shows for a draft
+    let shown = |rig: &mut Rig| {
+        let draft = rig.window.draft().unwrap();
+        let text = draft.text.unwrap_or_else(|| rig.file().unwrap());
+        let config = odial::config::Config::parse(&text).unwrap();
+        (draft.menu, config.profile(draft.menu).functions[0].title.clone())
+    };
+    let mut rig = Rig::new(&file);
+    rig.click("two");
+    assert_eq!(shown(&mut rig), (config::Menu::App(2), "Two".into()));
+    rig.click_id("delete-0".into());
+    rig.click("Add function");
+    rig.click("one");
+    assert_eq!(shown(&mut rig).1, "One");
+    let mut rig = Rig::new(&file);
+    rig.window.draft();
+    let current = Current { menu: config::Menu::App(1), window: Default::default() };
+    rig.window.update(Message::Recalled(current));
+    assert!(rig.shows("The menu for one"));
+    // Also with a change, and after saving it
+    rig.click_id("change-0".into());
+    rig.window.update(Message::Title("Other".into()));
+    rig.click("Done");
+    assert_eq!(shown(&mut rig), (config::Menu::App(1), "Other".into()));
+    rig.click("Save");
+    assert_eq!(rig.window.notice(), Some("Saved."));
+    assert_eq!(shown(&mut rig), (config::Menu::App(1), "Other".into()));
+}
+
+#[test]
+fn an_app_without_any_name_is_called_something() {
+    let rig = Rig::new("[[app]]\nnew = 1\n");
+    assert!(rig.shows("Unknown app"));
 }
 
 const LISTED: [(&str, &str); 2] = [("Kate Editor", "org.kde.kate"), ("Krita", "krita")];

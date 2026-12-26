@@ -12,6 +12,7 @@ use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
 use odial::light::Lamp;
+use odial::opener::Opener;
 use odial::platform::commands::{ABOUT, Commands};
 use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
@@ -23,7 +24,7 @@ use odial::platform::{log, presence};
 use odial::setup::{Setup, Sources, UnknownTouchpad};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::timeout;
-use tracing::info;
+use tracing::{info, warn};
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
@@ -76,7 +77,9 @@ fn finish(result: anyhow::Result<()>) -> ExitCode {
 }
 
 fn check(named: Option<&Path>) -> anyhow::Result<()> {
-    load(named)?;
+    for note in load(named)?.ignored {
+        eprintln!("odial: ignoring a part of the configuration, {note}");
+    }
     println!("The configuration is valid.");
     Ok(())
 }
@@ -102,6 +105,7 @@ async fn run(
     // not come between reading the file and this.
     let mut link = Link::open()?;
     let config = load(named)?;
+    config.warn_of_ignored();
     let devices = devices?;
 
     // Otherwise any program could show odial a dial as large as the touchpad, and learn from
@@ -127,7 +131,8 @@ async fn run(
         let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
         let light = Lamp::new(light.map(set), switch.clone());
-        let mut hardware = Hardware { config, output, light, pointer, display };
+        let opener = Opener::default();
+        let mut hardware = Hardware { config, output, light, pointer, display, settings: opener };
 
         let switching = if switch.borrow().is_some() {
             "the driver of the touchpad switches the dial"
@@ -173,6 +178,7 @@ struct Hardware<Set> {
     light: Lamp<Set>,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
+    settings: Opener,
 }
 
 fn set(light: Light) -> impl FnMut(bool) -> io::Result<()> {
@@ -222,13 +228,22 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
                 }
             }
             Effect::Run(action) => self.output.perform(&action)?,
+            Effect::OpenSettings => {
+                if let Err(error) = self.settings.open() {
+                    warn!("{error}");
+                }
+            }
             Effect::Feedback(feedback) => self.show(Update::Feedback(feedback)),
         }
         Ok(())
     }
 
+    fn use_front(&mut self, is_settings: bool) {
+        self.show(Update::Front { is_settings });
+    }
+
     fn is_settings_open(&mut self) -> bool {
-        files::is_settings_open(&files::settings_lock())
+        self.settings.is_open()
     }
 }
 
@@ -243,6 +258,24 @@ mod tests {
         assert_eq!(exit_code(&missing), 2);
         assert!(format!("{missing:#}").starts_with("cannot read /nonexistent/my.toml: "));
         assert_eq!(exit_code(&io::Error::other("lost").into()), 1);
+    }
+
+    #[test]
+    fn missing_settings_do_not_stop_the_dial() {
+        #[cfg(target_os = "linux")]
+        let output = Output::new(std::fs::File::open("/dev/null").unwrap());
+        #[cfg(target_os = "windows")]
+        let output = Output::new();
+        let missing = tempfile::tempdir().unwrap();
+        let mut hardware = Hardware {
+            config: Config::parse("").unwrap(),
+            output,
+            light: Lamp::new(None::<fn(bool) -> io::Result<()>>, watch::channel(None).1),
+            pointer: None,
+            display: mpsc::unbounded_channel().0,
+            settings: Opener::new(missing.path().join("missing"), missing.path().join("lock")),
+        };
+        assert!(hardware.perform(Effect::OpenSettings).is_ok());
     }
 
     #[cfg(target_os = "linux")]

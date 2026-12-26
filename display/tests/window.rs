@@ -33,7 +33,6 @@ use odial_display::windows::monitor::Monitor;
 use odial_display::windows::overlay::{Overlay, Surroundings};
 use odial_display::windows::receiver::Receiver;
 use odial_display::windows::screen::Screen;
-use odial_display::windows::started::settings_program;
 use resvg::tiny_skia::Pixmap;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -375,7 +374,7 @@ async fn a_dial_that_is_shown_follows_the_configuration() {
     assert!(one.0.abs_diff(other.0) <= 2 && one.1.abs_diff(other.1) <= 2, "{one:?} {other:?}");
 
     // A mistake in the file changes nothing.
-    dial.reload("[display]\nstyle = \"asus\"").await;
+    dial.reload("[display]\nmargin = 9999").await;
     sleep(Duration::from_millis(200)).await;
     assert_eq!(dial.shown(), Some(smaller));
 
@@ -422,7 +421,7 @@ async fn it_leaves_the_screen_with_odial_and_ends_when_asked() {
 #[tokio::test]
 async fn a_click_opens_the_settings() {
     // It is missing, so no window opens, but the lock for it comes first.
-    assert!(!settings_program().exists(), "a real window would open");
+    assert!(!odial::windows::started::settings_program().exists(), "a real window would open");
     let Some(mut dial) = Dial::hidden("").await else { return };
     let lock = files::settings_lock();
     assert!(lock.starts_with(folder()));

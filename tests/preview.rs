@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use odial::config::{Active, Config, Menu, Window};
-use odial::preview::{Desk, Draft, Preview};
+use odial::preview::{Current, Desk, Draft, Preview};
 use odial::setup::Setup;
 use tokio::sync::watch;
 
@@ -27,7 +27,7 @@ impl Rig {
 
     fn uses(&self, class: &str, is_settings: bool) {
         let window = Window { class: class.into(), ..Default::default() };
-        self.windows.send_replace(Active { window, is_settings });
+        self.windows.send_replace(Active { window, is_settings, ..Default::default() });
     }
 
     /// Of the preview: whether it has menus, and which one is chosen.
@@ -43,11 +43,18 @@ fn draft(text: Option<&str>, menu: Menu) -> Draft {
 #[test]
 fn the_current_menu_is_that_of_the_window_used_last() {
     let rig = Rig::new();
-    assert_eq!((rig.desk.current(), rig.desk.is_active()), (Menu::Others, false));
-    rig.uses("org.kde.kate", false);
-    assert_eq!((rig.desk.current(), rig.desk.is_active()), (Menu::App(0), false));
-    rig.uses("org.kde.kate", true);
-    assert_eq!((rig.desk.current(), rig.desk.is_active()), (Menu::App(0), true));
+    let current = |menu, class: &str| Current {
+        menu,
+        window: Window { class: class.into(), ..Default::default() },
+    };
+    assert_eq!((rig.desk.current(), rig.desk.is_active()), (current(Menu::Others, ""), false));
+    let kate = current(Menu::App(0), "org.kde.kate");
+    for is_settings in [false, true] {
+        rig.uses("org.kde.kate", is_settings);
+        assert_eq!((rig.desk.current(), rig.desk.is_active()), (kate.clone(), is_settings));
+    }
+    rig.uses("game", false);
+    assert_eq!(rig.desk.current(), current(Menu::Others, "game"), "it has no menu");
 }
 
 #[test]

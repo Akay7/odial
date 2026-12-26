@@ -465,6 +465,55 @@ async fn only_a_view_opens_the_display() {
     assert_eq!(rig.shown().await, off, "not while it is switched off");
 }
 
+#[tokio::test]
+async fn an_app_without_the_picture_shows_nothing_and_reads_no_value() {
+    let rig = Rig::new(true);
+    rig.shown().await;
+    let shown = profile(&rig.menu());
+    rig.send(Update::Profile(Arc::new(Profile { show: false, ..(*shown).clone() })));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+    rig.view(None, Some(1));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+    assert_eq!(rig.value_runs(), 0);
+    rig.send(Update::Profile(shown));
+    rig.view(None, None);
+    assert_eq!(rig.shown().await, menu(None));
+}
+
+#[tokio::test]
+async fn the_display_learns_which_window_is_in_front() {
+    let rig = Rig::new(true);
+    assert_eq!(rig.shown().await, menu(None), "nothing is known yet");
+    for is_settings in [false, true] {
+        rig.send(Update::Front { is_settings });
+        let mut expected = menu(None);
+        expected["other_active"] = json!(!is_settings);
+        assert_eq!(rig.shown().await, expected);
+    }
+    rig.view(None, Some(0));
+    let mut expected = function("Scroll", None, None);
+    expected["other_active"] = json!(false);
+    assert_eq!(rig.shown().await, expected);
+    rig.send(Update::Switch(false));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+}
+
+#[tokio::test]
+async fn another_window_in_front_does_not_read_the_value_again() {
+    let rig = Rig::new(true);
+    rig.view(None, Some(1));
+    while rig.shown().await["value"] != json!("40") {}
+    let runs = rig.value_runs();
+    rig.send(Update::Front { is_settings: true });
+    let mut expected = function("Volume", Some("40"), Some("%"));
+    expected["other_active"] = json!(false);
+    assert_eq!(rig.shown().await, expected);
+    assert_eq!(rig.value_runs(), runs);
+    rig.step(1);
+    assert_eq!(rig.shown().await, expected);
+    assert_eq!(rig.value_runs(), runs + 1);
+}
+
 #[cfg(target_os = "linux")]
 mod place {
     use std::os::unix::net::UnixDatagram;

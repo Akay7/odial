@@ -61,3 +61,37 @@ On KDE Plasma, the settings window SHALL be above the on-screen dial when it bec
 #### Scenario: Back to work
 - **WHEN** the settings window is open and the user activates another window
 - **THEN** that window can cover the settings window, and the dial is above both
+
+### Requirement: Window for the settings
+The system SHALL tell the settings window the class, executable and title of the window that was used last, when it asks.
+
+#### Scenario: Settings opened from a game
+- **WHEN** a game is active, and the user clicks on the dial to open the settings
+- **THEN** the settings window gets the class, executable and title of the game
+
+#### Scenario: Nothing before
+- **WHEN** no window has been active before the settings window
+- **THEN** all three are empty
+
+#### Scenario: Program replaced
+- **WHEN** the file of the program was replaced while it runs, for example by an update
+- **THEN** the executable is still the path that it was started from
+
+### Requirement: Hidden settings
+On KDE Plasma the system SHALL know whether the settings are hidden, which means that there is a settings window and every one is minimised. It SHALL learn this when it starts and whenever it changes. Without a report they SHALL count as not hidden.
+
+#### Scenario: Minimised and shown again
+- **WHEN** the user minimises the only settings window and later clicks on it in the task bar
+- **THEN** the settings are hidden, and then not any more
+
+#### Scenario: Closed while minimised
+- **WHEN** a minimised settings window ends and a new one opens
+- **THEN** the settings are not hidden
+
+#### Scenario: Two windows
+- **WHEN** one of two settings windows is minimised and the other one closes
+- **THEN** the settings are not hidden before, and are hidden afterwards
+
+#### Scenario: Started later
+- **WHEN** odial starts while the settings window is minimised
+- **THEN** the settings are hidden

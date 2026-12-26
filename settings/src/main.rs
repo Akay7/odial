@@ -11,7 +11,6 @@ use iced::keyboard::{Event as KeyEvent, Key};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::window::settings::PlatformSpecific;
 use iced::{Event, Size, Subscription, Task, event, system, window};
-use odial::config::Menu;
 use odial::files;
 use odial::platform::files::CONFIG_HELP;
 use odial::platform::log;
@@ -101,7 +100,7 @@ fn run(path: PathBuf, is_usual: bool, platform_specific: PlatformSpecific) -> ic
             None => Vec::new(),
         };
         let mut window =
-            Window::new(path.clone(), programs).opened_on(opened.unwrap_or(Menu::Others));
+            Window::new(path.clone(), programs).opened_on(opened.clone().unwrap_or_default());
         show(&first, window.draft());
         if let Some(mut recalled) = recalled {
             tasks.push(Task::run(
@@ -170,11 +169,26 @@ fn subscription(window: &Window) -> Subscription<Message> {
     let closing = window::close_requests().map(|_| Message::CloseRequested);
     let always = Subscription::batch([closing, native::events()]);
     if window.is_asking() {
-        // As in every dialog.
+        // As in every dialog. A key that is held must not also answer the next one.
         let answers = event::listen_with(|event, _, _| match event {
-            Event::Keyboard(KeyEvent::KeyPressed { key: Key::Named(key), .. }) => match key {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
                 Named::Enter => Some(Message::SaveAndClose),
                 Named::Escape => Some(Message::KeepEditing),
+                _ => None,
+            },
+            _ => None,
+        });
+        return Subscription::batch([always, answers]);
+    }
+    if window.is_adding() {
+        let answers = event::listen_with(|event, _, _| match event {
+            Event::Keyboard(KeyEvent::KeyPressed {
+                key: Key::Named(key), repeat: false, ..
+            }) => match key {
+                Named::Enter => Some(Message::AddCurrent),
+                Named::Escape => Some(Message::NotNow),
                 _ => None,
             },
             _ => None,

@@ -12,11 +12,13 @@ pub mod light;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod log;
+pub mod opener;
 pub mod output;
 pub mod preview;
 pub mod restart;
 pub mod scheme;
 pub mod setup;
+mod skip;
 pub mod touch;
 #[cfg(target_os = "windows")]
 pub mod windows;

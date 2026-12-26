@@ -3,7 +3,9 @@
 //! odial sees the name of a program's file without `.exe` and its application id. The entry has
 //! both, but often of something else that only starts the program.
 
-use crate::applications::Application;
+use odial::config::{Window, fits};
+
+use crate::applications::{Application, bare};
 
 /// What Windows tells about an entry. What it does not tell is empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,31 @@ pub fn application(entry: &Entry) -> Option<Application> {
         program(file, entry.arguments).into_iter().chain(id.map(whole)).collect()
     };
     (!classes.is_empty()).then(|| Application { name: entry.name.to_owned(), classes })
+}
+
+/// What the app of a window is recognised by, or nothing if that is not known.
+pub fn pattern(window: &Window) -> Option<String> {
+    // The parts of Windows that are no apps have no class here.
+    Some(name(window)).filter(|name| !name.is_empty()).map(whole)
+}
+
+/// Whether the class of an entry is that of this window. A game can have a name that begins like
+/// that of a program, but the program can have a version behind it.
+pub fn is_same(entry: &str, window: &Window) -> bool {
+    let Window { class: of_window, executable, .. } = window.to_lowercase();
+    let entry = entry.to_lowercase();
+    if entry.starts_with('=') {
+        fits(&entry, &of_window, &executable)
+    } else {
+        entry == bare(&class(name(window))).to_lowercase()
+    }
+}
+
+/// The name of the program, or the class if that is not known.
+fn name(window: &Window) -> &str {
+    let file = window.executable.rsplit(['\\', '/']).next().unwrap_or_default();
+    let name = without_exe(file).unwrap_or(file).trim();
+    if name.is_empty() { window.class.trim() } else { name }
 }
 
 /// As the configuration marks a whole name. Many are a part of others: "Code" of "Encoder".

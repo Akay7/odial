@@ -184,14 +184,10 @@ impl Look<'_> {
         container::background(self.colours.view).border(self.border(self.line()))
     }
 
+    /// Without a shadow, see `Colours::dialog`.
     pub fn dialog(&self) -> container::Style {
-        let shadow = Shadow {
-            color: part(Color::BLACK, 25.0),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        };
         let border = border::rounded(OUTER_RADIUS).width(1).color(self.line());
-        container::background(self.colours.window).border(border).shadow(shadow)
+        container::background(self.colours.window).border(border)
     }
 
     /// It is inside of the line around the dialog.

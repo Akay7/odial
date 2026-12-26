@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use odial::config::{Active, Config, Menu, Profile, Window};
 use odial::daemon::{self, Control, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect};
-use odial::preview::{Draft, Preview};
+use odial::preview::{Current, Draft, Preview};
 use odial::setup::{Setup, Sources};
 use odial::touch::{Point, Touch};
 use odial::windows::link::{self, Link, Reached};
@@ -37,7 +37,8 @@ fn names() -> Names {
 }
 
 fn window(class: &str, is_settings: bool) -> Active {
-    Active { window: Window { class: class.into(), ..Default::default() }, is_settings }
+    let window = Window { class: class.into(), ..Default::default() };
+    Active { window, is_settings, ..Default::default() }
 }
 
 async fn eventually(what: &str, condition: impl Fn() -> bool) {
@@ -123,9 +124,13 @@ async fn a_window_learns_the_menu_of_the_window_used_last() {
     let rig = Rig::new();
     let mut other = rig.other().await;
     let open = || json!({"type": "open"});
-    assert_eq!(other.ask(open()).await, json!({"type": "menu", "menu": 0}));
+    let current = |menu, class| {
+        let window = json!({"class": class, "executable": "", "title": ""});
+        json!({"type": "current", "menu": menu, "window": window})
+    };
+    assert_eq!(other.ask(open()).await, current(Some(0), "org.kde.kate"));
     rig.windows.send_replace(window("gimp", false));
-    assert_eq!(rig.other().await.ask(open()).await, json!({"type": "menu", "menu": null}));
+    assert_eq!(rig.other().await.ask(open()).await, current(None, "gimp"));
 }
 
 #[tokio::test]
@@ -183,7 +188,9 @@ async fn a_click_on_the_dial_reaches_all_settings_windows_and_nobody_else() {
         rig.windows.send_replace(window(class, true));
         assert_eq!(click.ask(json!({"type": "recall"})).await, done());
         for window in [&mut first, &mut second] {
-            assert_eq!(window.read().await, json!({"type": "recalled", "menu": menu}));
+            let used = json!({"class": class, "executable": "", "title": ""});
+            let expected = json!({"type": "recalled", "menu": menu, "window": used});
+            assert_eq!(window.read().await, expected);
         }
         click.hears_nothing().await;
     }
@@ -283,8 +290,8 @@ async fn there_is_only_one_odial() {
 /// A settings window that sends its drafts.
 struct Sending {
     drafts: watch::Sender<Option<Draft>>,
-    opened: oneshot::Receiver<Menu>,
-    recalled: mpsc::UnboundedReceiver<Menu>,
+    opened: oneshot::Receiver<Current>,
+    recalled: mpsc::UnboundedReceiver<Current>,
     task: JoinHandle<()>,
 }
 
@@ -295,8 +302,8 @@ impl Sending {
         let (recall, recalled) = mpsc::unbounded_channel();
         let names = names.clone();
         let task = tokio::spawn(async move {
-            let opened = move |menu| open.send(menu).unwrap();
-            let recalled = move |menu| recall.send(menu).unwrap();
+            let opened = move |current| open.send(current).unwrap();
+            let recalled = move |current| recall.send(current).unwrap();
             link::send(&names, opened, recalled, receiver).await;
         });
         Self { drafts, opened, recalled, task }
@@ -316,7 +323,9 @@ impl Sending {
 async fn the_window_learns_the_menu_and_sends_its_drafts() {
     let rig = Rig::new();
     let mut sending = Sending::new(&rig.names, None);
-    assert_eq!(timeout(LIMIT, &mut sending.opened).await.unwrap(), Ok(Menu::App(0)));
+    let from = |menu, class| Current { menu, window: window(class, false).window };
+    let opened = timeout(LIMIT, &mut sending.opened).await.unwrap();
+    assert_eq!(opened, Ok(from(Menu::App(0), "org.kde.kate")));
     assert_eq!(rig.shown(), None);
     sending.draft(Some(MISTAKE), Menu::Others);
     sending.draft(Some(NEW), Menu::App(0));
@@ -332,7 +341,8 @@ async fn the_window_learns_the_menu_and_sends_its_drafts() {
     for (class, menu) in [("gimp", Menu::Others), ("org.kde.kate", Menu::App(0))] {
         rig.windows.send_replace(window(class, true));
         link::recall(&rig.names).await.unwrap();
-        assert_eq!(timeout(LIMIT, sending.recalled.recv()).await.unwrap(), Some(menu));
+        let recalled = timeout(LIMIT, sending.recalled.recv()).await.unwrap();
+        assert_eq!(recalled, Some(from(menu, class)));
     }
     sending.close().await;
     eventually("no preview", || rig.shown().is_none()).await;
@@ -480,6 +490,8 @@ impl Machine for Recorder {
         }
         Ok(())
     }
+
+    fn use_front(&mut self, _: bool) {}
 
     fn is_settings_open(&mut self) -> bool {
         false

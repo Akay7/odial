@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use odial::display::MAX_MESSAGE;
 
-use crate::message::{View, parse};
+use crate::message::{Message, parse};
 
 pub struct Receiver(UnixDatagram);
 
@@ -27,7 +27,7 @@ impl Receiver {
     }
 
     /// The last of the waiting messages that can be understood.
-    pub fn latest(&self) -> io::Result<Option<View>> {
+    pub fn latest(&self) -> io::Result<Option<Message>> {
         let mut latest = None;
         let mut buffer = [0; MAX_MESSAGE];
         loop {

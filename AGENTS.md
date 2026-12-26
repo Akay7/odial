@@ -96,4 +96,5 @@ Never run `test-installer.ps1` on a computer that somebody uses: it installs and
 - On Windows, every program of the user can read the touchpad, so there is nothing to grant or to give up. A configured `[layout]` therefore comes first, also for touchpads that odial knows.
 - On Windows, only Setup has the rights of an administrator. The programs never ask for them, and `odial --session` refuses to run with them. So whatever needs these rights, such as the service of the ASUS dial, belongs into `odial.iss`, and uninstalling must undo it.
 - The on-screen dial is a program of its own (`display/`), without extra rights. The settings window (`settings/`) is another one. Nothing that draws, or reads fonts or icons, belongs into `odial`.
+- Earlier versions skip settings that they do not know. So add settings to the configuration, but never give an existing one another type or meaning. A new one also belongs into `tests/configs/current.toml`; with a release, a copy of that file is kept under its number.
 - Where behaviour differs from the Python driver on purpose, say so in the proposal.

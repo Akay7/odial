@@ -4,10 +4,15 @@ use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
-use odial::files;
+use crate::files;
 
 use crate::platform::started::{Started, settings_program};
+
+/// Longer than someone needs to look at the lock.
+const LOOK_TIME: Duration = Duration::from_millis(20);
 
 pub struct Opener {
     program: PathBuf,
@@ -32,7 +37,13 @@ impl Opener {
 
     /// Brings the window to the front if it is already open.
     pub fn open(&mut self) -> io::Result<()> {
-        if self.is_open() {
+        let mut is_open = self.is_open();
+        if is_open {
+            // Whoever looks at the lock at the same time holds it for an instant.
+            thread::sleep(LOOK_TIME);
+            is_open = self.is_open();
+        }
+        if is_open {
             if self.raising.is_none() {
                 self.raising = Some(self.start(&["--raise"], None)?);
             }

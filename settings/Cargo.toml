@@ -1,6 +1,6 @@
 [package]
 name = "odial-settings"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-2.0-or-later"
@@ -10,7 +10,7 @@ description = "Settings window for odial"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool"] }
-odial = { version = "0.3.0", path = ".." }
+odial = { version = "0.4.0", path = ".." }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 toml_edit = "0.25.22"
 

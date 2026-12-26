@@ -1,6 +1,8 @@
 //! Changes the text of the configuration, and only where the user changed something.
 
-use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, fits};
+use std::mem;
+
+use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, Window, fits};
 use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
@@ -62,6 +64,8 @@ pub struct Function {
 /// What an application is recognised by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct App {
+    /// For people, if the file has one.
+    pub name: Option<String>,
     pub patterns: Vec<String>,
     pub titles: Vec<String>,
 }
@@ -88,12 +92,22 @@ pub struct Document {
     unchanged: String,
     /// The menus in the file.
     saved: Menus,
+    ignored: Vec<String>,
+    /// The `repeated_titles` in the file.
+    repeated: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Menus {
     normal: Vec<Function>,
-    apps: Vec<(App, Vec<Function>)>,
+    apps: Vec<SavedApp>,
+}
+
+#[derive(Debug, Clone)]
+struct SavedApp {
+    app: App,
+    show: Option<bool>,
+    functions: Vec<Function>,
 }
 
 /// Some programs put it at the start of a text.
@@ -102,7 +116,7 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 impl Document {
     /// Fails with odial's own message if it would refuse the text.
     pub fn parse(text: &str) -> Result<Self, String> {
-        Config::parse(text).map_err(|error| error.to_string())?;
+        let config = Config::parse(text).map_err(|error| error.to_string())?;
         let toml: DocumentMut =
             text.parse().map_err(|error: toml_edit::TomlError| error.to_string())?;
         for section in ["display", "settings"] {
@@ -113,9 +127,18 @@ impl Document {
         }
         let unchanged = toml.to_string();
         let saved = Menus::default();
-        let mut document = Self { toml, file: text.to_owned(), unchanged, saved };
+        let ignored = config.ignored;
+        let repeated = Vec::new();
+        let mut document =
+            Self { toml, file: text.to_owned(), unchanged, saved, ignored, repeated };
         document.saved = document.menus();
+        document.repeated = document.repeated_titles();
         Ok(document)
+    }
+
+    /// What odial skips in the file because it does not know it, with its line.
+    pub fn ignored(&self) -> &[String] {
+        &self.ignored
     }
 
     pub fn is_changed(&self) -> bool {
@@ -127,36 +150,58 @@ impl Document {
         self.file = text.to_owned();
         self.unchanged = self.toml.to_string();
         self.saved = self.menus();
+        self.repeated = self.repeated_titles();
+        self.ignored = Config::parse(text).map(|config| config.ignored).unwrap_or_default();
     }
 
     fn menus(&self) -> Menus {
-        let functions = |index| self.functions(Menu::App(index));
+        let saved = |(index, app)| SavedApp {
+            app,
+            show: self.show_of(index),
+            functions: self.functions(Menu::App(index)),
+        };
         let apps = self.apps().into_iter().enumerate();
-        Menus {
-            normal: self.functions(Menu::Normal),
-            apps: apps.map(|(index, app)| (app, functions(index))).collect(),
-        }
+        Menus { normal: self.functions(Menu::Normal), apps: apps.map(saved).collect() }
     }
 
-    /// The functions that the file has for an application or for all others. `None` if the
-    /// application is new.
+    /// What the file has for an application. `None` if that is new.
+    fn saved_app(&self, index: usize) -> Option<&SavedApp> {
+        let apps = self.apps();
+        let app = apps.get(index)?;
+        // A file can have several entries for the same windows.
+        let earlier = count(&apps[..index], app);
+        self.saved.apps.iter().filter(|saved| saved.app == *app).nth(earlier)
+    }
+
+    /// The functions that the file has for an application or for all others.
     fn saved_functions(&self, menu: Menu) -> Option<&Vec<Function>> {
         match menu.outer() {
-            Menu::App(index) => {
-                let apps = self.apps();
-                let app = apps.get(index)?;
-                // A file can have several entries for the same windows.
-                let earlier = count(&apps[..index], app);
-                let mut saved = self.saved.apps.iter().filter(|(saved, _)| saved == app);
-                saved.nth(earlier).map(|(_, menu)| menu)
-            }
+            Menu::App(index) => self.saved_app(index).map(|saved| &saved.functions),
             _ => Some(&self.saved.normal),
         }
     }
 
+    /// Whether the application already had no functions in the file. A later version can use
+    /// something else instead.
+    pub fn was_empty(&self, index: usize) -> bool {
+        self.saved_app(index).is_some_and(|saved| saved.functions.is_empty())
+    }
+
+    /// Whether the file has the same function in the menu.
+    pub fn is_saved(&self, menu: Menu, function: &Function) -> bool {
+        self.saved_functions(menu).is_some_and(|saved| saved.contains(function))
+    }
+
     /// Whether the menu of an application, or of all others, differs from the file.
     pub fn is_menu_unsaved(&self, menu: Menu) -> bool {
-        self.saved_functions(menu) != Some(&self.functions(menu.outer()))
+        let is_shown_as_saved = match menu.outer() {
+            Menu::App(index) => {
+                let saved = self.saved_app(index).and_then(|saved| saved.show);
+                saved.unwrap_or(true) == self.is_shown_for(index)
+            }
+            _ => true,
+        };
+        !is_shown_as_saved || self.saved_functions(menu) != Some(&self.functions(menu.outer()))
     }
 
     /// Which functions of the menu are new or changed. Those of a group are compared with the
@@ -186,7 +231,7 @@ impl Document {
     /// The applications that are only in the file.
     pub fn removed_apps(&self) -> Vec<&App> {
         let apps = self.apps();
-        let saved: Vec<_> = self.saved.apps.iter().map(|(app, _)| app).collect();
+        let saved: Vec<_> = self.saved.apps.iter().map(|saved| &saved.app).collect();
         let is_removed =
             |index: &usize| count(&saved[..*index], &saved[*index]) >= count(&apps, saved[*index]);
         (0..saved.len()).filter(is_removed).map(|index| saved[index]).collect()
@@ -278,6 +323,16 @@ impl Document {
         self.apps().iter().position(|app| app.is_for(classes))
     }
 
+    /// The entry that odial would use for this window if all menus here were saved.
+    pub fn app_for_window(&self, window: &Window) -> Option<usize> {
+        let window = window.to_lowercase();
+        let lowercase = |texts: &[String]| -> Vec<_> {
+            texts.iter().map(|text| text.trim().to_lowercase()).collect()
+        };
+        let fits = |app: &App| window.fits(&lowercase(&app.patterns), &lowercase(&app.titles));
+        self.apps().iter().position(fits)
+    }
+
     pub fn apps(&self) -> Vec<App> {
         let texts = |app: &dyn TableLike, key| {
             let list = app.get(key).and_then(Item::as_array);
@@ -286,8 +341,42 @@ impl Document {
         };
         let apps = self.toml.get("app").map(tables).unwrap_or_default();
         apps.iter()
-            .map(|app| App { patterns: texts(*app, "match"), titles: texts(*app, "title") })
+            .map(|app| App {
+                name: app.get("name").and_then(Item::as_str).map(ToOwned::to_owned),
+                patterns: texts(*app, "match"),
+                titles: texts(*app, "title"),
+            })
             .collect()
+    }
+
+    /// Whether the dial appears on the screen for this application, if it does at all.
+    pub fn is_shown_for(&self, index: usize) -> bool {
+        self.show_of(index).unwrap_or(true)
+    }
+
+    fn show_of(&self, index: usize) -> Option<bool> {
+        tables(self.toml.get("app")?).get(index)?.get("show")?.as_bool()
+    }
+
+    pub fn show_for(&mut self, index: usize, show: bool) {
+        if show == self.is_shown_for(index) {
+            return;
+        }
+        // Only written if it has to be, or if the user has it in the file.
+        let is_in_file = self.saved_app(index).is_some_and(|saved| saved.show.is_some());
+        let app: Option<&mut dyn TableLike> = match self.toml.get_mut("app") {
+            Some(Item::ArrayOfTables(apps)) => apps.get_mut(index).map(|app| app as _),
+            Some(Item::Value(Value::Array(apps))) => {
+                apps.get_mut(index).and_then(Value::as_inline_table_mut).map(|app| app as _)
+            }
+            _ => None,
+        };
+        let Some(app) = app else { return };
+        if show && !is_in_file {
+            app.remove("show");
+        } else {
+            set_value(app, "show", show.into());
+        }
     }
 
     /// For the normal menu, these are the built-in ones unless the file has its own.
@@ -322,8 +411,18 @@ impl Document {
 
     /// Adds an application without functions at the end and returns its place.
     pub fn add_app(&mut self, patterns: &[String]) -> usize {
-        let is_first = self.toml.to_string().is_empty();
+        self.push_app(Table::new(), patterns)
+    }
+
+    /// The same for one that is not an installed program.
+    pub fn add_named_app(&mut self, name: &str, pattern: &str) -> usize {
         let mut app = Table::new();
+        app.insert("name", Item::Value(name.into()));
+        self.push_app(app, &[pattern.to_owned()])
+    }
+
+    fn push_app(&mut self, mut app: Table, patterns: &[String]) -> usize {
+        let is_first = self.toml.to_string().is_empty();
         app.insert(
             "match",
             Item::Value(Array::from_iter(patterns.iter().map(String::as_str)).into()),
@@ -369,7 +468,7 @@ impl Document {
 
     /// The text to save, or why odial would refuse it.
     pub fn text(&self) -> Result<String, String> {
-        if self.functions(Menu::Normal).is_empty() {
+        if self.functions(Menu::Normal).is_empty() && !self.saved.normal.is_empty() {
             // Without any, odial would silently use the built-in ones again.
             return Err("the menu for all other apps has no functions".into());
         }
@@ -385,7 +484,53 @@ impl Document {
             text.insert(0, BYTE_ORDER_MARK);
         }
         Config::parse(&text).map_err(|error| error.to_string())?;
+        self.check_titles()?;
         Ok(text)
+    }
+
+    /// The titles that a menu has more than once, for each time that it has them again.
+    fn repeated_titles(&self) -> Vec<String> {
+        let mut repeated = Vec::new();
+        let mut check = |functions: &[Function]| {
+            for (index, Function { title, .. }) in functions.iter().enumerate() {
+                let is_repeated = functions[..index].iter().any(|other| other.title == *title);
+                if is_repeated && !title.is_empty() {
+                    repeated.push(title.clone());
+                }
+            }
+        };
+        let apps = (0..self.apps().len()).map(Menu::App);
+        for functions in apps.chain([Menu::Normal]).map(|menu| self.functions(menu)) {
+            check(&functions);
+            functions.iter().filter_map(|group| group.functions.as_deref()).for_each(&mut check);
+        }
+        repeated
+    }
+
+    /// odial does not look at the functions that it skips, but a later version would refuse two
+    /// with the same title. Those that the file already has do not count.
+    fn check_titles(&self) -> Result<(), String> {
+        let repeated = self.repeated_titles();
+        let is_new = |title: &&String| count(&repeated, title) > count(&self.repeated, title);
+        match repeated.iter().find(is_new) {
+            Some(title) => Err(format!("a menu has two functions called `{title}`")),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the function is a group that got no functions yet. One that the file has like that
+    /// is of a later version.
+    fn is_unfinished(&self, menu: Menu, function: &Function) -> bool {
+        function.functions.as_ref().is_some_and(Vec::is_empty) && !self.is_saved(menu, function)
+    }
+
+    /// Whether a `draft` has the application. It then is at the same place as in the file, if
+    /// nothing was changed.
+    fn is_drafted(&self, index: usize) -> bool {
+        let menu = Menu::App(index);
+        let functions = self.functions(menu);
+        functions.iter().any(|function| !self.is_unfinished(menu, function))
+            || functions.is_empty() && self.was_empty(index)
     }
 
     /// What the dial can show of this now, with the menu that is chosen: without the groups and
@@ -396,17 +541,16 @@ impl Document {
             Menu::App(index) => config::Menu::App(index),
             _ => config::Menu::Others,
         };
-        let is_empty = |functions: &Vec<Function>| functions.is_empty();
         let apps = self.apps().len();
         for owner in (0..apps).map(Menu::App).chain([Menu::Normal]) {
             for (index, function) in self.functions(owner).iter().enumerate().rev() {
-                if function.functions.as_ref().is_some_and(is_empty) {
+                if self.is_unfinished(owner, function) {
                     document.remove_function(owner, index);
                 }
             }
         }
         for index in (0..apps).rev() {
-            if !document.functions(Menu::App(index)).is_empty() {
+            if self.is_drafted(index) {
                 continue;
             }
             document.remove_app(index);
@@ -421,10 +565,8 @@ impl Document {
 
     /// The applications in a `draft`, in their order.
     pub fn drafted_apps(&self) -> Vec<App> {
-        let is_empty = |function: &Function| function.functions.as_ref().is_some_and(Vec::is_empty);
         let apps = self.apps().into_iter().enumerate();
-        let has_functions = |index| !self.functions(Menu::App(index)).iter().all(is_empty);
-        apps.filter(|(index, _)| has_functions(*index)).map(|(_, app)| app).collect()
+        apps.filter(|(index, _)| self.is_drafted(*index)).map(|(_, app)| app).collect()
     }
 
     /// The functions as `[[...]]` tables, written out if the menu does not have any yet.
@@ -597,13 +739,16 @@ fn read_action(table: &dyn TableLike) -> Option<Action> {
     table.get("command").and_then(Item::as_str).map(|text| Action::Command(text.to_owned()))
 }
 
-fn action_value(action: &Action) -> Value {
-    let (key, value) = match action {
+fn action_setting(action: &Action) -> (&'static str, Value) {
+    match action {
         Action::Keys(names) => ("keys", Array::from_iter(names.iter().map(String::as_str)).into()),
         Action::Scroll(steps) => ("scroll", Value::from(*steps)),
         Action::Command(text) => ("command", Value::from(text.as_str())),
-    };
-    Value::InlineTable(InlineTable::from_iter([(key, value)]))
+    }
+}
+
+fn action_value(action: &Action) -> Value {
+    Value::InlineTable(InlineTable::from_iter([action_setting(action)]))
 }
 
 /// Except for the functions of a group, which are changed one by one.
@@ -611,13 +756,33 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     fn text(text: &Option<String>) -> Option<Value> {
         text.as_deref().map(Value::from)
     }
-    fn action(action: &Option<Action>) -> Option<Value> {
-        action.as_ref().map(action_value)
-    }
     // 45, not 45.0, as people write it.
     let number = |number: f64| {
         if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
     };
+    // An action of the same kind keeps what is not known of it.
+    let actions = [
+        ("clockwise", &old.clockwise, &new.clockwise),
+        ("counterclockwise", &old.counterclockwise, &new.counterclockwise),
+        ("press", &old.press, &new.press),
+    ];
+    for (key, old, new) in actions {
+        if old == new {
+            continue;
+        }
+        let is_same_kind =
+            old.as_ref().map(mem::discriminant) == new.as_ref().map(mem::discriminant);
+        match (new, table.get_mut(key).and_then(Item::as_table_like_mut)) {
+            (Some(new), Some(action)) if is_same_kind => {
+                let (key, value) = action_setting(new);
+                set_value(action, key, value);
+            }
+            (Some(new), _) => set_value(table, key, action_value(new)),
+            (None, _) => {
+                table.remove(key);
+            }
+        }
+    }
     let mut set = |key: &str, is_changed: bool, value: Option<Value>| {
         if !is_changed {
             return;
@@ -632,13 +797,13 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     set("title", old.title != new.title, Some(new.title.as_str().into()));
     set("icon", old.icon != new.icon, text(&new.icon));
     set("threshold", old.threshold != new.threshold, new.threshold.map(number));
-    set("clockwise", old.clockwise != new.clockwise, action(&new.clockwise));
-    set(
-        "counterclockwise",
-        old.counterclockwise != new.counterclockwise,
-        action(&new.counterclockwise),
-    );
-    set("press", old.press != new.press, action(&new.press));
+    // One that is not known here, of the kind that the function had before.
+    let turns =
+        |function: &Function| function.clockwise.is_some() || function.counterclockwise.is_some();
+    set("press", !turns(old) && turns(new) && new.press.is_none(), None);
+    let is_for_pressing = old.press.is_none() && new.press.is_some() && !turns(new);
+    set("clockwise", is_for_pressing, None);
+    set("counterclockwise", is_for_pressing, None);
     set("value", old.value != new.value, text(&new.value));
     set("unit", old.unit != new.unit, text(&new.unit));
 }

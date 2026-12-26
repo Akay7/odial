@@ -6,7 +6,6 @@ pub(crate) mod icons;
 pub mod overlay;
 pub mod receiver;
 pub mod requests;
-pub mod started;
 
 use std::io;
 use std::path::PathBuf;

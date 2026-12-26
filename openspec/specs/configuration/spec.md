@@ -34,7 +34,7 @@ An action SHALL be exactly one of: a key combination, a scroll of 1 to 100 steps
 - **THEN** the configuration is rejected
 
 ### Requirement: Application profiles
-The system SHALL use the first application entry that matches the active window, and the default profile when none matches. Matching SHALL ignore case and look for the configured text inside the window class or executable path, or inside the window title for title patterns.
+The system SHALL use the first application entry that matches the active window, and the default profile when none matches. Matching SHALL ignore case and look for the configured text inside the window class or executable path, or inside the window title for title patterns. Text for the class or executable that ends with a digit SHALL only match where no other digit follows.
 
 #### Scenario: Match by executable
 - **WHEN** an entry matches "code" and the active executable is `/usr/share/code/code`
@@ -47,6 +47,14 @@ The system SHALL use the first application entry that matches the active window,
 #### Scenario: No match
 - **WHEN** no entry matches the active window
 - **THEN** the default profile is used
+
+#### Scenario: Longer number
+- **WHEN** an entry matches "steam_app_123" and the class of the active window is `steam_app_1234`
+- **THEN** the entry is not used
+
+#### Scenario: Newer version
+- **WHEN** an entry matches "blender-5" and the class of the active window is `blender-5.1`
+- **THEN** that entry's functions are used
 
 ### Requirement: Touchpad layout
 The system SHALL provide a layout for known touchpads by vendor and product id. A configured layout SHALL replace it, unless the caller asks for the known layout first.
@@ -68,11 +76,11 @@ The system SHALL provide a layout for known touchpads by vendor and product id. 
 - **THEN** no layout is returned, so the caller can explain what to configure
 
 ### Requirement: Validation
-The system SHALL reject a configuration that cannot work: unknown fields, thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles and groups without functions or with more than 36, functions without any action, groups with anything but a title, an icon and functions, groups in groups, repeated titles in one menu, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
+The system SHALL reject a configuration that cannot work: thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles and groups without functions or with more than 36, functions without any action, groups with anything but a title, an icon and functions, groups in groups, repeated titles in one menu, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
 
 #### Scenario: Misspelled setting
 - **WHEN** a setting name is misspelled
-- **THEN** the configuration is rejected and the message contains the misspelled name
+- **THEN** the rest of the configuration is used, and the misspelled name and its line are reported
 
 #### Scenario: Impossible threshold
 - **WHEN** a rotation threshold is 0 or more than a full circle
@@ -99,7 +107,7 @@ The configuration SHALL accept a `[display]` section with the position of the on
 
 #### Scenario: Unknown position
 - **WHEN** the position is none of the known ones
-- **THEN** the configuration is rejected with a message that names the setting
+- **THEN** the dial is in the centre, and the setting and its line are reported
 
 ### Requirement: Swipe setting
 The configuration SHALL accept the setting `swipe`, which switches the corner swipe on or off. It SHALL be on by default.
@@ -157,11 +165,59 @@ The section `[display]` SHALL accept the setting `style`, which is one of `class
 
 #### Scenario: Unknown style
 - **WHEN** the style is none of these
-- **THEN** the configuration is rejected with a message that names the setting
+- **THEN** the style is `classic`, and the setting and its line are reported
 
 ### Requirement: Size setting
 The section `[display]` SHALL accept the setting `size`, which is `normal` or `compact`. It SHALL be `normal` by default, and SHALL apply to every style.
 
 #### Scenario: Unknown size
 - **WHEN** the size is neither of them
-- **THEN** the configuration is rejected with a message that names the setting
+- **THEN** the size is `normal`, and the setting and its line are reported
+
+### Requirement: Showing the dial for an application
+An `[[app]]` entry SHALL be able to have `show`, which is `true` unless it is set. With `false`, the picture of the dial SHALL NOT appear for this application. The dial on the touchpad, its light and the functions SHALL work as without it.
+
+#### Scenario: Without the setting
+- **WHEN** an `[[app]]` entry has no `show`
+- **THEN** the dial appears for this application
+
+#### Scenario: Not for the normal menu
+- **WHEN** the `[default]` section has `show`
+- **THEN** it has no effect and is reported, because `show` in `[display]` is for all applications
+
+### Requirement: Name of an application
+An `[[app]]` entry SHALL be able to have a `name` for people. It SHALL NOT change which windows the entry is for. An empty name SHALL be refused.
+
+#### Scenario: Named game
+- **WHEN** an entry matches "steam_app_123" and has the name "Blue Estate"
+- **THEN** it is used for windows of the class `steam_app_123`, and not for others with "Blue Estate" in their title
+
+### Requirement: Files of later versions
+The system SHALL skip settings and sections that it does not know, and report each with its line. A function, an application or a layout that cannot work without what was skipped SHALL be left out and reported, without looking for mistakes in it. If that leaves the default profile without functions, the built-in one SHALL be used. A mistake in what the system uses SHALL still be rejected.
+
+#### Scenario: New settings
+- **WHEN** the file has settings of a later version in every section, and sections of a later version
+- **THEN** the known settings and all functions work as without them
+
+#### Scenario: New kind of action
+- **WHEN** one function of a menu has only an action of an unknown kind
+- **THEN** the menu has its other functions
+
+#### Scenario: New way to recognise an application
+- **WHEN** an `[[app]]` entry has neither `match` nor `title`, but an unknown setting
+- **THEN** the entry is not used for any window, and the other entries work
+
+#### Scenario: Something required is missing
+- **WHEN** a function has no title, but an unknown setting
+- **THEN** the function is left out, and the other functions work
+
+#### Scenario: Mistake beside it
+- **WHEN** the file has an unknown setting and a negative time
+- **THEN** the configuration is rejected, and the message names the time
+
+### Requirement: Files of earlier versions
+The system SHALL accept every file that a released version accepts, and report nothing in it. Its settings SHALL keep their meaning, except that text for a class or executable that ends with a digit no longer matches a longer number, see "Application profiles".
+
+#### Scenario: After an update
+- **WHEN** the user updates odial and has a file with every setting of an earlier release
+- **THEN** the file is used, and nothing in it is reported

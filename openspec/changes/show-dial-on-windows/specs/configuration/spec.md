@@ -43,7 +43,7 @@ The section `[display]` SHALL accept the setting `style`, which is one of `class
 
 #### Scenario: Unknown style
 - **WHEN** the style is none of these
-- **THEN** the configuration is rejected with a message that names the setting
+- **THEN** the style is the default one, and the setting and its line are reported
 
 #### Scenario: Left out on Windows
 - **WHEN** the configuration does not mention `style` on Windows

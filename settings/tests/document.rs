@@ -1,4 +1,4 @@
-use odial::config::{Config, DEFAULT_CONFIG, Display, Style, Window};
+use odial::config::{Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Size, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
 use odial_settings::presets;
 
@@ -68,6 +68,7 @@ fn applications_and_functions_are_read() {
     let app = |patterns: &[&str], titles: &[&str]| App {
         patterns: patterns.iter().map(|text| text.to_string()).collect(),
         titles: titles.iter().map(|text| text.to_string()).collect(),
+        ..App::default()
     };
     assert_eq!(document.apps(), [app(&["kate", "code"], &[]), app(&["krita"], &["painting"])]);
     let undo = Function {
@@ -264,6 +265,47 @@ fn the_entry_that_odial_would_use_is_found() {
         let config = Config::parse(FILE).unwrap();
         let is_normal = config.profile_for(&window(class)) == &config.default;
         assert_eq!(is_normal, expected.is_none(), "odial agrees on {class}");
+    }
+}
+
+#[test]
+fn a_number_is_only_found_as_a_whole() {
+    let mut document = Document::parse("").unwrap();
+    document.add_app(&["game1".into()]);
+    assert_eq!(document.app_for(&["game12".into()]), None);
+    assert_eq!(document.app_for(&["game1".into()]), Some(0));
+}
+
+#[test]
+fn an_application_can_have_a_name() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = document.add_named_app("Blue \"Estate\"", "steam_app_123");
+    document.add_function(Menu::App(app), &function("Weapon"));
+    let text = document.text().unwrap();
+    let entry = "\n[[app]]\nname = 'Blue \"Estate\"'\nmatch = [\"steam_app_123\"]\n";
+    assert!(text.contains(entry), "{text}");
+    assert_eq!(saved(&document, "steam_app_123"), ["Weapon"]);
+    let read = Document::parse(&text).unwrap().apps();
+    assert_eq!(read[app].name.as_deref(), Some("Blue \"Estate\""));
+    assert_eq!(read[0].name, None);
+}
+
+#[test]
+fn the_entry_for_a_window_is_the_one_that_odial_uses() {
+    let document = Document::parse(FILE).unwrap();
+    let config = Config::parse(FILE).unwrap();
+    for (class, executable, title, expected) in [
+        ("org.kde.KATE", "", "", Some(0)),
+        ("", "/usr/share/Code/x", "", Some(0)),
+        ("gwenview", "", "My Painting", Some(1)),
+        ("firefox", "/usr/bin/firefox", "kate", None),
+        ("", "", "", None),
+    ] {
+        let (class, executable, title) = (class.into(), executable.into(), title.into());
+        let window = Window { class, executable, title };
+        assert_eq!(document.app_for_window(&window), expected, "{window:?}");
+        let odial = config.menu_for(&window);
+        assert_eq!(odial, expected.map_or(ConfigMenu::Others, ConfigMenu::App), "{window:?}");
     }
 }
 
@@ -624,4 +666,185 @@ fn two_entries_for_the_same_app_are_told_apart() {
     document.remove_app(1);
     assert!(!document.is_menu_unsaved(Menu::App(0)));
     assert_eq!(document.removed_apps().len(), 1);
+}
+
+#[test]
+fn the_picture_is_switched_off_for_one_app() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = Menu::App(0);
+    assert!(document.is_shown_for(0));
+    document.show_for(0, true);
+    assert!(!document.is_changed(), "it is so already");
+
+    document.show_for(0, false);
+    assert!(!document.is_shown_for(0) && document.is_menu_unsaved(app));
+    assert!(!document.unsaved_functions(app).contains(&true));
+    let text = document.text().unwrap();
+    let added = "match = [\"kate\", \"code\"]\nshow = false\n";
+    assert_eq!(text, FILE.replace("match = [\"kate\", \"code\"]\n", added));
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.show);
+
+    document.show_for(0, true);
+    assert_eq!(document.text().unwrap(), FILE);
+    assert!(!document.is_changed() && !document.is_menu_unsaved(app));
+
+    let explicit = FILE.replace("[\"kate\", \"code\"]\n", "[\"kate\"]\nshow = true # yes\n");
+    let mut document = Document::parse(&explicit).unwrap();
+    document.show_for(0, false);
+    assert_eq!(document.text().unwrap(), explicit.replace("show = true", "show = false"));
+}
+
+#[test]
+fn the_picture_is_switched_off_in_a_list_in_one_piece() {
+    let file = "# top\napp = [\n  # about kate\n  { match = [\"kate\"], function = [{ title = \"One\", press = { command = \"x\" } }] }, # after\n]\n";
+    let mut document = Document::parse(file).unwrap();
+    document.show_for(0, false);
+    let text = document.text().unwrap();
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.show);
+    for comment in ["# top", "# about kate", "# after"] {
+        assert_eq!(text.matches(comment).count(), 1, "{text}");
+    }
+    document.show_for(0, true);
+    assert_eq!(document.text().unwrap(), file);
+    assert!(!document.is_changed());
+}
+
+/// With settings of a later version of odial, and nothing else that this one refuses.
+const LATER: &str = include_str!("../../tests/configs/later.toml");
+
+#[test]
+fn settings_of_a_later_version_stay_in_the_file() {
+    let mut document = Document::parse(LATER).unwrap();
+    assert_eq!(document.ignored(), Config::parse(LATER).unwrap().ignored);
+    assert!(!document.is_changed());
+    let undo = Function { title: "Back".into(), ..document.functions(Menu::Normal).remove(0) };
+    document.set_function(Menu::Normal, 0, &undo);
+    assert_eq!(document.text().unwrap(), LATER.replacen("\"Undo\"", "\"Back\"", 1));
+
+    let mut document = Document::parse(LATER).unwrap();
+    document.set_size(Size::Compact);
+    assert_eq!(document.text().unwrap(), LATER.replace("\"huge\"", "\"compact\""));
+    // It looks like the default, so choosing that changes nothing.
+    let usual = Display::default().style;
+    assert_eq!(document.style(), usual);
+    document.set_style(usual);
+    assert!(document.text().unwrap().contains("style = \"neon\""));
+
+    // Also if the lists are written in another way.
+    let mut document = Document::parse(
+        "default = { new = 1, function = [{ title = \"T\", press = { scroll = 1, new = 2 }, new = 3 }] }\n",
+    )
+    .unwrap();
+    document.add_function(Menu::Normal, &function("Second"));
+    let text = document.text().unwrap();
+    assert_eq!(text.matches("new = ").count(), 3, "{text}");
+}
+
+#[test]
+fn what_is_skipped_is_that_of_the_file() {
+    let mut document = Document::parse("[display]\nstyle = \"neon\"\nsize = \"huge\"\n").unwrap();
+    assert_eq!(document.ignored().len(), 2);
+    document.set_size(Size::Compact);
+    assert_eq!(document.ignored().len(), 2, "it is not saved yet");
+    let text = document.text().unwrap();
+    document.mark_saved(&text);
+    assert!(matches!(document.ignored(), [note] if note.contains("neon")));
+}
+
+#[test]
+fn a_function_of_a_later_version_can_get_another_action() {
+    let file = "[[default.function]]\ntitle = \"T\"\npress = { gamepad = \"A\" }\n";
+    let mut document = Document::parse(file).unwrap();
+    let turning = Function {
+        clockwise: Some(Action::Scroll(1)),
+        ..document.functions(Menu::Normal).remove(0)
+    };
+    document.set_function(Menu::Normal, 0, &turning);
+    // Later versions would refuse a function of a menu that has both.
+    assert!(!document.text().unwrap().contains("press"));
+
+    let file = "[[default.function]]\ntitle = \"T\"\nclockwise = { gamepad = \"A\" }\n";
+    let mut document = Document::parse(file).unwrap();
+    document.set_function(Menu::Normal, 0, &function("T"));
+    assert!(!document.text().unwrap().contains("clockwise"));
+
+    // The other direction stays.
+    let file = "[[default.function]]\ntitle = \"T\"\nclockwise = { gamepad = \"A\" }\ncounterclockwise = { scroll = 1 }\n";
+    let mut document = Document::parse(file).unwrap();
+    let mut other = document.functions(Menu::Normal).remove(0);
+    other.counterclockwise = Some(Action::Scroll(-1));
+    document.set_function(Menu::Normal, 0, &other);
+    assert_eq!(document.text().unwrap(), file.replace("scroll = 1", "scroll = -1"));
+}
+
+#[test]
+fn an_edited_action_keeps_what_is_not_known_of_it() {
+    let file =
+        "[[default.function]]\ntitle = \"T\"\npress = { command = \"a\", terminal = true } # b\n";
+    let mut document = Document::parse(file).unwrap();
+    let mut other = document.functions(Menu::Normal).remove(0);
+    other.press = Some(Action::Command("c".into()));
+    document.set_function(Menu::Normal, 0, &other);
+    assert_eq!(document.text().unwrap(), file.replace("\"a\"", "\"c\""));
+    // It may not fit another kind of action.
+    other.press = Some(Action::Scroll(1));
+    document.set_function(Menu::Normal, 0, &other);
+    assert_eq!(
+        document.text().unwrap(),
+        file.replace("command = \"a\", terminal = true", "scroll = 1")
+    );
+}
+
+#[test]
+fn both_directions_of_a_later_version_go_for_a_press() {
+    let file = "[[default.function]]\ntitle = \"T\"\nclockwise = { new = 1 }\ncounterclockwise = { new = 1 }\n";
+    let mut document = Document::parse(file).unwrap();
+    document.set_function(Menu::Normal, 0, &function("T"));
+    assert!(!document.text().unwrap().contains("clockwise"));
+}
+
+#[test]
+fn a_known_press_beside_a_known_turn_stays() {
+    // A single function may have both.
+    let file =
+        "[[default.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\npress = { new = 1 }\n";
+    let mut document = Document::parse(file).unwrap();
+    let mut other = document.functions(Menu::Normal).remove(0);
+    other.clockwise = Some(Action::Scroll(2));
+    document.set_function(Menu::Normal, 0, &other);
+    assert_eq!(document.text().unwrap(), file.replace("scroll = 1", "scroll = 2"));
+}
+
+#[test]
+fn a_title_of_a_skipped_function_is_taken() {
+    let file = "[[default.function]]\ntitle = \"Zoom\"\npress = { gamepad = 1 }\n\n[[default.function]]\ntitle = \"T\"\npress = { scroll = 1 }\n";
+    let mut document = Document::parse(file).unwrap();
+    document.add_function(Menu::Normal, &function("Zoom"));
+    // The later version would refuse the file.
+    let error = document.text().unwrap_err();
+    assert!(error.contains("two functions") && error.contains("Zoom"), "{error}");
+}
+
+#[test]
+fn titles_that_the_file_already_has_twice_do_not_keep_anyone_from_saving() {
+    let known = "[[default.function]]\ntitle = \"A\"\npress = { scroll = 1 }\n";
+    let untitled = "[[default.function]]\npreset = \"zoom\"\n";
+    let same = "[[default.function]]\ntitle = \"A\"\npress = { gamepad = 1 }\n";
+    for file in [format!("{known}{untitled}{untitled}"), format!("{known}{same}")] {
+        let mut document = Document::parse(&file).unwrap();
+        document.set_style(Style::Light);
+        document.add_function(Menu::Normal, &function("New"));
+        let text = document.text().unwrap();
+        assert!(document.draft(Menu::Normal).is_some());
+        document.mark_saved(&text);
+        document.set_style(Style::Dusk);
+        assert!(document.text().is_ok());
+        document.add_function(Menu::Normal, &function("New"));
+        assert!(document.text().unwrap_err().contains("New"));
+    }
+    // One more than in the file, which only a later version would notice
+    let file = format!("{same}{same}{}", known.replace("\"A\"", "\"B\""));
+    let mut document = Document::parse(&file).unwrap();
+    document.add_function(Menu::Normal, &function("A"));
+    assert!(document.text().unwrap_err().contains("`A`"));
 }

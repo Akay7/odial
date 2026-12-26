@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
 use std::{env, io};
 
-use odial::windows::log;
+use tracing::warn;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 /// The program next to this one. All programs of odial are in one folder on Windows, so it is not
@@ -29,8 +29,7 @@ impl Started {
         // refuses to do so for only the new program, because that has no window yet.
         // SAFETY: always allowed.
         if let Err(error) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
-            let text = format_args!("the settings may open behind other windows: {error}");
-            log::problem("odial-display", text);
+            warn!("the settings may open behind other windows: {error}");
         }
         let mut program = command.spawn()?;
         Ok(Self(thread::spawn(move || {

@@ -19,25 +19,25 @@ const RAISE_LIMIT: Duration = Duration::from_secs(5);
 /// Starts to send every draft to odial.
 pub fn connect() -> Link {
     let (drafts, receiver) = watch::channel(None);
-    let (opened, menu) = mpsc::channel();
+    let (opened, current) = mpsc::channel();
     let (recall, recalled) = later::unbounded_channel();
     thread::spawn(move || {
         let sending = link::send(
             Builder::session(),
-            move |menu| {
+            move |current| {
                 // The window may not wait any more.
-                let _ = opened.send(menu);
+                let _ = opened.send(current);
             },
-            move |menu| {
+            move |current| {
                 // The window may be closing.
-                let _ = recall.send(menu);
+                let _ = recall.send(current);
             },
             receiver,
         );
         // Without odial there is nothing to preview on.
         let _ = runtime().map(|runtime| runtime.block_on(sending));
     });
-    Link { drafts, opened: menu.recv_timeout(PATIENCE).ok(), recalled }
+    Link { drafts, opened: current.recv_timeout(PATIENCE).ok(), recalled }
 }
 
 /// Brings the window that is already open to the front.

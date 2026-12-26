@@ -15,9 +15,9 @@ use super::desktop::Desktop;
 use super::ending::Ending;
 use super::pipe::{self, Connection, Listener, Names, Program};
 use super::requests::{self, Answer, Client, MAX_LENGTH, Request};
-use crate::config::{Active, Menu};
+use crate::config::Active;
 use crate::daemon::{Control, UserError};
-use crate::preview::{self, Draft, Preview};
+use crate::preview::{self, Current, Draft, Preview};
 use crate::setup::Setup;
 
 /// How often a settings window looks whether odial has started.
@@ -104,7 +104,7 @@ impl Link {
 struct Odial {
     desk: Mutex<preview::Desk<u64>>,
     ask: mpsc::UnboundedSender<Control>,
-    recalls: broadcast::Sender<Menu>,
+    recalls: broadcast::Sender<Current>,
 }
 
 /// Lasts as long as the connection.
@@ -135,8 +135,8 @@ impl Odial {
                     Some(line) => line,
                     None => return Ok(()),
                 },
-                menu = recalled(&mut recalls) => {
-                    other.write(&Answer::Recalled { menu }).await?;
+                Current { menu, window } = recalled(&mut recalls) => {
+                    other.write(&Answer::Recalled { menu, window }).await?;
                     continue;
                 }
             };
@@ -165,7 +165,10 @@ impl Odial {
 
     fn answer(&self, number: u64, request: Request) -> Answer {
         match request {
-            Request::Open => Answer::Menu { menu: self.desk().current() },
+            Request::Open => {
+                let Current { menu, window } = self.desk().current();
+                Answer::Current { menu, window }
+            }
             Request::Active => Answer::Active { active: self.desk().is_active() },
             Request::Show { text, menu } => {
                 // `talk` always calls `leave`, so it does not matter whose the last one was.
@@ -175,9 +178,9 @@ impl Odial {
                 }
             }
             Request::Recall => {
-                let menu = self.desk().current();
+                let current = self.desk().current();
                 // It fails if no settings window is open.
-                let _ = self.recalls.send(menu);
+                let _ = self.recalls.send(current);
                 Answer::Done
             }
             Request::Reload | Request::Stop => Answer::Done,
@@ -186,13 +189,13 @@ impl Odial {
     }
 }
 
-/// The next menu that a settings window has to change to.
-async fn recalled(recalls: &mut Option<broadcast::Receiver<Menu>>) -> Menu {
+/// The next thing that a settings window has to change to.
+async fn recalled(recalls: &mut Option<broadcast::Receiver<Current>>) -> Current {
     loop {
         match recalls {
             Some(recalls) => {
-                if let Ok(menu) = recalls.recv().await {
-                    return menu;
+                if let Ok(current) = recalls.recv().await {
+                    return current;
                 }
                 // It has missed some, and only the last one matters.
             }
@@ -201,13 +204,13 @@ async fn recalled(recalls: &mut Option<broadcast::Receiver<Menu>>) -> Menu {
     }
 }
 
-/// The settings window's end: tells `opened` the menu to begin with, if odial runs, and then
-/// odial the latest draft until the sender is gone. `recalled` gets the menu to change to after
-/// each click on the dial.
+/// The settings window's end: tells `opened` what to begin with, if odial runs, and then odial
+/// the latest draft until the sender is gone. `recalled` gets what to change to after each click
+/// on the dial.
 pub async fn send(
     names: &Names,
-    opened: impl FnOnce(Menu),
-    recalled: impl Fn(Menu),
+    opened: impl FnOnce(Current),
+    recalled: impl Fn(Current),
     mut drafts: watch::Receiver<Option<Draft>>,
 ) {
     let mut opened = Some(opened);
@@ -232,17 +235,17 @@ pub async fn send(
 /// Fails if odial does not run or ends.
 async fn send_to_this(
     names: &Names,
-    opened: &mut Option<impl FnOnce(Menu)>,
-    recalled: &impl Fn(Menu),
+    opened: &mut Option<impl FnOnce(Current)>,
+    recalled: &impl Fn(Current),
     drafts: &mut watch::Receiver<Option<Draft>>,
 ) -> io::Result<()> {
     let mut odial = Client::connect(names, Program::Odial).await?;
-    let menu = match odial.ask(&Request::Open, recalled).await? {
-        Answer::Menu { menu } => menu,
+    let current = match odial.ask(&Request::Open, recalled).await? {
+        Answer::Current { menu, window } => Current { menu, window },
         answer => return Err(unexpected(&answer)),
     };
     if let Some(opened) = opened.take() {
-        opened(menu);
+        opened(current);
     }
     let mut sent = None;
     loop {
@@ -258,8 +261,8 @@ async fn send_to_this(
             changed = drafts.changed() => if changed.is_err() {
                 return Ok(());
             },
-            message = odial.read() => if let Answer::Recalled { menu } = message? {
-                recalled(menu);
+            message = odial.read() => if let Answer::Recalled { menu, window } = message? {
+                recalled(Current { menu, window });
             }
         }
     }

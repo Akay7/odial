@@ -13,6 +13,6 @@ fn a_mistake_keeps_the_old_settings() {
     let new = Config::parse("[display]\nposition = \"bottom-right\"").unwrap();
     let expected = Display { position: Position::BottomRight, ..Default::default() };
     assert_eq!(reload::display(old, Ok(new)), expected);
-    let mistake = Config::parse("[display]\nposition = \"moon\"").map_err(Into::into);
+    let mistake = Config::parse("[display]\nmargin = 9999").map_err(Into::into);
     assert_eq!(reload::display(old, mistake), old);
 }

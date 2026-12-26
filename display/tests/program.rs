@@ -71,11 +71,30 @@ fn a_mistake_in_the_configuration_ends_with_status_2() {
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join(".config/odial");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("config.toml"), "[display]\nposition = \"moon\"").unwrap();
+    std::fs::write(folder.join("config.toml"), "[display]\nmargin = 9999").unwrap();
     let output = display(&[], home.path());
     let message = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(2), "{message}");
-    assert!(message.contains("config.toml") && message.contains("moon"), "{message}");
+    assert!(message.contains("config.toml") && message.contains("margin"), "{message}");
+}
+
+/// Its name has to be taken, so that it ends at once.
+fn names_what_is_skipped(arguments: &[&str], home: &Path) {
+    let file = home.join("later.toml");
+    std::fs::write(&file, "[display]\nstyle = \"neon\"\n").unwrap();
+    let output = display(&[arguments, &["--config", file.to_str().unwrap()]].concat(), home);
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(message.contains("line 2") && message.contains("neon"), "{message}");
+    assert!(message.contains("already running"), "{message}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_skipped_in_the_file_is_named() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("display.sock");
+    let _first = odial_display::linux::receiver::Receiver::bind(&path).unwrap();
+    names_what_is_skipped(&["--socket", path.to_str().unwrap()], home.path());
 }
 
 #[cfg(target_os = "windows")]
@@ -122,12 +141,20 @@ mod windows {
     #[test]
     fn a_mistake_is_in_the_log() {
         let home = tempfile::tempdir().unwrap();
-        configure(&home, "[display]\nposition = \"moon\"");
+        configure(&home, "[display]\nmargin = 9999");
         assert_eq!(display(&[], home.path()).status.code(), Some(2));
         let log = log(&home);
-        assert!(log.contains("config.toml") && log.contains("moon"), "{log}");
+        assert!(log.contains("config.toml") && log.contains("margin"), "{log}");
         assert!(log.contains("ERROR") && !log.contains('\x1b'), "{log}");
         assert!(log.split('-').next().unwrap().parse::<u32>().is_ok(), "no time: {log}");
+    }
+
+    #[tokio::test]
+    async fn what_is_skipped_in_the_file_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let _first = pipe::Listener::claim(&names(&home), Program::Display).unwrap();
+        names_what_is_skipped(&[], home.path());
+        assert!(log(&home).contains("neon"), "{}", log(&home));
     }
 
     #[tokio::test]
@@ -150,11 +177,11 @@ mod windows {
         let names = names(&home);
         let running = Running::new(&[], home.path());
         is_running(&names).await;
-        configure(&home, "[display]\nposition = \"moon\"");
+        configure(&home, "[display]\nmargin = 9999");
         let ask = async |request| requests::ask(&names, Program::Display, &request).await.unwrap();
         assert_eq!(ask(Request::Reload).await, Answer::Done);
         let start = Instant::now();
-        while !log(&home).contains("moon") {
+        while !log(&home).contains("margin") {
             assert!(start.elapsed() < LIMIT, "{}", log(&home));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

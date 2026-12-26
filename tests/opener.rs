@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use odial::files;
-use odial_display::settings::Opener;
+use odial::opener::Opener;
 
 /// A program that one test starts briefly holds the open files of all others, such as a lock or
 /// a script that is being written. So they take turns.
@@ -154,6 +154,26 @@ fn a_window_that_did_not_start_does_not_count() {
 #[test]
 fn the_program_beside_this_one_is_used() {
     let own = std::env::current_exe().unwrap();
-    let program = odial_display::windows::started::settings_program();
+    let program = odial::windows::started::settings_program();
     assert_eq!(program, own.with_file_name("odial-settings.exe"));
+}
+
+/// Whoever looks at the lock holds it for an instant.
+#[test]
+fn a_look_at_the_lock_is_no_open_window() {
+    let _turn = my_turn();
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("lock");
+    let look = fs::File::create(&lock).unwrap();
+    look.lock().unwrap();
+    let looking = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_micros(500));
+        drop(look);
+    });
+    let mut opener = Opener::new(program(dir.path()), lock);
+    opener.open().unwrap();
+    looking.join().unwrap();
+    wait_until(|| starts(dir.path()) == 1);
+    assert_eq!(raises(dir.path()), 0);
+    fs::write(dir.path().join("close"), "").unwrap();
 }

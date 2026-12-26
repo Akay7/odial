@@ -117,7 +117,7 @@ mod place {
         }
 
         pub fn latest(&self) -> Option<View> {
-            self.receiver.latest().unwrap()
+            self.receiver.latest().unwrap().map(|message| message.view)
         }
     }
 }

@@ -22,7 +22,7 @@ The system SHALL switch the dial on or off when a touch that started on the corn
 - **THEN** the dial does not switch again
 
 ### Requirement: Idle switch-off
-The system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window is open. A touch in progress SHALL prevent it.
+The system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
 
 #### Scenario: Idle
 - **WHEN** the idle timeout passes after the last finger lifted
@@ -78,7 +78,7 @@ With several functions, or a single one that has only a press action, the dial S
 - **THEN** no function is selected
 
 ### Requirement: Centre press
-A touch that starts and ends on the centre button SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
+A touch that starts and ends on the centre button within a second SHALL be a press and go one step. A closed dial opens. A menu opens the selected function, or runs its press action if it has one, after which nothing is selected; without a selection it closes the dial, or goes back to the main menu from a group. An open function goes back to the menu, with nothing selected. A single function that can be turned runs its press action, if any, and closes the dial. The dial SHALL stay switched on.
 
 #### Scenario: Open and close
 - **WHEN** a function is selected and the centre is pressed
@@ -161,7 +161,7 @@ Switching on SHALL leave the dial closed. A closed dial SHALL open when the cent
 - **THEN** the dial is closed again
 
 ### Requirement: Hiding when unused
-Unless it is switched off in the configuration, the system SHALL take the dial off the screen when no finger has touched the dial for the configured time and no settings window is open. Touches elsewhere SHALL NOT postpone this, and a finger on the dial SHALL prevent it. The dial SHALL stay switched on.
+Unless it is switched off in the configuration, the system SHALL take the dial off the screen when no finger has touched the dial for the configured time and no settings window keeps the dial. Touches elsewhere SHALL NOT postpone this, and a finger on the dial SHALL prevent it. The dial SHALL stay switched on.
 
 #### Scenario: Working with the pointer
 - **WHEN** the dial is open and the user keeps moving the pointer with the touchpad
@@ -214,7 +214,7 @@ A press on a selected group SHALL show a menu of the group's functions with noth
 - **THEN** the next touch of the ring goes on turning that function
 
 ### Requirement: Staying while the settings are open
-While a settings window of the user is open, however it was opened, the system SHALL NOT hide the dial or switch it off because it is unused. When the last one closes, the dial SHALL stay for at most the configured times from then on, unless it is used. Closing the dial with the centre and switching it off at the corner icon SHALL work as always.
+While a settings window of the user is open and not known to be hidden, however it was opened, the system SHALL NOT hide the dial or switch it off because it is unused. When the last one closes, the dial SHALL stay for at most the configured times from then on, unless it is used. When the last one is hidden, it SHALL stay for exactly these times. Closing the dial with the centre and switching it off at the corner icon SHALL work as always.
 
 #### Scenario: Working in the settings
 - **WHEN** the dial is on the screen and the user works in the settings window for ten minutes without touching the dial
@@ -224,6 +224,18 @@ While a settings window of the user is open, however it was opened, the system S
 - **WHEN** the settings window closes and the dial is not touched
 - **THEN** the dial hides within `hide_after`, and switches off within the idle timeout
 
+#### Scenario: Settings minimised
+- **WHEN** the dial is on the screen, the user minimises the settings window and does not touch the dial
+- **THEN** the dial hides `hide_after` later, or stays if that is 0
+
+#### Scenario: Settings shown again
+- **WHEN** the settings window is shown again and the dial opens
+- **THEN** the dial stays on the screen
+
+#### Scenario: Settings beside the program
+- **WHEN** another window is active, and the settings window is beside or behind it
+- **THEN** the dial stays on the screen
+
 #### Scenario: Closed by the user
 - **WHEN** the settings window is open and the user closes the dial with the centre
 - **THEN** the dial leaves the screen and stays away until it is touched
@@ -231,3 +243,26 @@ While a settings window of the user is open, however it was opened, the system S
 #### Scenario: Dial not on the screen
 - **WHEN** the settings are opened from the program menu while the dial is closed or off
 - **THEN** the dial stays closed or off
+
+### Requirement: Holding the centre
+While the dial is on, a touch that started on the centre button and has stayed on it for a second SHALL open the settings, without waiting for the lift. It SHALL NOT be a press, and SHALL leave the dial, its selection and an open function as they are. The rest of that touch SHALL do nothing, and the pointer SHALL be held until it ends.
+
+#### Scenario: Hold
+- **WHEN** a finger rests on the centre for a second without any further touchpad event
+- **THEN** the settings open once, and nothing happens when the finger lifts
+
+#### Scenario: Function selected
+- **WHEN** a function with a press action is selected in the menu, and the finger holds the centre
+- **THEN** the settings open, the action does not run, and the function is still selected
+
+#### Scenario: Closed dial
+- **WHEN** the dial is on but closed, and the finger holds the centre
+- **THEN** the settings open, and the dial stays closed
+
+#### Scenario: Not a hold
+- **WHEN** the finger clearly leaves the centre within the second, slides onto it from the ring, or is joined by another finger
+- **THEN** the settings do not open
+
+#### Scenario: Dial off
+- **WHEN** the dial is off and a finger holds the place of the centre
+- **THEN** nothing happens

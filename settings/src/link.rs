@@ -1,16 +1,15 @@
 //! What the window exchanges with odial.
 
-use odial::config::Menu;
-use odial::preview::Draft;
+use odial::preview::{Current, Draft};
 use tokio::sync::{mpsc, watch};
 
 pub struct Link {
     /// The latest one goes to odial.
     pub drafts: watch::Sender<Option<Draft>>,
     /// For the app that was used last, if odial told it in time.
-    pub opened: Option<Menu>,
-    /// The menus to change to, one for every click on the dial.
-    pub recalled: mpsc::UnboundedReceiver<Menu>,
+    pub opened: Option<Current>,
+    /// What to change to, once for every click on the dial or hold of its centre.
+    pub recalled: mpsc::UnboundedReceiver<Current>,
 }
 
 impl Link {

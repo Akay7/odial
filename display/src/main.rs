@@ -6,6 +6,7 @@ use odial::files;
 use odial::platform::files::CONFIG_HELP;
 use odial::platform::log;
 use odial_display::platform::{self, Requests};
+use odial_display::reload;
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
 const EXIT_USER: u8 = 2;
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USER);
         }
     };
+    reload::name_ignored(&config);
     match platform::run(arguments.own, config.display, requests, load) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

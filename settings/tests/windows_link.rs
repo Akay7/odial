@@ -10,8 +10,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
-use odial::config::{Active, Config, Menu};
-use odial::preview::Draft;
+use odial::config::{Active, Config, Menu, Window};
+use odial::preview::{Current, Draft};
 use odial::setup::Setup;
 use odial::windows::link::Link;
 use odial::windows::pipe::{Connection, Listener, Names, Program};
@@ -24,6 +24,10 @@ use tokio::sync::{oneshot, watch};
 const LIMIT: Duration = Duration::from_secs(10);
 /// How long the programs have for the start in the tests that wait for its end.
 const SHORT: Duration = Duration::from_millis(300);
+
+fn game() -> Window {
+    Window { class: "game".into(), executable: r"C:\game.exe".into(), title: "Level 1".into() }
+}
 
 fn names() -> Names {
     static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -59,9 +63,12 @@ impl StandIn {
                             // The first menu of the file, and after a click on the dial the
                             // second one.
                             let answers = match request {
-                                Request::Open => vec![Answer::Menu { menu: Menu::App(0) }],
+                                Request::Open => {
+                                    vec![Answer::Current { menu: Menu::App(0), window: game() }]
+                                }
                                 Request::Show { .. } => {
-                                    vec![Answer::Done, Answer::Recalled { menu: Menu::App(1) }]
+                                    let (menu, window) = (Menu::App(1), Window::default());
+                                    vec![Answer::Done, Answer::Recalled { menu, window }]
                                 }
                                 _ => vec![Answer::Done],
                             };
@@ -154,13 +161,15 @@ fn a_draft_gets_to_odial() {
     let names = names();
     let odial = StandIn::new(&names, Program::Odial);
     let mut link = connect_to(names);
-    assert_eq!(link.opened, Some(Menu::App(0)), "the menu to begin with");
+    let begins = Current { menu: Menu::App(0), window: game() };
+    assert_eq!(link.opened, Some(begins), "what to begin with");
     assert_eq!(odial.asked.recv_timeout(LIMIT), Ok(Request::Open));
     let draft = Draft { text: Some("a file".into()), menu: Menu::App(3) };
     link.drafts.send(Some(draft)).unwrap();
     let shown = Request::Show { text: Some("a file".into()), menu: Menu::App(3) };
     assert_eq!(odial.asked.recv_timeout(LIMIT), Ok(shown));
-    assert_eq!(link.recalled.blocking_recv(), Some(Menu::App(1)), "after a click on the dial");
+    let clicked = Current { menu: Menu::App(1), window: Window::default() };
+    assert_eq!(link.recalled.blocking_recv(), Some(clicked), "after a click on the dial");
 }
 
 #[test]
@@ -200,7 +209,7 @@ fn odial_previews_a_draft() {
     let previews = serving.recv_timeout(LIMIT).unwrap();
 
     let link = connect_to(names);
-    assert_eq!(link.opened, Some(Menu::Others), "no app was used");
+    assert_eq!(link.opened, Some(Current::default()), "no app was used");
     let draft = Draft { text: Some(menu("New")), menu: Menu::App(0) };
     link.drafts.send(Some(draft)).unwrap();
     let start = Instant::now();

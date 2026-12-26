@@ -7,7 +7,8 @@ use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::time::timeout;
 
 use super::pipe::{self, Connection, Names, PATIENCE, Program, no_answer};
-use crate::config::Menu;
+use crate::config::{Menu, Window};
+use crate::preview::Current;
 
 /// The greatest length of a request or an answer. The settings window sends whole configurations.
 pub const MAX_LENGTH: usize = 1024 * 1024;
@@ -15,7 +16,7 @@ pub const MAX_LENGTH: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Request {
-    /// "I am a settings window." The answer is `Menu`, and later `Recalled` can come at any time.
+    /// "I am a settings window." The answer is `Current`, and later `Recalled` can come at any time.
     Open,
     /// Shows a draft on the dial, see `preview::Draft`.
     Show {
@@ -38,17 +39,20 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Answer {
-    Menu {
+    /// The window that was used last, and its menu.
+    Current {
         #[serde(with = "number")]
         menu: Menu,
+        window: Window,
     },
     Active {
         active: bool,
     },
-    /// Not an answer: the window has to change to this menu.
+    /// Not an answer: the settings window has to change to what the user came from.
     Recalled {
         #[serde(with = "number")]
         menu: Menu,
+        window: Window,
     },
     /// The request has arrived. It may not be finished yet.
     Done,
@@ -89,14 +93,18 @@ impl Client {
         Ok(Self { connection: Connection::new(pipe, MAX_LENGTH), program })
     }
 
-    /// Waits for the answer, but not for long. If a settings window has to change to another
-    /// menu meanwhile, `recalled` gets that.
-    pub async fn ask(&mut self, request: &Request, recalled: impl Fn(Menu)) -> io::Result<Answer> {
+    /// Waits for the answer, but not for long. If a settings window has to change to something
+    /// else meanwhile, `recalled` gets that.
+    pub async fn ask(
+        &mut self,
+        request: &Request,
+        recalled: impl Fn(Current),
+    ) -> io::Result<Answer> {
         let asking = async {
             self.connection.write(request).await?;
             loop {
                 match self.read().await? {
-                    Answer::Recalled { menu } => recalled(menu),
+                    Answer::Recalled { menu, window } => recalled(Current { menu, window }),
                     answer => return Ok(answer),
                 }
             }

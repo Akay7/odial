@@ -20,6 +20,7 @@ pub enum Effect {
     /// Keep the pointer still while the finger is on the dial, or let it go.
     HoldPointer(bool),
     Run(Action),
+    OpenSettings,
     Feedback(Feedback),
 }
 
@@ -48,6 +49,9 @@ const PRESS_MARGIN: f64 = 1.15;
 /// ...and a turning finger is only over the button when it is this deep inside.
 const TURN_MARGIN: f64 = 0.85;
 
+/// How long the centre is held to open the settings.
+const SETTINGS_TIME: Duration = Duration::from_secs(1);
+
 /// How far a swipe goes, as a part of the way from its start to the centre of the touchpad...
 const SWIPE_LENGTH: f64 = 0.2;
 /// ...how far from that direction, in degrees...
@@ -67,7 +71,9 @@ enum Contact {
         start: Point,
     },
     /// Started on the centre button and still on it.
-    Button,
+    Button {
+        since: Instant,
+    },
     /// Turning, with the degrees collected towards the next step.
     Ring {
         last: Point,
@@ -154,6 +160,9 @@ impl Dial {
         let is_due = |deadline: Option<Instant>| deadline.is_some_and(|deadline| now >= deadline);
         if is_due(self.switch_deadline()) {
             self.switch_off(&mut effects);
+        } else if is_due(self.settings_deadline()) {
+            self.abandon_press(&mut effects);
+            effects.push(Effect::OpenSettings);
         } else if is_due(self.hide_deadline()) {
             self.hide(&mut effects);
         }
@@ -173,7 +182,13 @@ impl Dial {
 
     /// When something happens if there are no touches until then.
     pub fn deadline(&self) -> Option<Instant> {
-        self.switch_deadline().into_iter().chain(self.hide_deadline()).min()
+        let deadlines = [self.switch_deadline(), self.settings_deadline(), self.hide_deadline()];
+        deadlines.into_iter().flatten().min()
+    }
+
+    fn settings_deadline(&self) -> Option<Instant> {
+        let Contact::Button { since } = self.contact else { return None };
+        Some(since + SETTINGS_TIME)
     }
 
     fn switch_deadline(&self) -> Option<Instant> {
@@ -301,7 +316,7 @@ impl Dial {
     }
 
     fn abandon_press(&mut self, effects: &mut Vec<Effect>) {
-        if self.contact == Contact::Button {
+        if let Contact::Button { .. } = self.contact {
             self.show_press(false, effects);
             self.contact = Contact::Ignored;
         }
@@ -348,7 +363,7 @@ impl Dial {
             effects.push(Effect::HoldPointer(true));
             if self.radius(point) < self.button_radius() {
                 self.show_press(true, effects);
-                Contact::Button
+                Contact::Button { since: now }
             } else {
                 Contact::Ring { last: point, collected: 0.0 }
             }
@@ -361,7 +376,7 @@ impl Dial {
     fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         match self.contact {
             Contact::Swipe { .. } => self.swipe(point, now, effects),
-            Contact::Button if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
+            Contact::Button { .. } if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
                 self.show_press(false, effects);
                 self.contact = Contact::Ring { last: point, collected: 0.0 };
             }
@@ -396,7 +411,7 @@ impl Dial {
     }
 
     fn end(&mut self, lifted: bool, effects: &mut Vec<Effect>) {
-        if self.contact == Contact::Button {
+        if let Contact::Button { .. } = self.contact {
             self.show_press(false, effects);
             if lifted {
                 self.press(effects);

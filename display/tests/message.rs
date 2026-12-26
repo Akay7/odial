@@ -1,5 +1,9 @@
 use odial::config::Display;
-use odial_display::message::{Slice, View, parse};
+use odial_display::message::{Slice, View};
+
+fn parse(text: &[u8]) -> Option<View> {
+    odial_display::message::parse(text).map(|message| message.view)
+}
 
 fn slice(title: &str, icon: Option<&str>) -> Slice {
     Slice { title: Some(title.into()), icon: icon.map(Into::into) }
@@ -79,4 +83,15 @@ fn nothing_is_visible_while_the_picture_is_switched_off() {
         assert!(!view.is_visible(&off), "{view:?}");
     }
     assert!(!View::Off.is_visible(&on));
+}
+
+#[test]
+fn a_message_can_tell_that_another_window_is_active() {
+    let other_active = |part: &str| {
+        let text = format!(r#"{{"enabled":true,"titles":["A"],"icons":[],"selected":0{part}}}"#);
+        odial_display::message::parse(text.as_bytes()).unwrap().other_active
+    };
+    assert_eq!(other_active(""), None, "an older odial");
+    assert_eq!(other_active(r#","other_active":true"#), Some(true));
+    assert_eq!(other_active(r#","other_active":false"#), Some(false));
 }

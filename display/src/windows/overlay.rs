@@ -6,6 +6,7 @@ use std::io;
 use anyhow::Context;
 use odial::config::{Config, Display};
 use odial::files;
+use odial::opener::Opener;
 use odial::scheme::Scheme;
 use odial::windows::{log, scheme, settings};
 use windows::Win32::System::Threading::{
@@ -26,7 +27,6 @@ use crate::message::View;
 use crate::picture::{Painter, side_at};
 use crate::place::{Place, room};
 use crate::reload;
-use crate::settings::Opener;
 
 const PROGRAM: &str = "odial-display";
 

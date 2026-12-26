@@ -18,7 +18,7 @@ Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, 
 - **THEN** the dial does not switch again
 
 ### Requirement: Idle switch-off
-Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window is open. A touch in progress SHALL prevent it.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
 
 #### Scenario: Idle
 - **WHEN** the idle timeout passes after the last finger lifted

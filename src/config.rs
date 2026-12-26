@@ -3,8 +3,11 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use toml::de::DeTable;
+use tracing::warn;
+
+use crate::skip;
 
 pub use key::Key;
 
@@ -58,6 +61,8 @@ pub struct Config {
     pub apps: Vec<App>,
     /// Used when no app matches the active window.
     pub default: Profile,
+    /// What odial does not know in the file and does without, with its line.
+    pub ignored: Vec<String>,
 }
 
 /// The dial on the screen.
@@ -203,6 +208,8 @@ pub struct App {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
+    /// Whether the dial appears on the screen, if it does at all.
+    pub show: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -232,7 +239,7 @@ pub enum Action {
 }
 
 /// The active window, as far as the desktop reports it.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     pub class: String,
     pub executable: String,
@@ -245,6 +252,8 @@ pub struct Active {
     /// Never the settings window. While that is the active one, this is the one before.
     pub window: Window,
     pub is_settings: bool,
+    /// There are settings windows, but all are minimised.
+    pub are_settings_hidden: bool,
 }
 
 impl Active {
@@ -252,20 +261,22 @@ impl Active {
     pub fn after(&self, window: Option<Window>) -> Self {
         // The user sets up the dial there, for the window that they came from.
         let is_settings = window.is_none();
-        Self { window: window.unwrap_or_else(|| self.window.clone()), is_settings }
+        let window = window.unwrap_or_else(|| self.window.clone());
+        Self { window, is_settings, ..*self }
     }
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
+    #[default]
     Others,
     App(usize),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawConfig {
+pub(crate) struct RawConfig {
     #[serde(default)]
     settings: RawSettings,
     layout: Option<Layout>,
@@ -278,52 +289,43 @@ struct RawConfig {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct RawSettings {
+pub(crate) struct RawSettings {
     idle_timeout: f64,
     hide_after: f64,
     threshold: f64,
     menu_slices: usize,
-    /// These two belonged to holding the corner icon. Older files still have them.
-    #[serde(rename = "activation_time")]
-    _activation_time: IgnoredAny,
-    #[serde(rename = "swipe")]
-    _swipe: IgnoredAny,
 }
 
 impl Default for RawSettings {
     fn default() -> Self {
-        Self {
-            idle_timeout: 0.0,
-            hide_after: HIDE_AFTER,
-            threshold: 90.0,
-            menu_slices: 4,
-            _activation_time: IgnoredAny,
-            _swipe: IgnoredAny,
-        }
+        Self { idle_timeout: 0.0, hide_after: HIDE_AFTER, threshold: 90.0, menu_slices: 4 }
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawApp {
+pub(crate) struct RawApp {
+    /// For people. It is only checked here.
+    name: Option<String>,
     #[serde(default, rename = "match")]
     patterns: Vec<String>,
     #[serde(default, rename = "title")]
     titles: Vec<String>,
+    show: Option<bool>,
     #[serde(default, rename = "function")]
     functions: Vec<Function>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawProfile {
+pub(crate) struct RawProfile {
     #[serde(default, rename = "function")]
     functions: Vec<Function>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawAction {
+pub(crate) struct RawAction {
     keys: Option<Vec<String>>,
     scroll: Option<i32>,
     command: Option<String>,
@@ -364,9 +366,46 @@ fn parse_key(name: &str) -> Result<Key, String> {
     }
 }
 
+/// Whether a pattern stands for a class or an executable. Both are in lower case. A number at
+/// its end has to be a whole one: 12 is not in 123.
+pub fn is_in(pattern: &str, text: &str) -> bool {
+    let starts_with_digit = |text: &str| text.starts_with(|first: char| first.is_ascii_digit());
+    if !pattern.ends_with(|last: char| last.is_ascii_digit()) {
+        return text.contains(pattern);
+    }
+    // Every place, also those that overlap.
+    text.char_indices().any(|(place, _)| {
+        text[place..].strip_prefix(pattern).is_some_and(|rest| !starts_with_digit(rest))
+    })
+}
+
+impl Window {
+    #[must_use]
+    pub fn to_lowercase(&self) -> Self {
+        Self {
+            class: self.class.to_lowercase(),
+            executable: self.executable.to_lowercase(),
+            title: self.title.to_lowercase(),
+        }
+    }
+
+    /// Whether an entry with these patterns is for this window. Everything is in lower case.
+    pub fn fits(&self, patterns: &[String], titles: &[String]) -> bool {
+        patterns.iter().any(|pattern| fits(pattern, &self.class, &self.executable))
+            || titles.iter().any(|title| self.title.contains(title))
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(text)?;
+        let mut table = DeTable::parse(text)?;
+        let skipped = skip::skip(text, table.get_mut());
+        let raw =
+            RawConfig::deserialize(toml::Deserializer::from(table)).map_err(|mut error| {
+                // For the line in the message.
+                error.set_input(Some(text));
+                error
+            })?;
         let default = match raw.default {
             Some(profile) => profile,
             None => toml::from_str::<RawConfig>(DEFAULT_CONFIG)?
@@ -379,23 +418,32 @@ impl Config {
         if raw.display.margin > MAX_MARGIN {
             return invalid(format!("`margin` must be at most {MAX_MARGIN}"));
         }
+        let default = Profile::new(default.functions, true, "the default profile")?;
+        let mut apps: Vec<_> = raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?;
+        // The settings window names an application by its place in the file. One that is left out
+        // is for no window, and has the functions of all others.
+        for place in skipped.apps {
+            let nothing = App { patterns: vec![], titles: vec![], profile: default.clone() };
+            apps.insert(place, nothing);
+        }
         Ok(Self {
             settings: raw.settings.try_into()?,
             layout: raw.layout,
             display: raw.display,
-            apps: raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?,
-            default: Profile::new(default.functions, "the default profile")?,
+            apps,
+            default,
+            ignored: skipped.notes,
         })
     }
 
+    /// Logs what odial does without.
+    pub fn warn_of_ignored(&self) {
+        self.ignored.iter().for_each(|note| warn!("ignoring a part of the configuration, {note}"));
+    }
+
     pub fn menu_for(&self, window: &Window) -> Menu {
-        let class = window.class.to_lowercase();
-        let executable = window.executable.to_lowercase();
-        let title = window.title.to_lowercase();
-        let place = self.apps.iter().position(|app| {
-            app.patterns.iter().any(|pattern| fits(pattern, &class, &executable))
-                || app.titles.iter().any(|t| title.contains(t))
-        });
+        let window = window.to_lowercase();
+        let place = self.apps.iter().position(|app| window.fits(&app.patterns, &app.titles));
         place.map_or(Menu::Others, Menu::App)
     }
 
@@ -467,7 +515,7 @@ impl Layout {
 /// `.exe`, or the application id, which is behind the name of the program on Windows.
 pub fn fits(pattern: &str, class: &str, executable: &str) -> bool {
     let Some(name) = pattern.strip_prefix('=') else {
-        return class.contains(pattern) || executable.contains(pattern);
+        return is_in(pattern, class) || is_in(pattern, executable);
     };
     let name = name.trim_start();
     let file = executable.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -491,12 +539,15 @@ impl TryFrom<RawApp> for App {
                 "an [[app]] entry has an empty `match` or `title`, which would match every window",
             );
         }
+        if raw.name.is_some_and(|name| name.trim().is_empty()) {
+            return invalid("an [[app]] entry has an empty `name`");
+        }
         let name = format!("app {:?}", raw.patterns.first().or(raw.titles.first()).unwrap());
         let lowercase = |list: Vec<String>| list.iter().map(|p| p.trim().to_lowercase()).collect();
         Ok(Self {
             patterns: lowercase(raw.patterns),
             titles: lowercase(raw.titles),
-            profile: Profile::new(raw.functions, &name)?,
+            profile: Profile::new(raw.functions, raw.show.unwrap_or(true), &name)?,
         })
     }
 }
@@ -513,9 +564,9 @@ impl Profile {
         group.unwrap_or(&self.functions)
     }
 
-    fn new(functions: Vec<Function>, owner: &str) -> Result<Self, ConfigError> {
+    fn new(functions: Vec<Function>, show: bool, owner: &str) -> Result<Self, ConfigError> {
         check_list(&functions, owner)?;
-        let profile = Self { functions };
+        let profile = Self { functions, show };
         let is_menu = profile.is_menu();
         for function in &profile.functions {
             let title = &function.title;

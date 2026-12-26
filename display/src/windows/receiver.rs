@@ -12,7 +12,7 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
-use crate::message::{View, parse};
+use crate::message::{Message, View, parse};
 
 /// What has come since the last time.
 #[derive(Debug, Default, PartialEq)]
@@ -144,7 +144,8 @@ async fn receive_all(
     other: &mut Connection<NamedPipeServer>,
 ) -> io::Result<()> {
     while let Some(line) = other.read().await? {
-        if let Some(view) = parse(&line) {
+        // The dial finds out itself which window is active, see `layers`.
+        if let Some(Message { view, .. }) = parse(&line) {
             let mut state = shared.state();
             state.arrived.view = Some(view);
             state.source = Some(number);

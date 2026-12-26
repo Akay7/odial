@@ -4,7 +4,7 @@
 
 use std::fmt::Debug;
 
-use odial::config::Menu;
+use odial::config::{Menu, Window};
 use odial::windows::requests::{Answer, Request};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -29,10 +29,24 @@ fn requests_have_their_text() {
 
 #[test]
 fn answers_have_their_text() {
-    is(Answer::Menu { menu: Menu::App(2) }, r#"{"type":"menu","menu":2}"#);
-    is(Answer::Menu { menu: Menu::Others }, r#"{"type":"menu","menu":null}"#);
+    let window = || Window {
+        class: "game Studio.Game".into(),
+        executable: r"C:\game.exe".into(),
+        title: "Level 1".into(),
+    };
+    is(
+        Answer::Current { menu: Menu::App(2), window: window() },
+        r#"{"type":"current","menu":2,"window":{"class":"game Studio.Game","executable":"C:\\game.exe","title":"Level 1"}}"#,
+    );
+    is(
+        Answer::Current { menu: Menu::Others, window: Window::default() },
+        r#"{"type":"current","menu":null,"window":{"class":"","executable":"","title":""}}"#,
+    );
     is(Answer::Active { active: true }, r#"{"type":"active","active":true}"#);
-    is(Answer::Recalled { menu: Menu::App(0) }, r#"{"type":"recalled","menu":0}"#);
+    is(
+        Answer::Recalled { menu: Menu::App(0), window: window() },
+        r#"{"type":"recalled","menu":0,"window":{"class":"game Studio.Game","executable":"C:\\game.exe","title":"Level 1"}}"#,
+    );
     is(Answer::Done, r#"{"type":"done"}"#);
     is(Answer::Refused { reason: "no".into() }, r#"{"type":"refused","reason":"no"}"#);
 }

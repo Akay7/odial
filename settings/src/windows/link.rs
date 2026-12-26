@@ -24,22 +24,22 @@ pub fn connect() -> Link {
 /// The same for an odial with these names.
 pub fn connect_to(names: Names) -> Link {
     let (drafts, receiver) = watch::channel(None);
-    let (opened, menu) = mpsc::channel();
+    let (opened, current) = mpsc::channel();
     let (recall, recalled) = later::unbounded_channel();
     thread::spawn(move || {
-        let opened = move |menu| {
+        let opened = move |current| {
             // The window may not wait any more.
-            let _ = opened.send(menu);
+            let _ = opened.send(current);
         };
-        let recalled = move |menu| {
+        let recalled = move |current| {
             // The window may be closing.
-            let _ = recall.send(menu);
+            let _ = recall.send(current);
         };
         if let Ok(runtime) = runtime() {
             runtime.block_on(link::send(&names, opened, recalled, receiver));
         }
     });
-    Link { drafts, opened: menu.recv_timeout(PATIENCE).ok(), recalled }
+    Link { drafts, opened: current.recv_timeout(PATIENCE).ok(), recalled }
 }
 
 /// Brings the window that is already open to the front, after a click on the dial. If the user has

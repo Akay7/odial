@@ -35,23 +35,29 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 27 | Showing what is not saved | The settings window marks the menus and functions that are not saved, and names them beside Save | done |
 | 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
 | 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
-| 37 | Switching by the swipe alone (`switch-by-swipe`) | Only the swipe switches the dial, on both systems, and it brings the dial to the screen at once. Holding the icon and the switch-off after two minutes are gone; `idle_timeout` can bring the latter back | in progress |
-| 38 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | in progress |
-| 39 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | in progress |
+| 30 | No picture for an app | The dial can stay off the screen for a single app, such as a game that shows itself what is chosen, and works as before | done |
+| 31 | Adding the app in use | The settings window offers to add the app that was used last if it has no menu, such as a game that is not in the search | done |
+| 32 | Holding the centre | Holding the centre of the dial for a second opens the settings, also in a game that has the mouse, and the dial stays above full-screen windows | done |
+| 33 | Asking to add an app | The settings window asks in a dialog whether to add the app that was used last if it has no menu, with its name filled in | done |
+| 34 | Files of other versions | A setting that odial does not know is skipped and named instead of stopping it, so that going back to an earlier version works | done |
+| 35 | Minimised settings | The dial leaves the screen as usual while the settings window is minimised, and stays while it is shown | done |
+| 43 | Switching by the swipe alone (`switch-by-swipe`) | Only the swipe switches the dial, on both systems, and it brings the dial to the screen at once. Holding the icon and the switch-off after two minutes are gone; `idle_timeout` can bring the latter back | in progress |
+| 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | in progress |
+| 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | in progress |
 
 ## Windows 11 on the ProArt PX13
 
-Each stage is a change in `openspec/changes`. 31 to 33 only need 30, so they can be made at the same time.
+Each stage is a change in `openspec/changes`. 37 to 39 only need 36, so they can be made at the same time.
 
 | Stage | Feature | What it gives the user | Needs | Status |
 |---|---|---|---|---|
-| 30 | Preparing (`prepare-for-windows`) | Nothing yet: the programs compile on Windows, and `odial --check` works | | in progress |
-| 31 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness. `odial` itself uses them from the next stage on, which knows who is at the screen | 30 | in progress |
-| 32 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 30 | in progress |
-| 33 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, but nothing is drawn yet | 30 | in progress |
-| 34 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, by default in the colours and with the font of Windows, sharp on every screen, and with icons for the built-in and ready-made functions | 33 | in progress |
-| 35 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu. They open with `odial-settings` or a click on the dial | 32, 33, 34 | in progress |
-| 36 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | in progress |
+| 36 | Preparing (`prepare-for-windows`) | Nothing yet: the programs compile on Windows, and `odial --check` works | | in progress |
+| 37 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness. `odial` itself uses them from the next stage on, which knows who is at the screen | 36 | in progress |
+| 38 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 36 | in progress |
+| 39 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, but nothing is drawn yet | 36 | in progress |
+| 40 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, by default in the colours and with the font of Windows, sharp on every screen, and with icons for the built-in and ready-made functions | 39 | in progress |
+| 41 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu. They open with `odial-settings` or a click on the dial | 38, 39, 40 | in progress |
+| 42 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | in progress |
 
 ## Later
 

@@ -6,7 +6,7 @@ mod windows;
 use iced::font::{Family, Weight};
 use iced::theme::Palette;
 use iced::widget::{button, container, pick_list, radio, rule, scrollable, text_input, toggler};
-use iced::{Border, Color, Font, Padding, Shadow, Theme, Vector, border, overlay};
+use iced::{Border, Color, Font, Padding, Theme, border, overlay};
 use odial::scheme::{Rgb, Scheme};
 
 use self::windows::{Look, Mode};
@@ -275,16 +275,10 @@ impl Colours {
     }
 
     /// A dialog above the page, like those of Breeze.
+    /// Without a shadow: iced draws the whole one again with every small change in the window, so
+    /// the dialog would become darker each time.
     pub fn dialog(&self) -> container::Style {
-        if let Some(look) = self.look() {
-            return look.dialog();
-        }
-        let shadow = Shadow {
-            color: Color::BLACK.scale_alpha(0.3),
-            offset: Vector::new(0.0, 1.0),
-            blur_radius: 2.0 * RADIUS,
-        };
-        self.view().shadow(shadow)
+        self.look().map_or_else(|| self.view(), |look| look.dialog())
     }
 
     /// Behind the text of a dialog, if its buttons are in a part of their own.

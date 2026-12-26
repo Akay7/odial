@@ -29,13 +29,13 @@ impl Write for Log {
     }
 }
 
-/// Reloads and returns what was logged.
-fn reload(sources: &mut Sources, loaded: anyhow::Result<Setup>) -> String {
+/// Reloads and returns what was logged, also while reading the file.
+fn reload(sources: &mut Sources, load: impl FnOnce() -> anyhow::Result<Setup>) -> String {
     let log = Log::default();
     let writer = log.clone();
     let subscriber =
         tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
-    tracing::subscriber::with_default(subscriber, || sources.reload(loaded));
+    tracing::subscriber::with_default(subscriber, || sources.reload(load()));
     String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
 }
 
@@ -46,7 +46,7 @@ fn a_new_configuration_replaces_the_old_one() {
     fs::write(&path, "[settings]\nmenu_slices = 6").unwrap();
     let (mut sources, mut current) = Sources::new(load(&path, KNOWN, true).unwrap());
     fs::write(&path, "[settings]\nmenu_slices = 7").unwrap();
-    let log = reload(&mut sources, load(&path, KNOWN, true));
+    let log = reload(&mut sources, || load(&path, KNOWN, true));
     assert!(current.has_changed().unwrap());
     assert_eq!(current.borrow_and_update().config.settings.menu_slices, 7);
     assert!(log.contains("INFO"), "{log}");
@@ -58,10 +58,34 @@ fn a_mistake_keeps_the_old_configuration_and_is_logged() {
     let path = dir.path().join("config.toml");
     fs::write(&path, "").unwrap();
     let (mut sources, current) = Sources::new(load(&path, KNOWN, true).unwrap());
-    fs::write(&path, "[settings]\nmenu_slizes = 7").unwrap();
-    let log = reload(&mut sources, load(&path, KNOWN, true));
+    fs::write(&path, "[settings]\nmenu_slices = 70").unwrap();
+    let log = reload(&mut sources, || load(&path, KNOWN, true));
     assert!(!current.has_changed().unwrap());
-    assert!(log.contains("config.toml") && log.contains("menu_slizes"), "{log}");
+    assert!(log.contains("config.toml") && log.contains("menu_slices"), "{log}");
+}
+
+#[test]
+fn what_is_skipped_in_the_file_is_logged_when_it_is_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    let (mut sources, current) = Sources::new(load(&path, KNOWN, true).unwrap());
+    fs::write(&path, "[settings]\nmenu_slices = 7\nmenu_slizes = 8").unwrap();
+    let log = reload(&mut sources, || load(&path, KNOWN, true));
+    assert_eq!(current.borrow().config.settings.menu_slices, 7);
+    let warning = log.lines().find(|line| line.contains("WARN")).unwrap();
+    assert!(warning.contains("line 3") && warning.contains("menu_slizes"), "{log}");
+}
+
+#[test]
+fn a_misspelled_layout_is_named_when_it_is_needed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, HUGE).unwrap();
+    let (mut sources, _current) = Sources::new(load(&path, UNKNOWN, true).unwrap());
+    fs::write(&path, HUGE.replace("[layout]", "[layuot]")).unwrap();
+    let log = reload(&mut sources, || load(&path, UNKNOWN, true));
+    assert!(log.contains("`layuot` is not known") && log.contains("keeping the old"), "{log}");
 }
 
 #[test]
@@ -73,7 +97,7 @@ fn a_missing_layout_keeps_the_old_configuration_and_is_logged() {
     fs::write(&path, "").unwrap();
     let loaded = load(&path, UNKNOWN, true);
     assert!(loaded.as_ref().is_err_and(|error| error.is::<UnknownTouchpad>()));
-    let log = reload(&mut sources, loaded);
+    let log = reload(&mut sources, || loaded);
     assert!(!current.has_changed().unwrap());
     assert!(log.contains("04f3:31af") && log.contains("[layout]"), "{log}");
 }

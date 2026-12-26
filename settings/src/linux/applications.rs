@@ -5,9 +5,27 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::{env, fs};
 
+use odial::config::Window;
 use odial::linux::scheme::data_folders;
 
 use crate::applications::{Application, merged};
+
+/// The classes of what KDE shows besides the apps, such as the desktop.
+const DESKTOP: [&str; 2] = ["plasmashell", "org.kde.plasmashell"];
+
+/// What the app of a window is recognised by, or nothing if that is not known.
+pub fn pattern(window: &Window) -> Option<String> {
+    let [class, executable] = [&window.class, &window.executable].map(|text| text.trim());
+    // The class, because it is always the same.
+    let pattern = if class.is_empty() { executable } else { class };
+    (!pattern.is_empty() && !DESKTOP.contains(&class)).then(|| pattern.to_owned())
+}
+
+/// Whether it is the class of this window. Only a whole one: a game can have a name that begins
+/// like that of a program.
+pub fn is_same(class: &str, window: &Window) -> bool {
+    class.to_lowercase() == window.class.trim().to_lowercase()
+}
 
 /// Looks for them. The result is there at once.
 pub fn search() -> Receiver<Vec<Application>> {

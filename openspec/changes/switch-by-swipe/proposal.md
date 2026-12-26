@@ -9,7 +9,7 @@ The owner has tried the dial on the PX13 with Windows, where the touchpad driver
 - Only the swipe from the corner icon switches the dial. Holding a finger on the icon does nothing any more.
 - The swipe that switches the dial on also brings it to the screen. It leaves again after `hide_after`, as always. If the dial is already on when odial starts or the screen is unlocked, it stays away.
 - By default, the dial no longer switches off after two minutes without a touch. `idle_timeout` can still be set.
-- The settings `activation_time` and `swipe` have no effect any more. Files with them stay valid.
+- The settings `activation_time` and `swipe` have no effect any more. Files with them stay valid, and `swipe = false` is named in the log and in the settings window.
 
 Different from the Python driver on purpose: there, holding the icon switches the dial, and so does time.
 

@@ -11,7 +11,6 @@ pub mod message;
 pub mod picture;
 pub mod place;
 pub mod reload;
-pub mod settings;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

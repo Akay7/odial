@@ -225,10 +225,12 @@ impl Machine for Recorder {
             }
             Effect::HoldPointer(hold) => self.note(if hold { "hold" } else { "release" }),
             Effect::Run(_) => self.note("run"),
-            Effect::Feedback(_) => {}
+            Effect::OpenSettings | Effect::Feedback(_) => {}
         }
         Ok(())
     }
+
+    fn use_front(&mut self, _: bool) {}
 
     fn is_settings_open(&mut self) -> bool {
         false

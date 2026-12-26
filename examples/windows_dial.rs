@@ -274,6 +274,8 @@ mod on_windows {
             }
         }
 
+        fn use_front(&mut self, _: bool) {}
+
         fn is_settings_open(&mut self) -> bool {
             false
         }
