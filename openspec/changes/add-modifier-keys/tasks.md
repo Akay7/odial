@@ -24,8 +24,8 @@ Each group begins with tests that fail.
 
 ## 4. Settings window
 
-- [ ] 4.1 Tests in `settings/tests/document.rs` for each scenario of `settings-window` in this change, and in `settings/tests/window.rs` for the row, the list and the refusal
-- [ ] 4.2 The row in the dialog, the key in the list, and `Document`, in the looks of both systems. Look at the pages that `cargo run -p odial-settings --example pages` draws
+- [x] 4.1 Tests in `settings/tests/document.rs` for each scenario of `settings-window` in this change, and in `settings/tests/window.rs` for the row, the list and the refusal
+- [x] 4.2 The row in the dialog, the key in the list, and `Document`, in the looks of both systems. Look at the pages that `cargo run -p odial-settings --example pages` draws
 
 ## 5. Documentation and the virtual machine
 

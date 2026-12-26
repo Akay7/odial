@@ -154,6 +154,8 @@ fn every_function_turns_both_ways_and_has_an_icon() {
             assert!(function.counterclockwise.is_some(), "{name}");
             assert_ne!(function.clockwise, function.counterclockwise, "{name}");
             assert_eq!(function.press, None, "{name}");
+            // So adding an app never leads to a key twice in its menu.
+            assert_eq!(function.modifier, None, "{name}");
         }
     }
 }

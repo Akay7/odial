@@ -13,7 +13,7 @@ use iced_test::core::widget::operation::scrollable::scroll_to;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{self, Action, Config, Display, Size, Style, Window as ActiveWindow};
+use odial::config::{self, Action, Config, Display, Modifier, Size, Style, Window as ActiveWindow};
 use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
@@ -2063,4 +2063,250 @@ fn a_start_that_cannot_be_switched_is_told() {
     rig.send(vec![Message::StartChanged(false, Err("the disk is full".into()))]);
     assert!(rig.shows("Not saved: the disk is full"));
     assert!(is_start_on(&rig), "it is as before");
+}
+
+// Keys
+
+const KEY_ROW: &str = "With a key held";
+
+/// A menu whose functions have two of the keys, one of them in a group.
+const KEYS: &str = r#"
+[[app]]
+match = ["kate"]
+[[app.function]]
+title = "Volume"
+clockwise = { keys = ["KEY_VOLUMEUP"] }
+counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
+modifier = "shift" # quick
+[[app.function]]
+title = "Zoom"
+clockwise = { scroll = 1 }
+[[app.function]]
+title = "Views"
+[[app.function.function]]
+title = "Rotate"
+clockwise = { scroll = 2 }
+modifier = "ctrl"
+[[app.function.function]]
+title = "Tilt"
+clockwise = { scroll = 3 }
+"#;
+
+#[test]
+fn a_function_gets_a_key_and_loses_it_again() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    assert!(!rig.shows("Shift"));
+    rig.click_id("change-0".into());
+    assert!(rig.shows(KEY_ROW));
+    rig.click("Shift");
+    assert!(!rig.window.notice().is_some_and(|notice| notice.contains("already")));
+    rig.click("Done");
+    assert!(rig.shows("Undo") && rig.shows("Shift"), "in the list");
+    assert!(rig.shows("Not saved"));
+    rig.click("Save");
+    let last = "counterclockwise = { keys = [\"KEY_LEFTCTRL\", \"KEY_Z\"] }\n";
+    let expected = KATE.replace(last, &format!("{last}modifier = \"shift\"\n"));
+    assert_eq!(rig.file().unwrap(), expected);
+
+    rig.click_id("change-0".into());
+    rig.click("Alt");
+    rig.click("Done");
+    assert!(rig.shows("Alt") && !rig.shows("Shift"));
+    rig.click_id("change-0".into());
+    rig.click("None");
+    rig.click("Done");
+    assert!(!rig.shows("Alt"));
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), KATE);
+}
+
+#[test]
+fn a_key_is_shown_beside_its_function() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    assert!(rig.shows("Shift") && !rig.shows("Ctrl"), "that one is in the group");
+    let mut ui = rig.ui();
+    let mut place = |text: &str| ui.find(text).unwrap().visible_bounds().unwrap();
+    let (title, key, next) = (place("Volume"), place("Shift"), place("Zoom"));
+    assert!(title.x + title.width < key.x && key.x < title.x + title.width + 40.0);
+    assert!((title.center_y() - key.center_y()).abs() < 4.0 && key.y + key.height < next.y);
+    drop(ui);
+    rig.click_id("change-2".into());
+    assert!(rig.shows("Ctrl") && !rig.shows("Shift"));
+}
+
+#[test]
+fn a_key_that_another_function_has_is_refused() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    assert!(rig.shows("Volume already has the key Shift."));
+    rig.click("Ctrl");
+    assert!(rig.shows("Rotate in the group Views already has the key Ctrl."));
+    rig.click("Done");
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), KEYS, "Zoom has no key");
+
+    // A key that is free ends the refusal, and is not lost by the next one.
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    rig.click("Alt");
+    assert_eq!(rig.window.notice(), None);
+    rig.click("Shift");
+    rig.click("Done");
+    assert!(rig.shows("Alt"));
+
+    // From within the group, and for a new function.
+    rig.click_id("change-2".into());
+    rig.click_id("change-1".into());
+    for (key, other) in [
+        ("Shift", "Volume already has the key Shift."),
+        ("Ctrl", "Rotate in the group Views already has the key Ctrl."),
+        ("Alt", "Zoom already has the key Alt."),
+    ] {
+        rig.click(key);
+        assert!(rig.shows(other), "{key}: {:?}", rig.window.notice());
+    }
+    rig.click("Cancel");
+    rig.click("Back");
+    rig.click("Add function");
+    rig.click("Own function");
+    rig.click("Shift");
+    assert!(rig.shows("Volume already has the key Shift."));
+    rig.click("Cancel");
+    rig.click("Save");
+    let functions = rig.saved("kate");
+    assert_eq!(functions[0].modifier, Some(Modifier::Shift));
+    assert_eq!(functions[1].modifier, Some(Modifier::Alt));
+}
+
+#[test]
+fn a_function_can_keep_or_get_back_its_own_key() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click("None");
+    rig.click("Shift");
+    assert_eq!(rig.window.notice(), None);
+    rig.click("Done");
+    assert!(!rig.window.is_changed());
+
+    // One that gives its key away, and one that takes it.
+    rig.click_id("change-0".into());
+    rig.click("None");
+    rig.click("Done");
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    rig.click("Done");
+    rig.click("Save");
+    let keys: Vec<_> = rig.saved("kate").iter().map(|function| function.modifier).collect();
+    assert_eq!(keys, [None, Some(Modifier::Shift), None]);
+}
+
+#[test]
+fn the_same_key_can_be_in_the_menus_of_two_apps() {
+    let mut rig = Rig::new(KEYS);
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    assert_eq!(rig.window.notice(), None);
+    rig.click("Done");
+    rig.click("Save");
+    assert_eq!(rig.saved("any")[1].modifier, Some(Modifier::Shift));
+    assert_eq!(rig.saved("kate")[0].modifier, Some(Modifier::Shift));
+}
+
+#[test]
+fn only_a_function_that_turns_can_have_a_key() {
+    let mut rig = Rig::new(KEYS);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click_id("for-pressing".into());
+    assert!(!rig.shows(KEY_ROW));
+    rig.click_id("for-turning".into());
+    assert!(rig.shows(KEY_ROW));
+    rig.click("Done");
+    assert!(rig.shows("Shift"), "nothing was changed");
+
+    rig.click_id("change-0".into());
+    rig.click_id("for-pressing".into());
+    let press = odial_settings::window::Slot::Press;
+    let command = odial_settings::window::ActionKind::Command;
+    rig.send(vec![Message::ActionKind(press, command)]);
+    rig.type_into("command-press", "mute");
+    rig.click("Done");
+    assert!(!rig.shows("Shift"));
+    // Its key is free now.
+    rig.click_id("change-1".into());
+    rig.click("Shift");
+    assert_eq!(rig.window.notice(), None);
+    rig.click("Done");
+    rig.click("Save");
+    let functions = rig.saved("kate");
+    assert_eq!(functions[0].press, Some(Action::Command("mute".into())));
+    assert_eq!((functions[0].modifier, functions[1].modifier), (None, Some(Modifier::Shift)));
+
+    // One that was chosen before the function became one for pressing.
+    rig.click("Add function");
+    rig.click("Own function");
+    rig.type_into("title", "Files");
+    rig.click("Alt");
+    rig.click_id("for-pressing".into());
+    rig.send(vec![Message::ActionKind(press, command)]);
+    rig.type_into("command-press", "files");
+    rig.click("Done");
+    rig.click("Save");
+    assert_eq!(rig.saved("kate")[3].modifier, None);
+}
+
+#[test]
+fn a_key_works_on_the_dial_before_it_is_saved() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click("Shift");
+    rig.click("Done");
+    let Draft { text, menu } = rig.window.draft().unwrap();
+    let config = Config::parse(&text.expect("something has changed")).unwrap();
+    let profile = config.profile(menu);
+    let index = profile.function_for(Modifier::Shift).expect("the key works");
+    assert_eq!(profile.quick[index].title, "Undo");
+    assert_eq!(rig.file().unwrap(), KATE);
+}
+
+#[test]
+fn a_key_that_was_only_chosen_is_not_lost() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click("Shift");
+    rig.click("All other apps");
+    assert!(rig.shows("Choose Done or Cancel first."));
+    rig.send(vec![Message::CloseRequested]);
+    assert!(rig.window.is_asking());
+    rig.click_id("ask-cancel".into());
+    rig.click("Cancel");
+    assert!(!rig.window.is_changed() && !rig.shows("Shift"));
+}
+
+#[test]
+fn a_key_of_a_later_version_stays_until_one_is_chosen() {
+    let file = KEYS.replace("\"shift\"", "\"hyper\"");
+    let mut rig = Rig::new(&file);
+    assert!(rig.shows("line 8: the modifier `hyper` is not known"));
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.click("None");
+    rig.type_into("title", "!");
+    rig.click("Done");
+    rig.click("Save");
+    let renamed = file.replace("\"Volume\"", "\"Volume!\"");
+    assert_eq!(rig.file().unwrap(), renamed);
+    rig.click_id("change-0".into());
+    rig.click("Alt");
+    rig.click("Done");
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), renamed.replace("\"hyper\"", "\"alt\""));
+    assert!(!rig.shows("line 8: the modifier `hyper` is not known"));
 }

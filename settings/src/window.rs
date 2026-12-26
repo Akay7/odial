@@ -14,7 +14,7 @@ use iced::widget::{
     opaque, pick_list, radio, row, rule, space, stack, text,
 };
 use iced::{Center, Element, Fill, Theme, padding, theme, window};
-use odial::config::{self, HIDE_AFTER, Size, Style};
+use odial::config::{self, HIDE_AFTER, Modifier, Size, Style};
 use odial::preview::{self, Current};
 
 use crate::applications::{Application, bare, recognise};
@@ -96,6 +96,8 @@ pub enum Message {
     Title(String),
     /// Whether the function is for pressing the centre and not for turning.
     ForPressing(bool),
+    /// The key that has to be held to use the function without opening it.
+    Modifier(Option<Modifier>),
     ActionKind(Slot, ActionKind),
     Command(Slot, String),
     Record(Slot),
@@ -594,6 +596,19 @@ impl Window {
             Message::Cancel => self.open(self.menu),
             Message::Save => return self.save(),
             Message::StartAtSignIn(on) => return Some(Effect::StartAtSignIn(on)),
+            Message::Modifier(key) => {
+                let Page::Edit(editor) = &mut self.page else { return None };
+                let other =
+                    key.and_then(|key| document.other_with_key(self.menu, editor.index, key));
+                self.notice = key.zip(other).map(|(key, (group, title))| {
+                    let place = group.map(|group| format!(" in the group {group}"));
+                    let place = place.unwrap_or_default();
+                    format!("{title}{place} already has the key {}.", key_name(key))
+                });
+                if self.notice.is_none() {
+                    editor.modifier = key;
+                }
+            }
             message if matches!(self.page, Page::Screen { .. }) => {
                 return self.change_screen(message);
             }
@@ -903,10 +918,14 @@ impl Window {
             };
             let up = (index > 0).then(|| Message::Move(index, index - 1));
             let down = (index < last).then(|| Message::Move(index, index + 1));
+            let key = function.modifier.map(|key| {
+                let key = hint(key_name(key), colours);
+                container(key).padding([1, 6]).style(move |_| colours.view())
+            });
+            // Below a title that leaves no room for it.
+            let title = row![text(function.title.clone())].push(key).spacing(8).align_y(Center);
             let description =
-                column![text(function.title.clone()), hint(describe(function), colours)]
-                    .spacing(2)
-                    .width(Fill);
+                column![title.wrap(), hint(describe(function), colours)].spacing(2).width(Fill);
             let mark = unsaved[index].then(|| hint("Not saved", colours));
             let entry = row![description].push(mark);
             let entry = entry.extend(
@@ -1299,6 +1318,14 @@ fn describe_style(style: Style) -> (&'static str, &'static str) {
     }
 }
 
+fn key_name(key: Modifier) -> &'static str {
+    match key {
+        Modifier::Shift => "Shift",
+        Modifier::Ctrl => "Ctrl",
+        Modifier::Alt => "Alt",
+    }
+}
+
 /// The programs that can be added.
 pub const SEARCH_LIST: &str = "programs";
 const SAVED: &str = "Saved.";
@@ -1473,6 +1500,7 @@ struct Editor {
     is_for_pressing: bool,
     /// One for each `Slot`.
     actions: [Draft; 3],
+    modifier: Option<Modifier>,
     recording: Option<(Slot, Recorder)>,
 }
 
@@ -1500,6 +1528,7 @@ impl Editor {
                 draft(&original.counterclockwise),
                 draft(&original.press),
             ],
+            modifier: original.modifier,
             original,
             recording: None,
         }
@@ -1577,6 +1606,7 @@ impl Editor {
             || of(&right.action) != self.original.clockwise
             || of(&left.action) != self.original.counterclockwise
             || of(&press.action) != self.original.press
+            || self.modifier != self.original.modifier
     }
 
     /// The function as it is now, or what is missing.
@@ -1591,7 +1621,9 @@ impl Editor {
                 |action: &Action| matches!(action, Action::Command(text) if text.trim().is_empty());
             action.filter(|action| !is_empty(action))
         };
-        let mut function = Function { title: title.to_owned(), ..self.original.clone() };
+        // The document leaves the key out if the function does not turn.
+        let mut function =
+            Function { title: title.to_owned(), modifier: self.modifier, ..self.original.clone() };
         if self.is_for_pressing {
             function.clockwise = None;
             function.counterclockwise = None;
@@ -1626,17 +1658,32 @@ impl Editor {
         for slot in slots {
             actions = actions.push(self.view_action(*slot, colours, is_behind));
         }
+        let key = (!self.is_for_pressing).then(|| self.view_key(colours));
         let name = if self.index.is_some() { "Change function" } else { "Own function" };
         column![
             heading(name, colours),
             title,
             row![when("Turning the ring", false), when("Pressing the centre", true)].spacing(24),
             actions,
-            space().height(4),
-            done_and_cancel(colours),
         ]
+        .push(key)
+        .push(space().height(4))
+        .push(done_and_cancel(colours))
         .spacing(16)
         .into()
+    }
+
+    fn view_key(&self, colours: Colours) -> Element<'_, Message> {
+        let keys = [None].into_iter().chain(Modifier::ALL.map(Some)).map(|key| {
+            option(key.map_or("None", key_name), key == self.modifier, colours)
+                .on_press(Message::Modifier(key))
+                .into()
+        });
+        let explanation = "Hold this key and turn the dial to use the function at once, whatever \
+                           the dial shows.";
+        column![text("With a key held"), row(keys).spacing(6), hint(explanation, colours)]
+            .spacing(6)
+            .into()
     }
 
     /// `is_behind` a dialog, nothing is open.
