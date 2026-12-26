@@ -15,7 +15,7 @@ How it works on Linux, and what has to take its place:
 | `Restart=on-failure` and its limits | `dist/*.service` |
 | Everything on stderr goes to the journal | `src/log.rs`, `eprintln!` in all three programs |
 
-Until `read-windows-touchpad` is merged, `odial` on Windows ends with "no ASUS touchpad found" before it reaches its loop. So its end of the pipe is tested here with simulated touches, as in `tests/daemon.rs`, and the real program only later.
+On a laptop with the touchpad, a running `odial` holds the pointer and presses keys. Tests must not do that, even if the code is broken. So odial's end of the pipe is tested with simulated touches, as in `tests/daemon.rs`. A test that starts the real program gives it a configuration that it refuses. If it needs a valid one, for `--check`, it takes odial's name first, so that anything more than checking ends there.
 
 ### Tried on the laptop (Windows 11, build 26300, ordinary user, 2026-12-26)
 
@@ -25,7 +25,10 @@ Until `read-windows-touchpad` is merged, `odial` on Windows ends with "no ASUS t
 | The same after the server is gone, while an old client still has its handle | Works, so a hanging client does not block a restart |
 | Connecting while no instance is free | Error 231, busy. Without a server: error 2. If the pipe does not allow us: error 5 |
 | Security descriptor `O:<me>D:P(A;;GA;;;<me>)` | Accepted. The client can read the owner with `GetSecurityInfo`. Another account as owner is refused (error 1307) |
+| A program with low integrity connects to such a pipe | Refused for writing, but allowed for reading alone. With `S:(ML;;NWNRNX;;;ME)` behind it, always refused |
 | Data written just before the client closes | Still arrives |
+| Writing to an error output that nobody reads | Waits for ever once about 4 KB are full. `odial --session` then answered nobody |
+| A program started without input and output, by one whose output goes into a pipe | It still inherits that pipe, and keeps it open |
 | Dropping a pipe of `tokio` while a write waits for the other end | It stays open until the other end reads or ends. `disconnect` ends it at once |
 | `try_write` right after connecting | `WouldBlock`, until the runtime has looked once |
 | Console program with `consoleAllocationPolicy` `detached` in its manifest, started by a program without a console | No console, no window, no handles for output |
@@ -49,7 +52,7 @@ The variable `ODIAL_PIPES` replaces the prefix `odial`. With it, tests start the
 
 **Creating.** `Listener::claim` uses `ServerOptions` with `first_pipe_instance(true)` and `reject_remote_clients(true)`, bytes in both directions, through `create_with_security_attributes_raw`:
 
-- The descriptor is `O:<SID>D:P(A;;GA;;;<SID>)`. The owner is set because objects of an elevated program otherwise belong to the group of administrators, and the check below would fail.
+- The descriptor is `O:<SID>D:P(A;;GA;;;<SID>)S:(ML;;NWNRNX;;;ME)`. The owner is set because objects of an elevated program otherwise belong to the group of administrators, and the check below would fail. The last part refuses programs of the same user that Windows trusts less, such as parts of a browser. They would learn nothing, but could keep any number of connections.
 - The handle is not inheritable. An application started from the dial would otherwise keep the name after odial has ended.
 - Error 5 becomes `io::ErrorKind::AddrInUse`, as from a Unix socket. The programs then end with status 2 and say that they are already running or that somebody else has taken their name.
 
@@ -117,7 +120,7 @@ pub async fn recall(names: &Names) -> io::Result<()>;
 pub async fn reload(names: &Names) -> io::Result<Reached>; // { odial: bool, display: bool }
 ```
 
-- `open` takes the name before the touchpad is started. Requests that come before `previews` wait for it, so that `--reload` and `--stop` right after the start are not lost.
+- `open` takes the name before the configuration is read and the touchpad is started. So a request to reload either finds nobody, and odial reads the new file anyway, or it is kept. This order is the same on Linux, after the group is given up. Requests that come before `previews` wait for it, so that `--reload` and `--stop` right after the start are not lost.
 - Each connection has a task of its own on odial's one thread. The rules of the preview stay in `preview`; this only calls them.
 - `send` only returns when the sender of the drafts is gone, so it has no error to tell. It tries again every 500 ms while odial does not run, because no message says that it has started. After each new connection it sends `open` and the latest draft. If the first try fails, it drops `opened`, so that the window does not wait.
 - Every answer has two seconds, as `CALL_TIMEOUT` today. A window that does not take what odial sends for two seconds loses its connection.
@@ -160,17 +163,19 @@ Both, and `--session`, only exist on Windows and exclude all other options (`exc
 
 `--stop` has to return only when the files can be replaced:
 
-1. Connect to all three pipes. Take each process with `GetNamedPipeServerProcessId` and `OpenProcess(PROCESS_SYNCHRONIZE)` while the connection is open, so that the number cannot mean another process. If nobody is there, say so and end with status 1.
+1. Connect to all three pipes at the same time. Take each process with `GetNamedPipeServerProcessId` and `OpenProcess(PROCESS_SYNCHRONIZE)` while the connection is open, so that the number cannot mean another process. If nobody is there, say so and end with status 1.
 2. Send `stop` to the session and wait for `done`; from then on it starts nothing. Then send it to odial and the display, which may run without a session.
 3. Wait for all processes, together at most ten seconds. Otherwise name those that are left and end with status 1.
+
+A program that hangs and takes no connection does not keep the others running. It counts as running until its pipe is gone. The same goes for one whose process cannot be opened, because an administrator has started it.
 
 An open settings window is not closed. The installer has to do that.
 
 ### 7. `odial --session`
 
-`odial::windows::supervisor` runs `odial.exe` and `odial-display.exe` from its own folder, with `DETACHED_PROCESS` and without input and output. It has no job object, so applications from the dial go on. `launch(odial)` starts `odial --session` in the same way and does not wait for it, for the settings window. It gets the path of `odial.exe`, which `beside("odial")` finds for a program in the same folder.
+`odial::windows::supervisor` runs `odial.exe` and `odial-display.exe` from its own folder, with `DETACHED_PROCESS` and without input and output. That folder is also where they start, so that they do not keep another one in use. Before, the session marks its own input and output as not to be inherited: Windows would pass them on all the same, and whoever reads the output of the session would wait for its programs, too. It has no job object, so applications from the dial go on. `launch(odial)` starts `odial --session` in the same way and does not wait for it, for the settings window. It gets the path of `odial.exe`, which `beside("odial")` finds for a program in the same folder.
 
-**One per user** by the pipe `odial-session`, which is also how a second start reaches the first. It sends `start`, and the first starts what had ended for good. If the first is just ending, it refuses, and the second takes its place; it tries that for two seconds.
+**One per user** by the pipe `odial-session`, which is also how a second start reaches the first. It sends `start`, and the first starts what had ended for good. If the first is just ending, it refuses, and the second takes its place. It tries that for seven seconds, because the first may need five to end its programs by force. If nobody answers although the name is taken, it belongs to another account: then it says that and ends with status 2.
 
 **Rules** in `restart`, pure and for both systems, so that its tests run everywhere:
 
@@ -217,6 +222,12 @@ Every running program has its own file in `files`' folder for state, `%LOCALAPPD
 
 - It opens the file for every message and looks at its length, because another instance may have changed files meanwhile. This takes 0.3 ms on the laptop, and there are few messages. If the message does not fit, it renames the file to the older one. If renaming fails, it empties the file. So the limit always holds, apart from two instances writing at the same moment.
 - A message that is longer than a file is cut.
+
+Nothing that logs may wait for an output. A terminal takes nothing while text is selected in it, and a program that has started odial may never read what it prints. If the thread of `odial` waited there, it could not release the pointer, and no mouse would move. So `odial::windows::queue::Queue` hands the lines to a thread:
+
+- The file and stderr have a thread each. If one of them is blocked, the other still gets everything.
+- 1 MiB can wait for each. Lines beyond that are left out, and their number is written in their place.
+- `log::start` returns a `Log` that `main` keeps. Its end waits until everything is written, but at most one second. So an error that ends the program is still seen. After a panic it waits as well, because some of them end the program at once.
 
 `log::start(program, hide_touches)` sets up `log::subscriber` with that file and stderr, so that a terminal shows the same. Colours are off on Windows. A panic is logged as well. `--check`, `--reload`, `--stop` and `--help` only print.
 

@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use anyhow::Context;
 use nix::unistd::getuid;
 
+/// The help for `--config`, in all programs.
+pub const CONFIG_HELP: &str = "Configuration file [default: ~/.config/odial/config.toml]";
+
 /// Has the configuration of the user.
 pub fn configuration() -> anyhow::Result<PathBuf> {
     user_directory("XDG_CONFIG_HOME", ".config")
