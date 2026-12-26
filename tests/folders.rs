@@ -21,6 +21,9 @@ fn the_folders_come_from_the_environment() {
     let (roaming, local) = (dir.path().join("Roaming"), dir.path().join("Local"));
     set("APPDATA", &roaming);
     set("LOCALAPPDATA", &local);
+    // For the last part, which must not make a folder in the real one.
+    set("TMP", dir.path());
+    set("TEMP", dir.path());
     assert_eq!(files::config_file().unwrap(), roaming.join("odial").join("config.toml"));
     assert_eq!(state().unwrap(), local.join("odial"));
     assert_eq!(files::display_place().unwrap(), local.join("odial").join("display-place"));
@@ -44,6 +47,6 @@ fn the_folders_come_from_the_environment() {
             assert!(error.contains(variable), "{error}");
         }
         let lock = files::settings_lock();
-        assert!(lock.is_absolute() && lock.parent().unwrap().is_dir(), "{}", lock.display());
+        assert!(lock.starts_with(dir.path()) && lock.parent().unwrap().is_dir(), "{lock:?}");
     }
 }

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use odial::config::{
-    Action, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
+    Action, Active, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
 };
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
@@ -542,4 +542,21 @@ fn groups_that_cannot_work_are_rejected() {
     let empty = "[[default.function]]\ntitle = \"Empty\"\nfunction = []\n";
     let error = Config::parse(empty).unwrap_err().to_string();
     assert!(error.contains("Empty"), "{error}");
+}
+
+// Where the user works
+
+#[test]
+fn the_settings_window_keeps_the_window_before() {
+    let window = |class: &str| Window { class: class.into(), ..Default::default() };
+    let start = Active::default();
+    let expected = Active { window: Window::default(), is_settings: true };
+    assert_eq!(start.after(None), expected, "nothing was active before");
+
+    let firefox = expected.after(Some(window("firefox")));
+    assert_eq!(firefox, Active { window: window("firefox"), is_settings: false });
+    let settings = firefox.after(None);
+    assert_eq!(settings, Active { window: window("firefox"), is_settings: true });
+    assert_eq!(settings.after(None), settings);
+    assert_eq!(settings.after(Some(window("gimp"))).window, window("gimp"));
 }

@@ -104,13 +104,11 @@ struct ActiveWindow(watch::Sender<Active>);
 #[interface(name = "org.odial.ActiveWindow", spawn = false)]
 impl ActiveWindow {
     fn update(&self, caption: String, pid: &str, class: String) {
-        // The user sets up the dial there, for the window that they came from.
         let is_settings = class == SETTINGS_WINDOW;
         let window =
             (!is_settings).then(|| Window { class, executable: executable(pid), title: caption });
         self.0.send_if_modified(|current| {
-            let window = window.unwrap_or_else(|| current.window.clone());
-            let new = Active { window, is_settings };
+            let new = current.after(window);
             let changed = *current != new;
             *current = new;
             changed

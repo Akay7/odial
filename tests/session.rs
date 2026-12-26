@@ -5,7 +5,7 @@
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use odial::daemon::Presence;
+use odial::daemon::{Presence, Standing};
 use odial::linux::session::{self, ActiveUser};
 use zbus::connection::Builder;
 use zbus::{Connection, Guid, interface};
@@ -58,6 +58,16 @@ async fn start(active: Option<&'static str>) -> (Connection, ActiveUser) {
     (server, ActiveUser::new(&client, ME).await.unwrap())
 }
 
+async fn is_here(user: &mut ActiveUser) -> bool {
+    match within(user.check()).await.unwrap() {
+        Standing::Here => true,
+        Standing::Away(reason) => {
+            assert_eq!(reason, "someone else is at the screen");
+            false
+        }
+    }
+}
+
 async fn within<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(10), future).await.expect("nothing happened")
 }
@@ -68,7 +78,7 @@ async fn only_the_own_user_at_the_screen_counts() {
         [(Some("a"), true), (Some("c"), false), (None, false), (Some("gone"), false)]
     {
         let (_server, mut user) = start(active).await;
-        assert_eq!(within(user.check()).await.unwrap(), expected, "{active:?}");
+        assert_eq!(is_here(&mut user).await, expected, "{active:?}");
     }
 }
 
@@ -83,7 +93,7 @@ async fn switching_users_is_announced_and_asked() {
         state.0 = session;
         drop(state);
         // True at once, even before it is announced.
-        assert_eq!(within(user.check()).await.unwrap(), expected, "{session:?}");
+        assert_eq!(is_here(&mut user).await, expected, "{session:?}");
         seat.get().await.active_session_changed(seat.signal_emitter()).await.unwrap();
         within(user.changed()).await.unwrap();
     }
@@ -94,7 +104,7 @@ async fn losing_the_login_manager_is_an_error() {
     for checked_before in [false, true] {
         let (server, mut user) = start(Some("a")).await;
         if checked_before {
-            assert!(within(user.check()).await.unwrap());
+            assert!(is_here(&mut user).await);
             // Nothing is on its way any more when the connection ends.
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

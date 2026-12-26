@@ -1385,3 +1385,118 @@ fn shutting_down_ends_a_press_and_an_icon_touch() {
     rig.dial.shut_down();
     assert_eq!(rig.wait(5.0), []);
 }
+
+// Someone else switches the dial, such as the driver of the touchpad
+
+#[test]
+fn the_dial_follows_a_switch_of_someone_else() {
+    let mut rig = Rig::off(ONE);
+    assert_eq!(rig.dial.follow(Some(false)), []);
+    assert_eq!(rig.dial.follow(Some(true)), [Effect::Switch(true)]);
+    assert_eq!(rig.dial.follow(Some(true)), [], "it is on already");
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 60.0), [1, 1]);
+    rig.up();
+    assert_eq!(rig.dial.follow(Some(false)), [Effect::Switch(false)]);
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 60.0), NO_SCROLL);
+}
+
+#[test]
+fn the_icon_does_nothing_while_someone_else_switches() {
+    for on in [false, true] {
+        let mut rig = Rig::off(ONE);
+        rig.dial.follow(Some(on));
+        assert_eq!(rig.down(ICON), []);
+        assert_eq!(rig.dial.deadline(), None);
+        assert_eq!(rig.wait(5.0), []);
+        assert_eq!(rig.up(), []);
+        assert_eq!(swipe(&mut rig, 1.0, 0.0, 0.3), []);
+        assert_eq!(rig.up(), []);
+    }
+}
+
+/// A swipe can end on the dial, which goes on meanwhile.
+#[test]
+fn the_swipe_that_someone_else_acts_on_does_not_use_the_dial() {
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(false));
+    rig.down(ICON);
+    rig.dial.follow(Some(true));
+    assert_eq!(rig.slide(at(0.0)), []);
+    assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL);
+    assert_eq!(rig.up(), []);
+}
+
+#[test]
+fn there_is_no_idle_time_while_someone_else_switches() {
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(true));
+    rig.down(at(0.0));
+    rig.up();
+    let effects = rig.wait(6000.0);
+    assert!(closes(&effects), "it still leaves the screen");
+    assert_eq!(switches(&effects), NOTHING);
+    assert_eq!(rig.dial.deadline(), None);
+}
+
+#[test]
+fn switching_off_from_elsewhere_ends_what_the_finger_does() {
+    let off = [Effect::HoldPointer(false), Effect::Switch(false)];
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(true));
+    rig.down(at(0.0));
+    rig.turn(0.0, 20.0);
+    assert_eq!(rig.dial.follow(Some(false)), off);
+    assert_eq!(rig.turn(20.0, 90.0), NO_SCROLL);
+    assert_eq!(rig.up(), []);
+
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(true));
+    rig.press();
+    rig.down(BUTTON);
+    let effects = rig.dial.follow(Some(false));
+    assert_eq!(effects[0], Effect::Feedback(Feedback::Press(false)));
+    assert_eq!(effects[1..], off);
+    assert_eq!(rig.up(), [], "the press does not count");
+
+    // On again with the finger still there, which has to touch the dial anew.
+    rig.dial.follow(Some(true));
+    rig.down(at(0.0));
+    rig.dial.follow(Some(false));
+    assert_eq!(rig.dial.follow(Some(true)), [Effect::Switch(true)]);
+    assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL);
+}
+
+#[test]
+fn a_touch_of_the_icon_does_not_outlive_the_own_gestures() {
+    for slides in [false, true] {
+        let mut rig = Rig::off(ONE);
+        rig.down(ICON);
+        if slides {
+            rig.slide(towards_centre(0.15, 0.0));
+        }
+        assert_eq!(rig.dial.follow(Some(false)), []);
+        assert_eq!(rig.slide(towards_centre(0.5, 0.0)), []);
+        assert_eq!(rig.wait(5.0), []);
+    }
+}
+
+#[test]
+fn the_own_gestures_and_the_idle_time_can_come_back() {
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(true));
+    assert_eq!(rig.dial.follow(None), [], "it stays as it is");
+    assert_eq!(switches(&rig.hold_icon()), [false]);
+    assert_eq!(switches(&swipe(&mut rig, 1.0, 0.0, 0.3)), [true]);
+    rig.up();
+    assert_eq!(switches(&rig.wait(120.0)), [false]);
+}
+
+#[test]
+fn after_shutting_down_the_dial_follows_anew() {
+    let mut rig = Rig::off(ONE);
+    rig.dial.follow(Some(true));
+    assert_eq!(rig.dial.shut_down(), [Effect::Switch(false)]);
+    assert_eq!(rig.dial.follow(Some(true)), [Effect::Switch(true)]);
+}

@@ -230,6 +230,15 @@ pub struct Active {
     pub is_settings: bool,
 }
 
+impl Active {
+    /// How it is when this window becomes active, or the settings window if there is none.
+    pub fn after(&self, window: Option<Window>) -> Self {
+        // The user sets up the dial there, for the window that they came from.
+        let is_settings = window.is_none();
+        Self { window: window.unwrap_or_else(|| self.window.clone()), is_settings }
+    }
+}
+
 /// Whose functions: an application of the configuration, by its place, or all others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {

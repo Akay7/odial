@@ -26,7 +26,7 @@ mod on_windows {
     use anyhow::Context;
     use clap::Parser;
     use odial::config::{Active, Config, Profile};
-    use odial::daemon::{Machine, Presence, Touches, operate};
+    use odial::daemon::{Inputs, Machine, Presence, Standing, Touches, operate};
     use odial::dial::{Dial, Effect};
     use odial::setup::{Setup, Sources};
     use odial::windows::devices::{Devices, Light};
@@ -224,8 +224,10 @@ mod on_windows {
         let (_sources, setups) = Sources::new(setup);
         let (_window, windows) = watch::channel(Active::default());
         println!("swipe from the corner icon to the centre; it ends after {time:?}");
-        operate(setups, dial, &mut touches, windows, &mut Always, &mut hardware, sleep(time))
-            .await?;
+        // Only the gestures of odial itself switch the dial here.
+        let (_switch, switch) = watch::channel(None);
+        let inputs = Inputs { setups, windows, switch };
+        operate(inputs, dial, &mut touches, &mut Always, &mut hardware, sleep(time)).await?;
         Ok(())
     }
 
@@ -237,8 +239,8 @@ mod on_windows {
             std::future::pending().await
         }
 
-        async fn check(&mut self) -> io::Result<bool> {
-            Ok(true)
+        async fn check(&mut self) -> io::Result<Standing> {
+            Ok(Standing::Here)
         }
     }
 

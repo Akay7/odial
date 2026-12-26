@@ -29,6 +29,8 @@ pub struct Desktop {
     pub windows: watch::Receiver<Active>,
     /// Holds the pointer while it is true. Drop all copies before `close`.
     pub pointer: Option<watch::Sender<bool>>,
+    /// For `Dial::follow`. No driver on Linux has a dial of its own.
+    pub switch: watch::Receiver<Option<bool>>,
     /// For `link`, which gets them over the same connection.
     pub(super) previews: watch::Receiver<Option<Preview>>,
     kde: Option<Kde>,
@@ -40,9 +42,10 @@ impl Desktop {
         touchpad: &Touchpad,
         setups: watch::Receiver<Arc<Setup>>,
     ) -> anyhow::Result<Self> {
+        let switch = watch::channel(None).1;
         match Kde::connect(&touchpad.event, setups).await {
             Ok((kde, Reports { windows, previews }, pointer)) => {
-                Ok(Self { windows, pointer: Some(pointer), previews, kde: Some(kde) })
+                Ok(Self { windows, pointer: Some(pointer), switch, previews, kde: Some(kde) })
             }
             Err(zbus::Error::NameTaken) => bail!(UserError::AlreadyRunning),
             Err(error) => {
@@ -50,7 +53,8 @@ impl Desktop {
                     "no KDE, so there are no functions per application, and the pointer moves while the dial turns: {error}"
                 );
                 let windows = watch::channel(Active::default()).1;
-                Ok(Self { windows, pointer: None, previews: watch::channel(None).1, kde: None })
+                let previews = watch::channel(None).1;
+                Ok(Self { windows, pointer: None, switch, previews, kde: None })
             }
         }
     }
