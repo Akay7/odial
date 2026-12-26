@@ -3,6 +3,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/program.rs"]
+mod program;
+
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -362,7 +365,7 @@ fn installed(home: &Home) -> std::path::PathBuf {
     let folder = home.dir.path().join("programs");
     fs::create_dir(&folder).unwrap();
     for name in ["odial.exe", "odial-display.exe"] {
-        fs::hard_link(env!("CARGO_BIN_EXE_odial"), folder.join(name)).unwrap();
+        program::put(env!("CARGO_BIN_EXE_odial"), &folder.join(name));
     }
     folder.join("odial.exe")
 }

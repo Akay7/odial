@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "../../tests/shared/program.rs"]
+mod program;
+
 use std::cell::RefCell;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
@@ -45,10 +48,7 @@ impl Place {
         let home = tempfile::tempdir().unwrap();
         let program = home.path().join("odial-settings.exe");
         let original = env!("CARGO_BIN_EXE_odial-settings");
-        // A link needs no space, but only works on the same drive.
-        if fs::hard_link(original, &program).is_err() {
-            fs::copy(original, &program).unwrap();
-        }
+        program::put(original, &program);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         // SAFETY: Windows gets the true size of what it reads, and the handle is new.

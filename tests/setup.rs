@@ -1,3 +1,6 @@
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -33,6 +36,7 @@ impl Write for Log {
 fn reload(sources: &mut Sources, load: impl FnOnce() -> anyhow::Result<Setup>) -> String {
     let log = Log::default();
     let writer = log.clone();
+    listener::keep_another();
     let subscriber =
         tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
     tracing::subscriber::with_default(subscriber, || sources.reload(load()));

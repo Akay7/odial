@@ -148,7 +148,8 @@ function Invoke-AsUser([string]$Line) {
     $output = Join-Path $shared 'output.txt'
     # In brackets, because the line can send its output elsewhere itself.
     $status = Wait-Status (Start-AsUser "($Line) > `"$output`" 2>&1") 60
-    "$status " + ([string](Get-Content -LiteralPath $output -Raw)).Trim()
+    # As a text, because Windows PowerShell has nothing at all for an empty file.
+    "$status " + "$(Get-Content -LiteralPath $output -Raw)".Trim()
 }
 
 function Start-Session {

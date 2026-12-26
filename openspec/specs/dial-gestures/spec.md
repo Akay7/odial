@@ -6,23 +6,8 @@ Defines how single-finger touches on the touchpad operate the dial, and what the
 
 ## Requirements
 
-### Requirement: Switching by the corner icon
-The system SHALL switch the dial on or off when a touch that started on the corner icon has stayed on it for the activation time. One touch SHALL switch at most once, and leaving the icon SHALL cancel it.
-
-#### Scenario: Hold
-- **WHEN** a finger rests on the icon for the activation time without any further touchpad event
-- **THEN** the dial switches on, and the same gesture later switches it off
-
-#### Scenario: Short touch or slide
-- **WHEN** the finger lifts early, leaves the icon other than by a swipe to the centre, or slides onto it from elsewhere
-- **THEN** nothing is switched
-
-#### Scenario: Kept on the icon
-- **WHEN** the finger stays on the icon long after the dial switched
-- **THEN** the dial does not switch again
-
 ### Requirement: Idle switch-off
-The system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
 
 #### Scenario: Idle
 - **WHEN** the idle timeout passes after the last finger lifted
@@ -123,7 +108,7 @@ Switching the dial off for any reason SHALL release the pointer if it is held, S
 - **THEN** the pointer is released and the dial switches off
 
 ### Requirement: Switching by a swipe
-Unless it is switched off in the configuration, the system SHALL switch the dial on or off when a touch that started on the corner icon covers a fifth of the way to the centre of the touchpad within one second, at no more than 30 degrees from that direction and at least 12 degrees below the horizontal. The rest of that touch SHALL do nothing.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial on or off when a touch that started on the corner icon covers a fifth of the way to the centre of the touchpad within one second, at no more than 30 degrees from that direction and at least 12 degrees below the horizontal. The rest of that touch SHALL do nothing. No other gesture SHALL switch the dial.
 
 #### Scenario: Swipe to the centre
 - **WHEN** a finger goes quickly from the icon to the centre of the touchpad
@@ -137,11 +122,15 @@ Unless it is switched off in the configuration, the system SHALL switch the dial
 - **WHEN** a finger leaves the icon along the top or the right edge, turns back early, takes longer than a second, is joined by another finger, or comes from elsewhere
 - **THEN** nothing is switched
 
+#### Scenario: Finger resting on the icon
+- **WHEN** a finger stays on the icon, however long, and lifts
+- **THEN** nothing is switched
+
 ### Requirement: Opening and closing the dial
-Switching on SHALL leave the dial closed. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins the touch that opened the dial, it SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
+Switching on SHALL leave the dial closed, unless a swipe has done it. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins one of these touches, the dial SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
 
 #### Scenario: Only switched on
-- **WHEN** the dial has been switched on and no finger has touched it yet
+- **WHEN** the dial is on because that of the touchpad driver was when odial started or the screen was unlocked, and no finger has touched it yet
 - **THEN** it is closed
 
 #### Scenario: Opened with the centre
@@ -266,3 +255,14 @@ While the dial is on, a touch that started on the centre button and has stayed o
 #### Scenario: Dial off
 - **WHEN** the dial is off and a finger holds the place of the centre
 - **THEN** nothing happens
+
+### Requirement: Appearing with the swipe
+A swipe that switches the dial on SHALL also open it, with nothing selected. A second finger that joins the rest of that touch SHALL NOT close it.
+
+#### Scenario: Switched on by a swipe
+- **WHEN** a swipe has switched the dial on
+- **THEN** the dial is open and shows its functions, and hides if nobody touches it for the configured time
+
+#### Scenario: Second finger
+- **WHEN** another finger touches while the finger of the swipe is still down
+- **THEN** the dial stays open

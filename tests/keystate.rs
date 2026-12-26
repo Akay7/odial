@@ -3,6 +3,9 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -437,6 +440,7 @@ impl Log {
             .with_max_level(tracing::Level::WARN)
             .with_writer(move || writer.clone())
             .finish();
+        listener::keep_another();
         tracing::subscriber::set_default(subscriber)
     }
 

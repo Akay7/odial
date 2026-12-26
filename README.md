@@ -238,7 +238,7 @@ Then reboot. That gives the devices their usual owners back and ends the odial o
 
 ## Windows
 
-**There is no release with the installer for Windows yet**, so the download below does not exist so far. [docs/releasing.md](docs/releasing.md#the-installer-for-windows) says how to build it. odial has not been tried with a finger on the dial there yet.
+**There is no release with the installer for Windows yet**, so the download below does not exist so far. [docs/releasing.md](docs/releasing.md#the-installer-for-windows) says how to build it. odial has only been tried on one ProArt PX13 so far, for a day, and [docs/windows-trials.md](docs/windows-trials.md) lists what is still to be tried.
 
 ### Install on Windows
 

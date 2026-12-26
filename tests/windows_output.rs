@@ -3,6 +3,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -551,6 +554,7 @@ impl Write for Log {
 fn logged(action: impl FnOnce()) -> String {
     let log = Log::default();
     let writer = log.clone();
+    listener::keep_another();
     let subscriber =
         tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).finish();
     tracing::subscriber::with_default(subscriber, action);
