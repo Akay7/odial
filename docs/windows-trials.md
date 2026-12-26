@@ -52,11 +52,13 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] Restart the computer and open the settings right after signing in, in dark mode. The window is there after about a second, without a white flash. The names of the apps may come a little later.
 - [ ] In Git Bash, type `ODIAL_TAKE_FOCUS=1 cargo test --workspace --test program --test settings_window` and touch nothing until it ends, after some seconds. No test fails.
 
-## Smaller changes (`switch-by-swipe`, `show-values-at-once`, `menu-for-edge`, `settings-by-holding-on-windows`)
+## Smaller changes (`switch-by-swipe`, `show-values-at-once`, `menu-for-edge`, `settings-by-holding-on-windows`, `add-modifier-keys`, `explain-modifier-keys`)
 
 - [ ] Turn each function of the menu for Edge in Edge: it scrolls, switches tabs, zooms, and changes the volume.
 - [ ] Hold the centre of the dial for a second while the settings are closed, behind another window, and minimised. They come to the front each time. While they are minimised, the dial leaves the screen after a few seconds.
 - [ ] Hold the centre in a program that has no menu, best one that is not in the Start menu, such as a game. The settings ask whether to add it, and its menu then works there.
+- [x] Give functions the keys Shift, Ctrl and Alt in the settings, hold each one and turn: the volume changes with each, and Ctrl undoes in the editor without typing a letter. The menu names the keys, an open function does not, and typing capital letters does not bring the dial to the screen.
+- [ ] In the settings of Windows, under Accessibility and Keyboard, switch on the keyboard shortcuts for Sticky keys and Filter keys, if they are off. Give Scroll the key Shift, press Shift five times and turn a little each time, and then hold the right Shift for ten seconds while you turn. If Windows asks whether to use Sticky keys or Filter keys, the README has to say so. Switch the shortcuts back afterwards.
 
 ## Installer (`install-on-windows`)
 

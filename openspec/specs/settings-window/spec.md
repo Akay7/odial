@@ -581,3 +581,41 @@ There SHALL be layouts for Firefox, Chrome and Chromium, Microsoft Edge, Thunder
 #### Scenario: Website as a program
 - **WHEN** the user adds a website that Microsoft Edge has installed as a program
 - **THEN** it has no layout
+
+### Requirement: Choosing the key of a function
+For each function that can be turned, the window SHALL offer to use it while Shift, Ctrl or Alt is held, or with no key. The list of functions SHALL show the key. A key that another function of the same menu has, also in a group, SHALL be refused with the name of that function. On Linux, the window SHALL say which version of KDE Plasma this needs.
+
+#### Scenario: Volume with Shift
+- **WHEN** the user chooses Shift for Volume and saves
+- **THEN** the file has `modifier = "shift"` for it, differs in nothing else, and the list shows Shift beside Volume
+
+#### Scenario: No key again
+- **WHEN** the user takes the key away and saves
+- **THEN** the file is as it was before
+
+#### Scenario: Key in use
+- **WHEN** Volume has the key Shift, and the user chooses Shift for Zoom in the same menu
+- **THEN** the window says that Volume has this key, and Zoom does not get it
+
+#### Scenario: Trying it
+- **WHEN** the user has chosen a key and not saved yet
+- **THEN** the key already works on the dial, as every other change in the window
+
+#### Scenario: Turning taken away
+- **WHEN** the user changes a function with a key so that it only has a press action
+- **THEN** its key goes, too
+
+### Requirement: Explaining the keys
+Below the keys of a function, the window SHALL say what holding the chosen key does, with the names of the key and the function, or, if none is chosen, what a key is for. Below a menu with functions that can be turned, but none with a key, also not in its groups, the window SHALL say that functions can have one and where it is chosen. Nothing above the tip SHALL move because of it.
+
+#### Scenario: Chosen key
+- **WHEN** the user chooses Shift for Volume
+- **THEN** the window says that holding Shift and turning uses Volume, and that letting Shift go brings back what was open, and on Linux which version of KDE Plasma this needs
+
+#### Scenario: Other title
+- **WHEN** the user then changes the title to Music
+- **THEN** the sentence names Music, and with an empty title it says "this function"
+
+#### Scenario: Menu without keys
+- **WHEN** the user opens a menu in which no function has a key
+- **THEN** there is a tip below its buttons, and it is gone as soon as a function has a key
