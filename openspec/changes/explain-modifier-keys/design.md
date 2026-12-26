@@ -4,7 +4,7 @@
 
 The dial on the screen gets messages that each describe the whole picture (`src/display.rs`, `display/src/message.rs`). It does not know the configuration of the functions. `Profile::quick` has the functions for the keys, its own and those of the default profile.
 
-The owner has seen sketches of the three pictures: the list in the centre, "or hold" below the title, and the key above the title while it is held. After trying them, the owner wanted the key always after the name, at the bottom while it is held, and the value in the middle of the dial.
+The owner has seen sketches of the three pictures: the list in the centre, "or hold" below the title, and the key above the title while it is held. After trying them, the owner wanted the key always after the name, at the bottom while it is held, and the value in the middle of the dial. That made the title and the value too high without a key, and the owner asked why the held key is shown at all, because whoever turns knows it already. So it is not shown any more.
 
 ## Decisions
 
@@ -13,7 +13,7 @@ The owner has seen sketches of the three pictures: the list in the centre, "or h
 New optional parts of the messages:
 
 - menu with nothing selected: `"keys": [["Shift", "Volume"], ["Ctrl", "Undo"]]`
-- menu with a selection, and an open function: `"key": "Shift"`
+- menu with a selection: `"key": "Shift"`
 
 They are left out if there is nothing to name. Displays of earlier versions skip what they do not know, and a display of this version takes a missing part as "none". The names are the same on both systems and come from one place, `Modifier::label`, which the settings window uses, too.
 
@@ -27,13 +27,15 @@ Not chosen: sending the keys of all functions with each menu. The display would 
 
 The words "Hold and turn" and "or hold" are smaller than titles and in the colour of the title, a little transparent if the contrast allows that: at least 4.5 to 1, as for all texts. A key is a rounded rectangle with its name, in the same colour, with a weak filling. Every style uses its own colours, `minimal` puts its label behind everything in the centre. In the compact size, "Hold and turn" is left out with three keys, because the list would become too small to read.
 
-The name always comes first. In the list, the keys are one below the other at the end of the lines, as in the menus of programs. While a key is held, it is as far below the value as the title is above it. The value is in the middle in every style, with and without a key: otherwise it would jump when a key is pressed. So the title of a function with a value is higher than before. This also changes `classic`, which looked as in version 0.3.0 until now.
+The name always comes first. In the list, the keys are one below the other at the end of the lines, as in the menus of programs. An open function looks as before there were keys, with the title and the value in the middle together. So `classic` still looks as in version 0.3.0.
+
+Not chosen: the held key in the centre, first above the title and then below the value. It says nothing new to somebody who holds it. It also needs room, so that the texts either are too high without a key, or move when one is pressed.
 
 What turned out differently while drawing it:
 
 - The list has the same size in all styles, also in those with larger texts, because longer titles need the room.
 - In `dusk` the words are not transparent and the keys hardly filled, because its colours have no contrast to spare. In `minimal` the words are not transparent either, because nobody knows what is behind them.
-- The label of `minimal` is a little closer to the texts at the sides if it is high, so that its round corners stay inside the centre. With a long title and a value that is not enough, so its corners get rounder there.
+- The label of `minimal` is a little closer to the texts at the sides if it is high, so that its round corners stay inside the centre.
 
 ### 4. The settings window
 

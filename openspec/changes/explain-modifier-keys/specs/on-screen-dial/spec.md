@@ -2,15 +2,15 @@
 
 ## ADDED Requirements
 
-### Requirement: Value in the middle
-The value of an open function SHALL be exactly in the middle of the dial, in every style and size, and the title above it. Nothing else in the centre SHALL move either of them.
+### Requirement: Texts in the middle
+The title and the value of an open function SHALL be in the middle of the dial together, in every style and size.
 
-#### Scenario: With and without a key
-- **WHEN** the volume is 42 %, once by the menu and once by a held key
-- **THEN** "42%" is in the middle of the dial both times
+#### Scenario: Volume
+- **WHEN** the volume is open and is 42 %
+- **THEN** there is about as much room above "Volume" as below "42%"
 
 ### Requirement: Keys in the centre
-The centre of a menu with nothing selected SHALL list the keys that the message names, each after the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key. While a held key uses a function, this key SHALL be below its title and value. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre and be readable in every style and size.
+The centre of a menu with nothing selected SHALL list the keys that the message names, each after the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key. An open function SHALL show no key, also while a held key uses it. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre and be readable in every style and size.
 
 #### Scenario: One key
 - **WHEN** the menu opens and only Volume has a key, Shift
@@ -34,7 +34,7 @@ The centre of a menu with nothing selected SHALL list the keys that the message 
 
 #### Scenario: Held
 - **WHEN** Shift is held and changes the volume to 42 %
-- **THEN** the centre shows, from the top to the bottom, Volume, 42% and the key Shift
+- **THEN** the centre shows Volume and 42%, exactly as if Volume was opened by the menu
 
 #### Scenario: No keys
 - **WHEN** a message names no key, such as one of an earlier version of odial

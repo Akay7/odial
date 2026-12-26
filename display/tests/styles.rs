@@ -32,7 +32,7 @@ fn menu(titles: &[&str], selected: Option<usize>) -> View {
 }
 
 fn function(title: &str, value: Option<&str>) -> View {
-    View::Function { title: title.into(), value: value.map(Into::into), unit: None, key: None }
+    View::Function { title: title.into(), value: value.map(Into::into), unit: None }
 }
 
 /// The angle and the part of the radius of a pixel.

@@ -8,11 +8,11 @@
 
 - The menu on the screen lists the keys in its centre while nothing is selected, where nothing was before: "Hold and turn", then for example Shift with Volume.
 - With a function selected that has a key, the centre says "or hold" and the key below its title.
-- While a held key is in use, it is at the bottom of the centre. The value moves to the middle of the dial, with the title above, also without a key.
+- An open function looks as before, also while its key is held: whoever holds the key knows it already.
 - The settings window says in one sentence what the chosen key does, with the names of the key and the function. A menu without any key has a short tip that functions can have one.
 - A desktop that does not tell which keys are held gets no such texts on the dial, because holding a key does nothing there.
 
-Still, no function has a key until the user chooses one, as the owner decided. Otherwise, a dial without keys looks as before. The texts have no setting.
+Still, no function has a key until the user chooses one, as the owner decided. A dial without keys looks as before. The texts have no setting.
 
 The Python driver has nothing like it.
 

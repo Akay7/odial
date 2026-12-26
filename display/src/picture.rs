@@ -24,10 +24,6 @@ const MIDDLE: f64 = SIZE / 2.0;
 const RADIUS: f64 = 110.0;
 const CENTRE_RADIUS: f64 = 70.0;
 const RING_MIDDLE: f64 = (RADIUS + CENTRE_RADIUS) / 2.0;
-/// The size of a title, and how far its middle is above that of a value, which is in the middle of
-/// the dial.
-const TITLE: f64 = 16.0;
-const TITLE_ABOVE: f64 = 30.0;
 /// How far the shadow of the centre reaches, and how much lower than the centre it is.
 const SHADOW: f64 = 17.0;
 const SHADOW_DROP: f64 = 3.0;
@@ -216,7 +212,7 @@ fn svg(
             }
             let title = selected.and_then(|index| slices.get(index)?.title.as_deref());
             let title = title.unwrap_or_default();
-            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.title, TITLE, 118.0);
+            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.title, 16.0, 118.0);
             match (selected, key) {
                 (None, _) if !keys.is_empty() => {
                     reach = Some(Keys::new(look).list(&mut text, keys, &text_width));
@@ -229,9 +225,9 @@ fn svg(
             track(&mut ring, look);
             centre = (look.pressed, look.pressed_rim);
             let title = title.as_deref().unwrap_or_default();
-            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.pressed_title, TITLE, 118.0);
+            labels.add(&mut text, title, (MIDDLE, MIDDLE), look.pressed_title, 16.0, 118.0);
         }
-        View::Function { title, value, unit, key } => {
+        View::Function { title, value, unit } => {
             track(&mut ring, look);
             let number = value.as_deref().and_then(|value| value.trim().parse::<f64>().ok());
             let number = number.filter(|number| number.is_finite());
@@ -245,15 +241,12 @@ fn svg(
                 edge(&mut ring, &path, look);
                 add(&mut ring, format_args!(r#"<path d="{path}" fill="{accent}"/>"#));
             }
-            let title_y = if value.is_some() { MIDDLE - TITLE_ABOVE } else { MIDDLE };
-            labels.add(&mut text, title, (MIDDLE, title_y), look.title, TITLE, 112.0);
-            if let Some(key) = key {
-                reach = Some(Keys::new(look).held(&mut text, key, value.is_some()));
-            }
+            let title_y = if value.is_some() { MIDDLE - 14.0 } else { MIDDLE };
+            labels.add(&mut text, title, (MIDDLE, title_y), look.title, 16.0, 112.0);
             if let Some(value) = value {
                 let unit = unit.as_deref().filter(|_| number.is_some()).unwrap_or_default();
                 let value = format!("{value}{unit}");
-                labels.add(&mut text, &value, (MIDDLE, MIDDLE), look.value, 24.0, 108.0);
+                labels.add(&mut text, &value, (MIDDLE, MIDDLE + 16.0), look.value, 24.0, 108.0);
             }
         }
     }
@@ -304,25 +297,21 @@ fn label(width: f64, has_value: bool, reach: Option<(f64, f64)>, scale: f64, fil
     const ROUND: f64 = 13.0;
 
     // Not from the height of the letters, or it would change from one name to the next.
-    let (above, below) = if has_value { (TITLE_ABOVE, 17.0) } else { (0.0, 14.5) };
-    let (mut top, mut bottom) = (MIDDLE - above - 14.5 * scale, MIDDLE + below * scale);
+    let (above, below) = if has_value { (14.0, 16.0 + 17.0 * scale) } else { (0.0, 14.5 * scale) };
+    let (mut top, mut bottom) = (MIDDLE - above - 14.5 * scale, MIDDLE + below);
+    let mut space = SPACE;
     if let Some((up, down)) = reach {
         top = top.min(MIDDLE - up - SPACE / 2.0);
         bottom = bottom.max(MIDDLE + down + SPACE / 2.0);
+        // It is high, so its round corners would not be in the centre any more.
+        let (inside, corner) = (CENTRE_RADIUS - ROUND, (MIDDLE - top).max(bottom - MIDDLE) - ROUND);
+        let half = ROUND + (inside * inside - corner * corner).max(0.0).sqrt();
+        space = (half - width / 2.0).clamp(SPACE / 2.0, SPACE);
     }
-    // If it is high, its round corners would not be in the centre any more. First it gets
-    // narrower, and then its corners rounder, until they touch the edge of the centre.
-    let high = (MIDDLE - top).max(bottom - MIDDLE);
-    let (inside, corner) = (CENTRE_RADIUS - ROUND, high - ROUND);
-    let half = ROUND + (inside * inside - corner * corner).max(0.0).sqrt();
-    let space = (half - width / 2.0).clamp(SPACE / 2.0, SPACE);
-    let wide = (width / 2.0 + space).min(CENTRE_RADIUS);
-    let free = 2.0 * (CENTRE_RADIUS - wide) * (CENTRE_RADIUS - high.min(CENTRE_RADIUS));
-    let round = (wide + high - CENTRE_RADIUS - free.sqrt()).max(ROUND);
     let (left, width, height) = (MIDDLE - width / 2.0 - space, width + 2.0 * space, bottom - top);
     let (colour, opacity) = (hex(fill.top), fill.opacity);
     format!(
-        r#"<rect x="{left:.2}" y="{top:.2}" width="{width:.2}" height="{height:.2}" rx="{round}" fill="{colour}" fill-opacity="{opacity}"/>"#
+        r#"<rect x="{left:.2}" y="{top:.2}" width="{width:.2}" height="{height:.2}" rx="{ROUND}" fill="{colour}" fill-opacity="{opacity}"/>"#
     )
 }
 
@@ -662,9 +651,8 @@ mod tests {
         })
     }
 
-    /// The numbers are from the version before the centre could name keys, except that a value is in
-    /// the middle since then. If the dial is meant to look different, take the new ones from the
-    /// message of this test.
+    /// The numbers are from the version before the centre could name keys. If the dial is meant to
+    /// look different, take the new ones from the message of this test.
     #[test]
     fn without_keys_the_dial_looks_as_before_there_were_any() {
         let sums = Style::ALL.map(|style| {
@@ -672,13 +660,13 @@ mod tests {
             Size::ALL.map(|size| sum(&look(size)))
         });
         let before = [
-            [0x7212_42f2_c9f8_63cb, 0x1f7f_bddb_1566_b883],
-            [0x63c3_2113_ad5a_164a, 0x941d_a4b8_435a_1093],
+            [0xb1bc_c0c2_bbc6_420d, 0x8ef3_b245_c621_5fd6],
+            [0x3ef4_7cd0_7fe8_f8bf, 0x9a80_01e5_e97d_ff92],
             // The colours of the desktop, by both names
-            [0x1c96_2c71_3507_9451, 0xd26f_beab_cb03_9d59],
-            [0x1c96_2c71_3507_9451, 0xd26f_beab_cb03_9d59],
-            [0x38d9_3cc5_1c1f_ac77, 0xe71b_7e30_4467_7c6d],
-            [0xc2c9_9a45_e001_8e0a, 0x3b67_364b_f4f4_2201],
+            [0xe06c_32a2_bcdd_a6ab, 0x4a85_4ac3_39ff_c6b4],
+            [0xe06c_32a2_bcdd_a6ab, 0x4a85_4ac3_39ff_c6b4],
+            [0x8a81_438e_4ce8_01af, 0xeca3_3072_b387_9f26],
+            [0x5f3f_97e8_201a_1775, 0x42f2_3696_b545_65c8],
         ];
         assert_eq!(sums, before, "{sums:#x?}");
     }

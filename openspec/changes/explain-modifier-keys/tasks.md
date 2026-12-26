@@ -13,6 +13,7 @@ Each group begins with tests that fail.
 - [x] 2.1 Tests for `display/src/message.rs`: with and without the new parts, and with ones that make no sense
 - [x] 2.2 Tests of the pictures for each scenario of `on-screen-dial` in this change, in all styles and both sizes: nothing outside the centre changes, the contrast, long titles, and no keys gives the same picture as before. Then `display/src/picture.rs`
 - [x] 2.3 Look at the pictures of all styles and both sizes, and let the example `pictures` draw them
+- [x] 2.4 After trying it, the owner did not want the held key on the dial: tests in `tests/display.rs` and `display/tests/message.rs` that an open function names none, one in `display/tests/keys.rs` that its title and value are in the middle together, and the pictures of `classic` and the sums in `src/picture.rs` from before there were keys. Then take it out of the message and the picture
 
 ## 3. Settings window
 
@@ -25,6 +26,6 @@ Each group begins with tests that fail.
 ## 5. Checks and review
 
 - [x] 5.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
-- [ ] 5.2 The same on Linux, and `tests/vm/run.sh`
-- [ ] 5.3 On the PX13 with Windows, with the owner: the three pictures on the dial, and the texts in the settings
+- [x] 5.2 The same on Linux, and `tests/vm/run.sh` *(GitHub run 51976003794)*
+- [ ] 5.3 On the PX13 with Windows, with the owner: the two pictures on the dial, and the texts in the settings
 - [x] 5.4 Independent review done and findings resolved

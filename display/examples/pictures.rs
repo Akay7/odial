@@ -95,31 +95,23 @@ fn views() -> [View; 4] {
     [
         View::Menu { slices: slices(), selected: None, keys: Vec::new(), key: None },
         View::Menu { slices: slices(), selected: Some(1), keys: Vec::new(), key: None },
-        View::Function {
-            title: "Volume".into(),
-            value: Some("40".into()),
-            unit: Some("%".into()),
-            key: None,
-        },
+        View::Function { title: "Volume".into(), value: Some("40".into()), unit: Some("%".into()) },
         View::Pressed { title: Some("Volume".into()) },
     ]
 }
 
-/// What the centre says about keys: before something is selected, with a selected function, and
-/// while the key is held.
-fn views_with_keys() -> [View; 3] {
+/// What the centre says about keys: before something is selected, and with a selected function.
+fn views_with_keys() -> [View; 2] {
     let slices = || vec![part(0), part(1), part(2), part(5)];
     let key = || Some("Shift".into());
-    let (value, unit) = (Some("42".into()), Some("%".into()));
     [
         menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo and redo")]),
         View::Menu { slices: slices(), selected: Some(1), keys: Vec::new(), key: key() },
-        View::Function { title: "Volume".into(), value, unit, key: key() },
     ]
 }
 
 /// The least and the most that the centre has to hold.
-fn views_with_little_room() -> [View; 6] {
+fn views_with_little_room() -> [View; 4] {
     const LONG: &str = "Switch to the tab beside the one that is open";
     let long = Slice { title: Some(LONG.into()), icon: part(6).icon };
     let slices = || vec![part(0), part(1), long.clone(), part(5)];
@@ -129,8 +121,6 @@ fn views_with_little_room() -> [View; 6] {
         menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo"), ("Alt", "Brightness")]),
         menu(slices(), &[("Shift", "Volume"), ("Ctrl", "Undo and redo"), ("Alt", LONG)]),
         View::Menu { slices: slices(), selected: Some(2), keys: Vec::new(), key: key() },
-        View::Function { title: LONG.into(), value: Some("100".into()), unit: None, key: key() },
-        View::Function { title: "Scroll".into(), value: None, unit: None, key: key() },
     ]
 }
 

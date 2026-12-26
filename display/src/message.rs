@@ -22,8 +22,6 @@ pub enum View {
         title: String,
         value: Option<String>,
         unit: Option<String>,
-        /// The one that is held to use it.
-        key: Option<String>,
     },
 }
 
@@ -101,7 +99,7 @@ pub fn parse(text: &[u8]) -> Option<Message> {
             View::Menu { slices, selected, keys, key }
         }
         Content::Pressed { title, .. } => View::Pressed { title },
-        Content::Function { title, value, unit } => View::Function { title, value, unit, key },
+        Content::Function { title, value, unit } => View::Function { title, value, unit },
     };
     Some(Message { view, other_active })
 }

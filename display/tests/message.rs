@@ -41,12 +41,11 @@ fn all_messages_of_odial_are_understood() {
                 title: "Volume".into(),
                 value: Some("40".into()),
                 unit: Some("%".into()),
-                key: None,
             },
         ),
         (
             r#"{"enabled":true,"title":"Scroll","value":null,"unit":null}"#,
-            View::Function { title: "Scroll".into(), value: None, unit: None, key: None },
+            View::Function { title: "Scroll".into(), value: None, unit: None },
         ),
     ] {
         assert_eq!(parse(text.as_bytes()), Some(expected), "{text}");
@@ -74,7 +73,7 @@ fn nonsense_is_not_understood() {
 #[test]
 fn additional_parts_do_not_matter() {
     let text = br#"{"enabled":true,"title":"a","value":null,"unit":null,"touches":7}"#;
-    let expected = View::Function { title: "a".into(), value: None, unit: None, key: None };
+    let expected = View::Function { title: "a".into(), value: None, unit: None };
     assert_eq!(parse(text), Some(expected));
 }
 
@@ -83,7 +82,7 @@ fn nothing_is_visible_while_the_picture_is_switched_off() {
     let on = Display::default();
     let off = Display { show: false, ..on };
     let menu = View::Menu { slices: Vec::new(), selected: None, keys: Vec::new(), key: None };
-    let function = View::Function { title: "Volume".into(), value: None, unit: None, key: None };
+    let function = View::Function { title: "Volume".into(), value: None, unit: None };
     for view in [menu, function, View::Pressed { title: None }] {
         assert!(view.is_visible(&on), "{view:?}");
         assert!(!view.is_visible(&off), "{view:?}");
@@ -117,19 +116,18 @@ fn menu(selected: Option<usize>, keys: &[(&str, &str)], key: Option<&str>) -> Op
     Some(View::Menu { slices: vec![slice("A", None)], selected, keys, key })
 }
 
-fn function(key: Option<&str>) -> Option<View> {
-    let key = key.map(Into::into);
-    Some(View::Function { title: "A".into(), value: None, unit: None, key })
+fn function() -> Option<View> {
+    Some(View::Function { title: "A".into(), value: None, unit: None })
 }
 
 #[test]
 fn a_message_can_name_keys() {
     let [shown, _] = with("null", r#","keys":[["Shift","Volume"],["Ctrl","Undo"]]"#);
     assert_eq!(shown, menu(None, &[("Shift", "Volume"), ("Ctrl", "Undo")], None));
-    let [selected, used] = with("0", r#","key":"Shift""#);
+    let [selected, open] = with("0", r#","key":"Shift""#);
     assert_eq!(selected, menu(Some(0), &[], Some("Shift")));
-    assert_eq!(used, function(Some("Shift")));
-    assert_eq!(with("null", ""), [menu(None, &[], None), function(None)], "an older odial");
+    assert_eq!(open, function(), "whoever has opened it does not need the key");
+    assert_eq!(with("null", ""), [menu(None, &[], None), function()], "an older odial");
 }
 
 /// Perhaps a later odial says more. The rest of the picture is worth more than the keys.
@@ -146,6 +144,6 @@ fn keys_that_make_no_sense_are_none() {
         r#","keys":[["Shift",null]]"#,
         r#","keys":{"Shift":"Volume"}"#,
     ] {
-        assert_eq!(with("null", part), [menu(None, &[], None), function(None)], "{part}");
+        assert_eq!(with("null", part), [menu(None, &[], None), function()], "{part}");
     }
 }

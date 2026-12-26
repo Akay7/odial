@@ -332,15 +332,13 @@ async fn the_menu_names_every_key_until_something_is_selected() {
 }
 
 #[tokio::test]
-async fn a_function_names_its_key_only_while_that_is_held() {
+async fn an_open_function_names_no_key() {
     let rig = Rig::new(true);
     rig.send(Update::KeysTold(true));
     rig.send(Update::Profile(profile(KEYS)));
     let index = profile(KEYS).function_for(Modifier::Shift).unwrap();
     rig.send(Update::Feedback(Feedback::Quick(index)));
-    let mut expected = function("Volume", None, None);
-    expected["key"] = json!("Shift");
-    assert_eq!(rig.shown().await, expected);
+    assert_eq!(rig.shown().await, function("Volume", None, None), "while Shift is held");
     rig.view(Some(2), Some(2));
     assert_eq!(rig.shown().await, function("Volume", None, None), "opened from the menu");
 }

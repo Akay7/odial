@@ -455,7 +455,7 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
         }
         .unwrap();
         let mut layers = Layers::new().unwrap();
-        let view = View::Function { title: "a".into(), value: None, unit: None, key: None };
+        let view = View::Function { title: "a".into(), value: None, unit: None };
         let look = Look::of(Style::Light, Size::Compact, || None);
         let picture = Painter::new().paint(&view, &look, 1.0);
         for active in [None, Some(settings), None] {
@@ -484,7 +484,7 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
 
 /// With a title, so that it is not only the same as another one.
 fn function() -> View {
-    View::Function { title: "a".into(), value: None, unit: None, key: None }
+    View::Function { title: "a".into(), value: None, unit: None }
 }
 
 /// The windows of the only dial on this desktop, if it is there.

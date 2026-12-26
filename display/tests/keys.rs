@@ -33,11 +33,6 @@ fn menu(selected: Option<usize>, keys: &[(&str, &str)], key: Option<&str>) -> Vi
     View::Menu { slices: vec![slice; 4], selected, keys, key: key.map(Into::into) }
 }
 
-fn function(value: Option<&str>, key: Option<&str>) -> View {
-    let value = value.map(Into::into);
-    View::Function { title: "Volume".into(), value, unit: None, key: key.map(Into::into) }
-}
-
 /// The places of the pixels in which two pictures differ, from the middle, where the dial is 236
 /// wide.
 fn differences(one: &Pixmap, other: &Pixmap) -> Vec<(f64, f64)> {
@@ -85,9 +80,7 @@ fn keys_stay_inside_the_centre() {
     ];
     let mut views: Vec<_> = lists.iter().map(|keys| (menu(None, keys, None), 0)).collect();
     views.push((menu(Some(1), &[], Some("Shift")), 1));
-    let value = Some("a value that is too long");
-    views.push((function(value, Some("Shift")), 2));
-    let without = [menu(None, &[], None), menu(Some(1), &[], None), function(value, None)];
+    let without = [menu(None, &[], None), menu(Some(1), &[], None)];
     let painter = Painter::new();
     for (name, look) in looks() {
         let paint = |view: &View| painter.paint(view, &look, 1.5);
@@ -146,29 +139,27 @@ fn a_key_does_not_move_the_title() {
         };
         let below = change(&menu(Some(1), &[], Some("Alt")), &menu(Some(1), &[], None));
         assert!(below.start > 12.0, "{name}: {below:?} below the title");
-        for (value, end) in [(None, 9.0), (Some("40"), 20.0)] {
-            let below = change(&function(value, Some("Alt")), &function(value, None));
-            assert!(below.start > end, "{name}: {below:?} below the last text");
-        }
     }
 }
 
 #[test]
-fn a_value_is_in_the_middle_of_the_dial() {
+fn title_and_value_are_in_the_middle_together() {
     let painter = Painter::new();
+    let view = |title: &str, value: &str| View::Function {
+        title: title.into(),
+        value: Some(value.into()),
+        unit: None,
+    };
     for (name, look) in looks() {
         let look = without_label(&look);
-        for key in [None, Some("Shift")] {
-            let paint = |value| painter.paint(&function(Some(value), key), &look, 2.0);
-            let places = differences(&paint("40"), &paint(""));
-            let (x, y): (Vec<f64>, Vec<f64>) =
-                places.into_iter().filter(|(x, y)| x.hypot(*y) < 60.0).unzip();
-            for places in [x, y] {
-                let part = &parts(places.into_iter(), 100.0)[0];
-                let off = (part.start + part.end) / 2.0;
-                assert!(off.abs() < 1.0, "{name} with {key:?}: {off} from the middle, {part:?}");
-            }
-        }
+        let [texts, nothing] =
+            [view("Volume", "40"), view("", "")].map(|view| painter.paint(&view, &look, 2.0));
+        let places = differences(&texts, &nothing);
+        let rows = places.into_iter().filter(|(x, y)| x.hypot(*y) < 60.0).map(|(_, y)| y);
+        let rows = &parts(rows, 100.0)[0];
+        // The title is smaller than the value, so they look right a little lower than measured.
+        let off = (rows.start + rows.end) / 2.0;
+        assert!((0.0..4.0).contains(&off), "{name}: {off} from the middle, {rows:?}");
     }
 }
 
@@ -221,8 +212,6 @@ fn keys_and_words_can_be_read() {
         let picture = paint(&menu(Some(1), &[], Some("HHH")));
         check("words below", &picture, -40.0..-4.0, 20.0..32.0);
         check("the key of a selection", &picture, 8.0..34.0, 21.0..30.0);
-        let picture = paint(&function(None, Some("HHH")));
-        check("the key that is held", &picture, -14.0..14.0, 21.0..30.0);
     }
 }
 

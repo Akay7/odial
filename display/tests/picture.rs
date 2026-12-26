@@ -41,12 +41,7 @@ fn menu(slices: &[(Option<&str>, Option<&str>)], selected: Option<usize>) -> Vie
 }
 
 fn function(title: &str, value: Option<&str>) -> View {
-    View::Function {
-        title: title.into(),
-        value: value.map(Into::into),
-        unit: Some("%".into()),
-        key: None,
-    }
+    View::Function { title: title.into(), value: value.map(Into::into), unit: Some("%".into()) }
 }
 
 const EMPTY: (Option<&str>, Option<&str>) = (None, None);
@@ -256,7 +251,6 @@ fn only_numbers_have_a_unit() {
             title: "Volume".into(),
             value: Some(value.into()),
             unit: unit.map(Into::into),
-            key: None,
         })
     };
     for text in ["muted", "inf", "NaN"] {

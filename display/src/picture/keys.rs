@@ -1,6 +1,6 @@
 //! The keys in the centre of the dial. They say how to use a function without opening it.
 
-use super::{CENTRE_RADIUS, Ink, Labels, MIDDLE, SIZE, TITLE_ABOVE, add, hex, shown};
+use super::{CENTRE_RADIUS, Ink, Labels, MIDDLE, SIZE, add, hex, shown};
 use crate::look::Look;
 
 // Sizes for a style with a `text_scale` of 1
@@ -21,7 +21,7 @@ const SPACE: f64 = 6.0;
 /// From one line of the list to the next, and from "Hold and turn" to the first one.
 const LINE: f64 = 22.0;
 const HEADING: f64 = 25.0;
-/// From the title of a function to the middle of its key below, if there is no value.
+/// From the title of a selected function to the middle of its key.
 const BELOW: f64 = 25.0;
 
 /// As much as this can be larger in a style with larger texts. More would reach the mark of `dusk`.
@@ -98,16 +98,6 @@ impl<'l> Keys<'l> {
         self.words(svg, "or hold", (MIDDLE - beside, MIDDLE + y), "end");
         self.key(svg, key, (MIDDLE + beside + KEY.0 * self.scale / 2.0, MIDDLE + y));
         (0.0, y + KEY.1 * self.scale / 2.0)
-    }
-
-    /// Below the title of a function that a held key uses, and below its value.
-    pub fn held(&self, svg: &mut String, key: &str, has_value: bool) -> (f64, f64) {
-        let half = KEY.1 * self.scale / 2.0;
-        // As far below the value as the title is above it.
-        let end_of_title = TITLE_ABOVE - super::TITLE * self.look.text_scale * 0.35;
-        let y = if has_value { end_of_title + half } else { BELOW * self.scale };
-        self.key(svg, key, (MIDDLE, MIDDLE + y));
-        (0.0, y + half)
     }
 
     /// Like on a keyboard, with its middle there.
@@ -310,33 +300,6 @@ mod tests {
     }
 
     #[test]
-    fn a_function_has_the_key_that_is_held_at_the_bottom() {
-        for value in ["", r#""value":"40","unit":"%","#] {
-            for (_, svg) in pictures(&format!(r#""title":"Volume",{value}"key":"Alt""#)) {
-                let mut texts = texts(&svg);
-                texts.sort_by(|one, other| one.y.total_cmp(&other.y));
-                let expected = if value.is_empty() {
-                    vec!["Volume", "Alt"]
-                } else {
-                    vec!["Volume", "40%", "Alt"]
-                };
-                assert_eq!(words(&texts), expected);
-                let [.., last, key] = &texts[..] else { unreachable!() };
-                let height: f64 =
-                    attribute(elements(&svg, "<rect").last().unwrap(), "height").parse().unwrap();
-                let free = key.y - height / 2.0 - (last.y + last.size * 0.35);
-                assert!((9.0..17.0).contains(&free), "{free} between {last:?} and {key:?}");
-                if let [title, value, _] = &texts[..] {
-                    let above = value.y - title.y - (value.size + title.size) * 0.35;
-                    assert!((above - free).abs() < 0.1, "{above} above and {free} below");
-                }
-                let corner = (KEY.0 / 2.0).hypot(key.y + height / 2.0 - MIDDLE);
-                assert!(corner < CENTRE_RADIUS - 6.0, "{corner}");
-            }
-        }
-    }
-
-    #[test]
     fn long_titles_are_shortened_and_the_keys_stay() {
         let (long, longer) = ("Move to the next window on this computer", "x".repeat(1000));
         let keys = format!(r#"[["Shift","{long}"],["Ctrl","Undo"],["Alt","{longer}"]]"#);
@@ -413,23 +376,18 @@ mod tests {
     fn a_label_behind_keys_has_its_round_corners_in_the_centre() {
         let mut widest = 0.0_f64;
         for letters in 1..30 {
-            let title = "x".repeat(letters);
-            let list = |count| {
+            for count in 1..=3 {
+                let title = "x".repeat(letters);
                 let keys = vec![format!(r#"["Alt","{title}"]"#); count].join(",");
-                menu(&format!("[{keys}]"))
-            };
-            let used =
-                |value| pictures(&format!(r#""title":"{title}",{value}"unit":"%","key":"Alt""#));
-            let value = r#""value":"40","#;
-            let no_key = pictures(&format!(r#""title":"{title}",{value}"unit":"%""#));
-            let all = [list(1), list(2), list(3), used(""), used(value), no_key];
-            for (_, svg) in all.into_iter().flatten() {
-                let is_label = |rect: &&str| !rect.split_once('>').unwrap().0.contains("stroke=");
-                let Some(label) = elements(&svg, "<rect").find(is_label) else { continue };
-                let [x, y, height, round] = ["x", "y", "height", "rx"]
-                    .map(|name| attribute(label, name).parse::<f64>().unwrap());
-                let (left, top, bottom) = (MIDDLE - x, MIDDLE - y, y + height - MIDDLE);
-                widest = widest.max((left - round).hypot(top.max(bottom) - round) + round);
+                for (_, svg) in menu(&format!("[{keys}]")) {
+                    let is_label = |rect: &&str| attribute(rect, "rx") == "13";
+                    let Some(label) = elements(&svg, "<rect").find(is_label) else { continue };
+                    let [x, y] = ["x", "y"].map(|name| {
+                        let start: f64 = attribute(label, name).parse().unwrap();
+                        MIDDLE - start - 13.0
+                    });
+                    widest = widest.max(x.hypot(y) + 13.0);
+                }
             }
         }
         assert!((60.0..CENTRE_RADIUS + 0.5).contains(&widest), "{widest}");

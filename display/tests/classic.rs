@@ -1,5 +1,5 @@
 //! The style `classic` is the picture that odial had before there were styles. The files in
-//! `classic/` are what version 0.3.0 made of these views, only that a value is in the middle now.
+//! `classic/` are what version 0.3.0 made of these views.
 
 use std::fs;
 use std::path::Path;
@@ -40,7 +40,6 @@ fn classic_is_exactly_the_picture_of_before() {
         title: "Volume".into(),
         value: value.map(Into::into),
         unit: Some("%".into()),
-        key: None,
     };
     let painter = Painter::new();
     let look = Look::of(Style::Classic, Size::Normal, || None);

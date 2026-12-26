@@ -205,13 +205,8 @@ impl Screen {
             let is_quick = function.value.as_deref().is_some_and(output::is_quick);
             self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
-            let mut message =
-                json!({"enabled": true, "title": title, "value": value, "unit": unit});
-            // Whoever has opened it does not need the key now.
-            if let Some(key) = self.quick.and_then(|_| self.key_of(function)) {
-                message["key"] = key.into();
-            }
-            return message;
+            // Its key is not named: whoever has opened it does not need that, or holds it already.
+            return json!({"enabled": true, "title": title, "value": value, "unit": unit});
         }
         let padded = |text: fn(&Function) -> Option<&String>| -> Vec<_> {
             let slices = functions.len().max(self.menu_slices);

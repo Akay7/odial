@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Keys of functions
-The message for a menu with nothing selected SHALL name each key that has a function, with its title, in the order Shift, Ctrl, Alt, also for functions in groups and in the menu for all other applications. For a selected function with a key, and for a function that a held key uses, the message SHALL name that key. While the desktop does not tell which keys are held, no message SHALL name a key.
+The message for a menu with nothing selected SHALL name each key that has a function, with its title, in the order Shift, Ctrl, Alt, also for functions in groups and in the menu for all other applications. For a selected function with a key, the message SHALL name that key. The message for an open function SHALL name none, also while a held key uses it. While the desktop does not tell which keys are held, no message SHALL name a key.
 
 #### Scenario: Menu opens
 - **WHEN** Undo has the key Ctrl, Volume the key Shift, and the menu opens with nothing selected
@@ -15,7 +15,7 @@ The message for a menu with nothing selected SHALL name each key that has a func
 
 #### Scenario: Held key
 - **WHEN** the user holds Shift and turns
-- **THEN** the message for Volume names Shift, and that for Volume opened from the menu names none
+- **THEN** the message for Volume names no key, like that for Volume opened from the menu
 
 #### Scenario: Older desktop
 - **WHEN** the desktop is a KDE Plasma older than 6.6, and Volume has the key Shift
