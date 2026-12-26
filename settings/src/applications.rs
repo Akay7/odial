@@ -3,23 +3,33 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
+use odial::config::fits;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Application {
     /// For people, in their language if the file has it.
     pub name: String,
     /// What its windows may report as their class. Depending on how the program was built, that
-    /// is `StartupWMClass` or the name of the file.
+    /// is `StartupWMClass` or the name of the file. After `=` it is the whole name, as in the
+    /// configuration, and otherwise perhaps only a part.
     pub classes: Vec<String>,
 }
 
+/// A class without the sign for a whole name.
+pub fn bare(class: &str) -> &str {
+    class.strip_prefix('=').unwrap_or(class)
+}
+
 impl Application {
-    /// The classes to save. odial looks for them inside of the class of a window, so "Blender"
-    /// is enough for "blender-5.1", and it also fits the next version.
+    /// The classes to save. odial looks for them inside of the class of a window, unless they are
+    /// whole names. So "Blender" is enough for "blender-5.1", and it also fits the next version.
     pub fn patterns(&self) -> Vec<String> {
         let mut patterns: Vec<String> = Vec::new();
         for class in &self.classes {
-            let covers =
-                |pattern: &str, class: &str| class.to_lowercase().contains(&pattern.to_lowercase());
+            let covers = |pattern: &str, class: &str| {
+                let is_no_stricter = !pattern.starts_with('=') || class.starts_with('=');
+                is_no_stricter && fits(&pattern.to_lowercase(), &bare(class).to_lowercase(), "")
+            };
             if !patterns.iter().any(|pattern| covers(pattern, class)) {
                 patterns.retain(|pattern| !covers(class, pattern));
                 patterns.push(class.clone());
@@ -99,7 +109,8 @@ pub fn recognise<'a>(
             application.classes.iter().map(move |class| (class, application))
         });
         let matching = matching
-            .filter(|(class, _)| !pattern.is_empty() && class.to_lowercase().contains(&pattern));
+            .filter(|(class, _)| fits(&pattern, &bare(class).to_lowercase(), ""))
+            .filter(|_| !pattern.is_empty());
         // The shortest is the closest, and an exact one is the shortest possible.
         let closest = matching.min_by_key(|(class, _)| class.chars().count());
         closest.map(|(_, application)| application)

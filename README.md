@@ -125,7 +125,7 @@ The window opens on the menu of the app that you used last. While you work in it
 
 The dial stays on the screen while the settings window is open. If that window is minimised or behind others, a click on the dial brings it back, with the menu of the app that you are in now (on KDE Plasma).
 
-There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
+There are such menus for Firefox, Chrome and Chromium, Microsoft Edge, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 
 On the tab **Dial on the screen** you choose after how many seconds an unused dial leaves the screen, or that it stays, one of two sizes, and one of five styles:
 
@@ -158,6 +158,8 @@ title = "Undo"
 clockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"] }
 counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
 ```
+
+`match` looks for the text everywhere in the class of the window and in the path of the program, so "code" is also found in "Encoder". After `=` it has to be the whole class or the whole name of the program's file: `match = ["=code"]`.
 
 Check the file and apply it:
 
@@ -311,7 +313,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
   Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle
   ```
 
-  Save a menu for the program in the settings, and then change its line `match` in the file to that name. For Git Bash it becomes `match = ["mintty"]`.
+  Save a menu for the program in the settings, and then change its line `match` in the file to that name after `=`. For Git Bash it becomes `match = ["=mintty"]`.
 
 - **Shortcuts that you cannot record:** Windows keeps many shortcuts with the Windows key for itself, and PrtScn. The settings then say so. Write such a shortcut into the file, where the Windows key is `KEY_LEFTMETA` and PrtScn is `KEY_SYSRQ`. This changes to another virtual desktop:
 

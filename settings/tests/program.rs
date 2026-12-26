@@ -18,8 +18,9 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, Owned};
 
@@ -75,6 +76,8 @@ impl Place {
             .args(arguments)
             .env("APPDATA", self.path())
             .env("LOCALAPPDATA", self.path())
+            .env("TMP", self.path())
+            .env("TEMP", self.path())
             .env("ODIAL_PIPES", self.path().file_name().unwrap())
             .env_remove("ODIAL_LOG")
             .stdin(Stdio::null())
@@ -190,14 +193,15 @@ fn there_is_one_window_for_the_usual_file() {
     let window = place.window(first);
 
     let second = place.start(&[]);
-    // It fails if Windows does not let it bring the other window to the front. That depends on
-    // what the user does at this moment.
-    let can_fail = |program| {
+    // Windows only lets a program do that if the user has just used it, or what has started it. So
+    // these tests have to be started by hand, and nothing else may be used meanwhile.
+    let raises = |program| {
         let status = place.end(program);
-        let reason = "does not bring the settings window to the front";
-        assert!(status.success() || place.log().contains(reason), "{status}: {}", place.log());
+        assert!(status.success(), "{status}: {}", place.log());
+        // SAFETY: always allowed.
+        assert_eq!(unsafe { GetForegroundWindow() }, window, "another window is in front");
     };
-    can_fail(second);
+    raises(second);
     assert_eq!((place.status(first), place.look(first)), (None, Some(window)));
 
     // SAFETY: always allowed.
@@ -205,13 +209,16 @@ fn there_is_one_window_for_the_usual_file() {
     // SAFETY: as above.
     let _ = unsafe { ShowWindowAsync(window, SW_MINIMIZE) };
     until("a minimised window", || is_minimised().then_some(()));
-    can_fail(place.start(&["--raise"]));
+    raises(place.start(&["--raise"]));
     assert!(!is_minimised(), "it is not raised");
 
-    // One for another file does not count.
+    // One for another file does not count, also while it is in front.
     let other = place.path().join("other.toml");
     let another = place.start(&["--config", other.to_str().unwrap()]);
-    close(place.window(another));
+    let other_window = place.window(another);
+    raises(place.start(&[]));
+    raises(place.start(&["--raise"]));
+    close(other_window);
     assert!(place.end(another).success());
     assert_eq!(place.status(first), None);
 
@@ -227,7 +234,7 @@ fn there_is_one_window_for_the_usual_file() {
         let ended = both.iter().position(|program| place.status(*program).is_some())?;
         Some((both[1 - ended], both[ended]))
     });
-    can_fail(ended);
+    assert!(place.end(ended).success(), "{}", place.log());
     close(place.window(open));
     assert!(place.end(open).success());
     assert!(!place.path().join("odial").join("config.toml").exists(), "nothing was saved");

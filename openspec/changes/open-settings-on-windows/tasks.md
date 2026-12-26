@@ -57,4 +57,13 @@ Implement after `show-dial-on-windows`. "On the laptop" means the PX13 with Wind
 ## 8. Checks and review
 
 - [ ] 8.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux (On Windows all three pass, and `clippy` for Linux. Open: the tests on Linux)
-- [ ] 8.2 Independent review by a subagent done and findings resolved
+- [ ] 8.2 Independent review by a subagent done and findings resolved (Done: the review, and its findings below. Open: 9.6)
+
+## 9. Findings of the review
+
+- [x] 9.1 Write failing tests with windows on a desktop that nobody sees: a click on the empty desktop, a dialog with its main window, and a window that opens behind the taskbar. Then change `order`; they pass
+- [x] 9.2 Write failing tests for `=name` in `match`, for odial, the names in the list, "Added", the ready-made menus and the Start menu. Then add `config::fits` and use it everywhere; they pass, and patterns without `=` work as before
+- [x] 9.3 Write failing tests for a window that closes while it is raised, a mutex of an administrator, and a window for another file in front of the usual one; then change `only` and `odial::windows::settings`; they pass
+- [x] 9.4 Write failing tests for the release of PrtScn, the notice about ASUS beside a mistake in the file, and the chosen style with a contrast theme while the dial is off; then change the window; they pass
+- [x] 9.5 Let the tests fail if the window does not ask again when it is used, or if the File Explorer is missing in the Start menu
+- [ ] 9.6 Let `there_is_one_window_for_the_usual_file` fail if a window is not raised, also with one for another file in front; it passes on the laptop with `ODIAL_TAKE_FOCUS` (Written. Open: running it, which takes the focus)

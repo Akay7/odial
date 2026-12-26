@@ -25,6 +25,10 @@ const PROGRAMS: &[(&[&str], &[&str])] = &[
             "Chromium-browser",
             "chromium_chromium",
             "org.chromium.Chromium",
+            "microsoft-edge",
+            "Microsoft-edge-beta",
+            "com.microsoft.Edge",
+            "msedge",
         ],
         &["Scroll", "Switch tab", "Zoom", "Volume"],
     ),
@@ -101,6 +105,10 @@ fn other_programs_have_no_layout() {
         // Websites that Chrome has installed as programs.
         "chrome-ejbcphenbnagpnbanlhagiidobkfiblk-Default",
         "com.google.Chrome.flextop.chrome-ejbcphenbnagpnbanlhagiidobkfiblk-Default",
+        // The same of Edge, on Linux and on Windows, and the parts of other programs that it shows.
+        "msedge-_ejbcphenbnagpnbanlhagiidobkfiblk-Default",
+        "MSEdge._crx_ejbcphenbnagpnbanlhagiidob",
+        "msedgewebview2",
         "",
     ] {
         assert_eq!(titles(class), [""; 0], "{class}");

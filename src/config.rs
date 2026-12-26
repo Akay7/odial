@@ -192,7 +192,7 @@ pub struct Layout {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct App {
-    /// Lowercase text to find in the window class or executable path.
+    /// What `fits` says about the window class and executable, in lower case.
     pub patterns: Vec<String>,
     /// Lowercase text to find in the window title.
     pub titles: Vec<String>,
@@ -393,7 +393,7 @@ impl Config {
         let executable = window.executable.to_lowercase();
         let title = window.title.to_lowercase();
         let place = self.apps.iter().position(|app| {
-            app.patterns.iter().any(|p| class.contains(p) || executable.contains(p))
+            app.patterns.iter().any(|pattern| fits(pattern, &class, &executable))
                 || app.titles.iter().any(|t| title.contains(t))
         });
         place.map_or(Menu::Others, Menu::App)
@@ -462,6 +462,20 @@ impl Layout {
     }
 }
 
+/// Whether a pattern from `match` fits a window. All three are in lower case. It is looked for
+/// everywhere, or it is a whole name after `=`: the class, the file of the program with or without
+/// `.exe`, or the application id, which is behind the name of the program on Windows.
+pub fn fits(pattern: &str, class: &str, executable: &str) -> bool {
+    let Some(name) = pattern.strip_prefix('=') else {
+        return class.contains(pattern) || executable.contains(pattern);
+    };
+    let name = name.trim_start();
+    let file = executable.rsplit(['/', '\\']).next().unwrap_or_default();
+    let program = file.strip_suffix(".exe").unwrap_or(file);
+    let id = class.strip_prefix(program).and_then(|rest| rest.strip_prefix(' '));
+    !name.is_empty() && ([class, file, program].contains(&name) || id == Some(name))
+}
+
 impl TryFrom<RawApp> for App {
     type Error = ConfigError;
 
@@ -470,7 +484,9 @@ impl TryFrom<RawApp> for App {
         if all.peek().is_none() {
             return invalid("an [[app]] entry needs `match` or `title`");
         }
-        if all.any(|pattern| pattern.trim().is_empty()) {
+        // In a title, the sign for a whole name has no meaning.
+        let is_nothing = |pattern: &String| pattern.trim() == "=";
+        if all.any(|pattern| pattern.trim().is_empty()) || raw.patterns.iter().any(is_nothing) {
             return invalid(
                 "an [[app]] entry has an empty `match` or `title`, which would match every window",
             );

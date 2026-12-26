@@ -71,6 +71,7 @@ unit = "%"
 
 # Example for one application. `match` looks in the window class and the executable path,
 # `title` looks in the window title. Case does not matter; the first matching entry wins.
+# "=code" only matches if it is the whole class or the whole name of the program's file.
 #
 # [[app]]
 # match = ["code", "kate"]

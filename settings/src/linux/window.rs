@@ -30,7 +30,7 @@ pub fn events() -> Subscription<Message> {
 }
 
 /// Does what belongs to one of these events.
-pub fn follow(_message: &Message) -> Task<Message> {
+pub fn follow(_message: &Message, _is_usual: bool) -> Task<Message> {
     Task::none()
 }
 

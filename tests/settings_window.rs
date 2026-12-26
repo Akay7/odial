@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use odial::windows::settings::{active_of, find_of, is_active, raise};
+use odial::windows::settings::{active_of, find_of, find_usual_of, is_active, mark, raise};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, IsIconic,
@@ -108,6 +108,17 @@ fn the_window_of_a_program_is_found_and_raised() {
     assert_eq!(find_of(&format!("{program}x")), None);
     assert_eq!(find_of(""), None);
     assert_eq!(active_of(&program), None, "it is only shown");
+
+    // One for another file is in front.
+    let other = TestWindow::new(None, WINDOW_EX_STYLE(0));
+    other.show(SW_SHOWNOACTIVATE);
+    assert_eq!((find_of(&program), find_usual_of(&program)), (Some(other.0), None));
+    mark(window.0);
+    assert_eq!((find_of(&program), find_usual_of(&program)), (Some(window.0), Some(window.0)));
+    window.show(SW_HIDE);
+    assert_eq!((find_of(&program), find_usual_of(&program)), (Some(other.0), None));
+    drop(other);
+    window.show(SW_SHOWNOACTIVATE);
 
     let owned = TestWindow::new(Some(window.0), WINDOW_EX_STYLE(0));
     owned.show(SW_SHOWNOACTIVATE);
