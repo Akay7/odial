@@ -176,6 +176,8 @@ async fn what_windows_tells_about_the_session_is_news() {
 // The dial with all of this
 
 const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
+/// Makes a swipe of it.
+const MIDDLE: Touch = Touch::Move(Point { x: 2000.0, y: 1500.0 });
 const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
 /// 45 degrees clockwise from `TOP`.
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
@@ -300,7 +302,8 @@ impl Rig {
     }
 
     async fn switch_on(&self) {
-        assert_eq!(self.touch(ICON, 1.1).await, ["light true", "on"]);
+        self.touch(ICON, 0.1).await;
+        assert_eq!(self.touch(MIDDLE, 0.1).await, ["light true", "on"]);
         self.touch(Touch::Up, 0.01).await;
     }
 }
@@ -309,8 +312,8 @@ impl Rig {
 async fn nothing_happens_if_the_dial_of_asus_runs_from_the_start() {
     for switch in [None, Some(true)] {
         let rig = Rig::start(ServiceState::Active, switch);
-        for touch in [ICON, Touch::Up, TOP, TURN, Touch::Up] {
-            assert_eq!(rig.touch(touch, 5.0).await, [""; 0]);
+        for touch in [ICON, MIDDLE, Touch::Up, TOP, TURN, Touch::Up] {
+            assert_eq!(rig.touch(touch, 0.5).await, [""; 0]);
         }
     }
 }

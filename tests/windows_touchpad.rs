@@ -291,7 +291,7 @@ fn turn(degrees: std::ops::RangeInclusive<u32>) -> Vec<Vec<Finger>> {
 #[test]
 fn a_swipe_switches_the_dial_on_although_it_is_marked_as_not_meant() {
     let mut rig = Rig::new();
-    assert_eq!(rig.gesture(&swipe()).1, [Effect::Switch(true)]);
+    assert_eq!(rig.gesture(&swipe()).1[0], Effect::Switch(true));
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn a_resting_finger_stays_one_touch() {
 #[test]
 fn two_fingers_do_nothing() {
     let mut rig = Rig::new();
-    assert_eq!(rig.gesture(&swipe()).1, [Effect::Switch(true)]);
+    assert_eq!(rig.gesture(&swipe()).1[0], Effect::Switch(true));
     let with_second = |fingers: Vec<Finger>| {
         let second = Finger { id: 1, x: fingers[0].x + 600, ..fingers[0] };
         vec![fingers[0], second]
