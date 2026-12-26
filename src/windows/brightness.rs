@@ -2,10 +2,11 @@
 //! so odial changes it with WMI.
 
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{io, iter, thread};
 
-use tracing::{debug, warn};
+use tracing::{debug, trace, warn};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
     RPC_C_IMP_LEVEL_IMPERSONATE,
@@ -34,33 +35,39 @@ pub trait Screen {
     fn set_brightness(&mut self, percent: u8) -> io::Result<()>;
 }
 
-/// Carries out the steps of the dial.
+/// Carries out the steps of the dial. It has what was set last, and when. During a rotation that
+/// counts more than what the screen says: Windows then also tells older values in between.
 #[derive(Debug, Default)]
-pub struct Level {
-    /// What was set last, and when. During a rotation it counts more than what the screen says,
-    /// which can lag behind.
-    last: Option<(u8, Instant)>,
-}
+pub struct Level(Mutex<Option<(u8, Instant)>>);
+
+/// The one of the built-in screen, for all threads.
+static BUILT_IN: Level = Level(Mutex::new(None));
 
 impl Level {
+    /// What was set, unless somebody else may have changed it since.
+    pub fn latest(&self, now: Instant) -> Option<u8> {
+        let (percent, time) = (*self.state())?;
+        (now.saturating_duration_since(time) < PAUSE).then_some(percent)
+    }
+
+    fn state(&self) -> MutexGuard<'_, Option<(u8, Instant)>> {
+        self.0.lock().expect("nothing panics with it")
+    }
+
     /// Carries out steps that have come until now, as one change.
-    pub fn change(
-        &mut self,
-        steps: &[i32],
-        now: Instant,
-        screen: &mut impl Screen,
-    ) -> io::Result<()> {
-        // Not kept if something fails.
-        let current = match self.last.take() {
-            Some((percent, time)) if now.duration_since(time) < PAUSE => percent,
-            _ => screen.brightness()?,
+    pub fn change(&self, steps: &[i32], now: Instant, screen: &mut impl Screen) -> io::Result<()> {
+        let current = match self.latest(now) {
+            Some(percent) => percent,
+            None => screen.brightness()?,
         };
         let after = |percent: i32, step: &i32| (percent + step * STEP).clamp(0, 100);
         let percent = steps.iter().fold(current.into(), after) as u8;
+        // Before the screen has it, which takes longer.
+        *self.state() = Some((percent, now));
         if percent != current {
-            screen.set_brightness(percent)?;
+            trace!("brightness {percent}");
+            screen.set_brightness(percent).inspect_err(|_| *self.state() = None)?;
         }
-        self.last = Some((percent, now));
         Ok(())
     }
 }
@@ -68,8 +75,11 @@ impl Level {
 /// Carries out all steps until nobody can send more. All that wait are one change.
 ///
 /// After a failure, the next steps connect again. The log has each reason once.
-pub fn follow<S: Screen>(steps: Receiver<i32>, mut connect: impl FnMut() -> io::Result<S>) {
-    let mut level = Level::default();
+pub fn follow<S: Screen>(
+    level: &Level,
+    steps: Receiver<i32>,
+    mut connect: impl FnMut() -> io::Result<S>,
+) {
     let mut screen = None;
     let mut problem = String::new();
     while let Ok(first) = steps.recv() {
@@ -107,7 +117,7 @@ impl Brightness {
     pub fn step(&mut self, steps: i32) {
         let sender = self.steps.get_or_insert_with(|| {
             let (sender, receiver) = mpsc::channel();
-            let run = || follow(receiver, Panel::connect);
+            let run = || follow(&BUILT_IN, receiver, Panel::connect);
             if let Err(error) = thread::Builder::new().name("brightness".into()).spawn(run) {
                 warn!("cannot change the brightness: {error}");
             }
@@ -116,6 +126,14 @@ impl Brightness {
         if sender.send(steps).is_err() {
             debug!("nobody changes the brightness");
         }
+    }
+}
+
+/// Of the built-in screen, in percent: what odial has just set, or else what Windows says.
+pub fn current() -> io::Result<u8> {
+    match BUILT_IN.latest(Instant::now()) {
+        Some(percent) => Ok(percent),
+        None => Panel::connect()?.brightness(),
     }
 }
 

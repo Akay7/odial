@@ -111,7 +111,7 @@ fn steps_that_wait_are_one_change() {
 /// The screen may still be on its way.
 #[test]
 fn it_goes_on_from_its_own_value_during_a_rotation() {
-    let (mut screen, mut level, start) = (Simulated::at(50), Level::default(), Instant::now());
+    let (mut screen, level, start) = (Simulated::at(50), Level::default(), Instant::now());
     for (step, expected) in [52, 54, 56].into_iter().enumerate() {
         let now = start + Duration::from_millis(900) * step as u32;
         level.change(&[1], now, &mut screen).unwrap();
@@ -122,7 +122,7 @@ fn it_goes_on_from_its_own_value_during_a_rotation() {
 
 #[test]
 fn after_a_pause_it_asks_again() {
-    let (mut screen, mut level, start) = (Simulated::at(50), Level::default(), Instant::now());
+    let (mut screen, level, start) = (Simulated::at(50), Level::default(), Instant::now());
     level.change(&[1], start, &mut screen).unwrap();
     // By the user, for example
     screen.0.lock().unwrap().percent = 20;
@@ -132,13 +132,49 @@ fn after_a_pause_it_asks_again() {
 
 #[test]
 fn after_a_failure_it_asks_again() {
-    let (mut screen, mut level, now) = (Simulated::at(50), Level::default(), Instant::now());
+    let (mut screen, level, now) = (Simulated::at(50), Level::default(), Instant::now());
     level.change(&[1], now, &mut screen).unwrap();
     screen.0.lock().unwrap().failures = 1;
     assert!(level.change(&[1], now, &mut screen).is_err());
     screen.0.lock().unwrap().percent = 52;
     level.change(&[1], now, &mut screen).unwrap();
     assert_eq!(screen.sets(), [52, 54]);
+}
+
+/// Windows tells older values in between, so the dial would jump back while it turns.
+#[test]
+fn a_value_that_was_just_set_is_known_without_asking() {
+    let (mut screen, level, start) = (Simulated::at(50), Level::default(), Instant::now());
+    assert_eq!(level.latest(start), None);
+    level.change(&[1], start, &mut screen).unwrap();
+    assert_eq!(level.latest(start), Some(52));
+    assert_eq!(level.latest(start + Duration::from_millis(999)), Some(52));
+    assert_eq!(level.latest(start + Duration::from_secs(1)), None, "by then it may be another");
+    // At the end of the scale there is nothing to set, but the value is known.
+    let later = start + Duration::from_secs(9);
+    screen.0.lock().unwrap().percent = 100;
+    level.change(&[1], later, &mut screen).unwrap();
+    assert_eq!(level.latest(later), Some(100));
+    screen.0.lock().unwrap().failures = 1;
+    level.change(&[-1], later, &mut screen).unwrap_err();
+    assert_eq!(level.latest(later), None, "nobody knows whether it was set");
+}
+
+/// The screen takes its time, and the dial does not wait for that.
+#[test]
+fn the_value_is_known_before_the_screen_has_it() {
+    let level = Arc::new(Level::default());
+    let mut screen = Simulated::at(50);
+    screen.0.lock().unwrap().delay = Duration::from_millis(500);
+    let (known, start) = (level.clone(), Instant::now());
+    let changing = thread::spawn(move || level.change(&[1], start, &mut screen).unwrap());
+    while known.latest(start).is_none() {
+        assert!(start.elapsed() < Duration::from_secs(5), "it is never known");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(known.latest(start), Some(52));
+    assert!(!changing.is_finished(), "only after the screen");
+    changing.join().unwrap();
 }
 
 #[test]
@@ -153,7 +189,7 @@ fn many_quick_steps_end_at_the_right_value_without_waiting_for_the_screen() {
             thread::sleep(Duration::from_millis(3));
         }
     });
-    run(move || follow(steps, move || Ok(connected.clone())));
+    run(move || follow(&Level::default(), steps, move || Ok(connected.clone())));
     let sets = screen.sets();
     assert_eq!(sets.last(), Some(&30));
     assert!(sets.len() < 10, "{sets:?}");
@@ -190,7 +226,9 @@ fn without_a_screen_the_log_says_why_once_and_it_is_tried_again() {
         sender.as_ref().unwrap().send(1).unwrap();
         Err(io::Error::other("no such screen"))
     };
-    run(move || tracing::subscriber::with_default(subscriber, || follow(steps, connect)));
+    run(move || {
+        tracing::subscriber::with_default(subscriber, || follow(&Level::default(), steps, connect))
+    });
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     assert_eq!(log.matches("no such screen").count(), 1, "{log}");
     assert_eq!(screen.sets(), [52]);

@@ -7,7 +7,7 @@ use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 
-use super::brightness::{Panel, Screen, explain};
+use super::brightness::{self, explain};
 use super::com::Com;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -31,7 +31,7 @@ impl Quantity {
     pub fn read(self) -> io::Result<u8> {
         match self {
             Self::Volume => volume(),
-            Self::Brightness => brightness().map_err(explain),
+            Self::Brightness => brightness::current().map_err(explain),
         }
     }
 }
@@ -45,8 +45,4 @@ fn volume() -> io::Result<u8> {
         output.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?.GetMasterVolumeLevelScalar()?
     };
     Ok((part * 100.0).round() as u8)
-}
-
-fn brightness() -> io::Result<u8> {
-    Panel::connect()?.brightness()
 }
