@@ -45,6 +45,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | done |
 | 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | done |
 | 46 | Holding the centre on Windows (`settings-by-holding-on-windows`) | Holding the centre brings the settings to the front also on Windows, the dial leaves the screen while they are minimised, and the app in use can be added | done |
+| 49 | Pausing at the lock picture (`pause-at-lock-picture`) | On Windows, the dial also does nothing while the lock picture is shown after sleeping, even if Windows does not count that as locked | in progress |
 
 ## Windows 11 on the ProArt PX13
 
