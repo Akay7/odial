@@ -14,8 +14,10 @@ use odial::setup::Setup;
 use odial::touch::{Point, Touch};
 use odial::windows::asus::{self, ServiceState};
 use odial::windows::presence::{Facts, NOBODY, Station, Watcher, why_away};
+use odial::windows::{events, session};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, timeout};
+use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_WTSSESSION_CHANGE};
 
 const LOCKED: &str = "the screen is locked";
 const COVERED: &str = "Windows covers the desktop";
@@ -119,12 +121,18 @@ async fn without_news_it_is_time_to_ask_after_two_seconds() {
     }
 }
 
+/// odial goes on, because it asks again.
 #[tokio::test(start_paused = true)]
-async fn a_computer_that_does_not_answer_is_an_error() {
+async fn a_computer_that_does_not_answer_counts_as_away() {
     let (computer, _news, mut watcher) = pretend();
     computer.0.lock().unwrap().facts = None;
-    let error = watcher.check().await.unwrap_err().to_string();
-    assert!(error.contains("who is at the screen") && error.contains("no answer"), "{error}");
+    let unknown = away("cannot tell who is at the screen (no answer)");
+    // The log has it only once.
+    for _ in 0..2 {
+        assert_eq!(watcher.check().await.unwrap(), unknown);
+    }
+    computer.0.lock().unwrap().facts = Some(at_the_screen());
+    assert_eq!(watcher.check().await.unwrap(), Standing::Here);
 }
 
 /// So locking the screen does not add lines to the log while the dial of ASUS runs.
@@ -144,8 +152,25 @@ async fn the_dial_of_asus_is_asked_about_first() {
 /// Wherever the tests run. Only that there is an answer counts.
 #[tokio::test]
 async fn windows_itself_can_be_asked() {
+    let mut computer = session::Computer::new(Arc::new(Notify::new())).unwrap();
+    computer.dial_of_asus().unwrap();
+    computer.facts().unwrap();
     let mut watcher = odial::windows::presence::connect().await.unwrap();
     watcher.check().await.unwrap();
+}
+
+/// Sent here as Windows does it when the screen is locked or covered.
+#[tokio::test]
+async fn what_windows_tells_about_the_session_is_news() {
+    let news = Arc::new(Notify::new());
+    let thread = session::follow(news.clone()).unwrap();
+    for message in [WM_WTSSESSION_CHANGE, events::NEWS, WM_WTSSESSION_CHANGE] {
+        thread.post(message, 0, 0).unwrap();
+        timeout(Duration::from_secs(5), news.notified()).await.expect("no news");
+    }
+    // Anything else is none.
+    thread.post(WM_APP, 0, 0).unwrap();
+    timeout(Duration::from_millis(200), news.notified()).await.unwrap_err();
 }
 
 // The dial with all of this
