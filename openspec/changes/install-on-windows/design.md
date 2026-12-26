@@ -98,7 +98,7 @@ SetupMutex=odial-setup,Global\odial-setup
 - **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back.
 - **`WinVersionTooLowError`** says "odial needs Windows 11 24H2 or newer".
 
-**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. The `build.rs` of stage 4 adds both with the crate `winresource`, only for Windows. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it, showing the dial. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
+**Version information and icon.** The startup apps and the Task Manager take the name of a program from its version information, and Explorer its icon. The programs have neither. The `build.rs` of stage 4 adds both with the crate `winresource`, only for Windows. odial has no icon yet, because on Linux it uses one of the desktop. `dist/odial.svg` is drawn for it: a flat dial with two colours and no shading, as the owner wants it. `display/examples/icon.rs` turns it into `dist/odial.ico` with `resvg`, which the display uses already.
 
 ### 4. Start at sign-in
 
@@ -113,6 +113,8 @@ The original plan was to start `odial --session` there and said that every user 
 | `--autostart` | Ends with status 0 and says why if that file is there, otherwise the same as `--session` |
 
 `--session` does not look at the file, because the settings window uses it to start odial when the user saves. That shall also work for somebody who does not want it at every sign-in. Like the others, the option exists only on Windows and excludes all other options. On Linux, `systemctl --user mask` serves the same purpose.
+
+**The switch in the settings window** is on the page of the dial, "Start odial when I sign in", and saved at once like everything there. It uses the same `Choice` as the command. It is only there if the value `odial` in `Run` ends with `--autostart` and Windows has not noted under `StartupApproved` that it is off (an odd first byte, which Microsoft does not document). Both can be read without rights. Otherwise a self-built odial would promise a start that never happens. The window looks again whenever it gets the focus. On Linux nothing ever tells the window about a start, so it shows none.
 
 Alternatives: an entry in the `Run` key of each user would show the switch to everybody. But a new account would not have it, and uninstalling could not remove it from accounts that are not signed in. Task Scheduler does not show its tasks among the startup apps, and ordinary users cannot change those for all accounts.
 

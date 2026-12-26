@@ -152,6 +152,11 @@ fn update(window: &mut Window, message: Message) -> Task<Message> {
     let native = native::follow(&message);
     let task = match window.update(message) {
         Some(Effect::Apply) => Task::perform(async { service::apply() }, Message::Applied),
+        Some(Effect::StartAtSignIn(on)) => {
+            Task::perform(async move { service::start_at_sign_in(on) }, move |result| {
+                Message::StartChanged(on, result)
+            })
+        }
         Some(Effect::Close) => iced::exit(),
         // There is no widget with this name, so none has the focus then.
         Some(Effect::Ask) => Task::batch([operation::focus("nothing"), native::show()]),

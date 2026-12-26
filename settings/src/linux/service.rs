@@ -22,3 +22,8 @@ pub fn apply_with(systemctl: &Path) -> Result<bool, String> {
     }
     Ok(run(&["is-active", "--quiet", "odial"])?.status.success())
 }
+
+/// There, systemd starts odial, and the window does not offer to change that.
+pub fn start_at_sign_in(_: bool) -> Result<(), String> {
+    Err("systemd starts odial".into())
+}

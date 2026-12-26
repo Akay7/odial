@@ -8,7 +8,7 @@ use odial::windows::asus as service;
 use odial::windows::scheme;
 use windows::Win32::Foundation::HWND;
 
-use super::{asus, changes, icon, order};
+use super::{asus, changes, icon, order, service as own};
 use crate::colours::{Colours, Sizes};
 use crate::window::Message;
 
@@ -47,12 +47,16 @@ pub fn events() -> Subscription<Message> {
 
 /// Does what belongs to one of these events.
 pub fn follow(message: &Message) -> Task<Message> {
-    // The user can have stopped the service of ASUS in another window meanwhile.
+    // The user can have stopped the service of ASUS in another window meanwhile, or used the
+    // command for the start at sign-in.
     let ask = || {
-        Task::perform(
-            async { asus::warning(service::service(service::SERVICE)) },
-            Message::InTheWay,
-        )
+        Task::batch([
+            Task::perform(
+                async { asus::warning(service::service(service::SERVICE)) },
+                Message::InTheWay,
+            ),
+            Task::perform(async { own::starts_at_sign_in() }, Message::StartsAtSignIn),
+        ])
     };
     let with_handle = |id, act: fn(HWND)| {
         let run = move |window: &dyn window::Window| {

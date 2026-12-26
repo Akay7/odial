@@ -45,7 +45,7 @@ Uninstalling SHALL stop the programs of odial in all accounts and remove all pro
 - **THEN** it ends there too, and no file is left
 
 ### Requirement: Start at sign-in on Windows
-On Windows, odial and its display SHALL start when an account signs in, without that account installing anything. An administrator SHALL be able to switch the start off for all accounts in the settings of Windows. Every user SHALL be able to switch it off for their own account with `odial --autostart off`, without administrator rights, and on again with `odial --autostart on`.
+On Windows, odial and its display SHALL start when an account signs in, without that account installing anything. An administrator SHALL be able to switch the start off for all accounts in the settings of Windows. Every user SHALL be able to switch it off for their own account with `odial --autostart off`, without administrator rights, and on again with `odial --autostart on`. The settings window offers the same.
 
 #### Scenario: New account
 - **WHEN** an account that has never used odial signs in

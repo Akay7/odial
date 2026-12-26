@@ -1560,3 +1560,69 @@ mod kept_by_windows {
         assert!(rig.window.is_recording());
     }
 }
+
+// Only on Windows, but it does no harm to look at it on both systems.
+
+/// The label of a switch cannot be searched for.
+fn has_start(rig: &Rig) -> bool {
+    rig.ui().find(selector::id("start")).is_ok()
+}
+
+fn is_start_on(rig: &Rig) -> bool {
+    // A click asks for the opposite of what is shown.
+    let mut ui = rig.ui();
+    ui.click(selector::id("start")).unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    match messages[..] {
+        [Message::StartAtSignIn(on)] => !on,
+        _ => panic!("{messages:?}"),
+    }
+}
+
+#[test]
+fn the_start_at_sign_in_is_only_offered_if_there_is_one() {
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    assert!(!has_start(&rig));
+    rig.send(vec![Message::StartsAtSignIn(Some(false))]);
+    assert!(has_start(&rig) && !is_start_on(&rig));
+    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    assert!(is_start_on(&rig));
+    rig.click("Apps");
+    assert!(!has_start(&rig), "it belongs to the other page");
+    rig.click(DIAL_PAGE);
+    rig.send(vec![Message::StartsAtSignIn(None)]);
+    assert!(!has_start(&rig), "it was uninstalled meanwhile");
+}
+
+#[test]
+fn the_start_at_sign_in_is_switched_at_once() {
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    rig.click_id("start".into());
+    assert_eq!(rig.effects, [Effect::StartAtSignIn(false)]);
+    assert!(is_start_on(&rig), "nobody has said yet that it worked");
+    assert!(rig.file().is_none(), "it is not in the configuration");
+    rig.send(vec![Message::StartChanged(false, Ok(()))]);
+    assert!(!is_start_on(&rig));
+    assert!(rig.shows("Saved. odial does not start when you sign in. It runs until you sign out."));
+    assert!(!rig.window.is_changed());
+
+    rig.click_id("start".into());
+    assert_eq!(rig.effects.last(), Some(&Effect::StartAtSignIn(true)));
+    rig.send(vec![Message::StartChanged(true, Ok(()))]);
+    assert!(is_start_on(&rig) && rig.shows("Saved. odial starts when you sign in."));
+}
+
+#[test]
+fn a_start_that_cannot_be_switched_is_told() {
+    let mut rig = Rig::new("[display]\nshow = false\n");
+    rig.click(DIAL_PAGE);
+    rig.send(vec![Message::StartsAtSignIn(Some(true))]);
+    // It does not depend on the picture.
+    rig.click_id("start".into());
+    rig.send(vec![Message::StartChanged(false, Err("the disk is full".into()))]);
+    assert!(rig.shows("Not saved: the disk is full"));
+    assert!(is_start_on(&rig), "it is as before");
+}

@@ -9,6 +9,7 @@ All other changes for Windows must be finished. "On the laptop" means the PX13 w
 - [ ] 1.3 Write failing tests for the rule about an administrator's rights: elevated by the prompt, an administrator without prompts, an ordinary user, session 0, and `ODIAL_PIPES`. Then add it to `--session`; they pass. On the laptop, `odial --session` in a terminal that runs as administrator says why it does not start, and ends with status 2
 - [ ] 1.4 Write a failing test that reads name and version from the three built programs, then add the version information to each `build.rs`; it passes on Windows, and `cargo build` on Linux needs nothing new
 - [ ] 1.5 Draw `dist/odial.svg`, turn it into `dist/odial.ico` with an example, and show it to the owner at 16, 32 and 256 pixels in light and dark mode. Change what they do not like; Explorer shows it for all three programs
+- [x] 1.7 Write failing tests for the switch in the settings window: only there if Windows starts odial, saved at once, and what cannot be written is told; and for the rule with a stand-in for the registry, and the choice in a folder of its own. Then add it; they pass
 - [ ] 1.6 Name both systems where only Linux is named: README, AGENTS.md, the context in `openspec/config.yaml`, the description in `Cargo.toml` and the help of `odial`. AGENTS.md also says that a new program or file needs an entry in the installer and its check, and that only Setup has an administrator's rights; `git grep -n "on Linux"` shows only places that mean Linux
 
 ## 2. Notices and licences
