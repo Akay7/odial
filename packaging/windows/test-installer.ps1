@@ -291,6 +291,44 @@ function Test-Update {
     Expect 'the next Setup repairs it' "`"$app\odial.exe`" --autostart" (Get-Value $run 'odial')
 }
 
+# What Windows does at sign-in. If odial went on running, this would end it and fail.
+function Expect-NoStart([string]$What) {
+    $start = Start-Process -FilePath "$app\odial.exe" -ArgumentList '--autostart' `
+        -WindowStyle Hidden -PassThru
+    Expect $What 0 (Wait-Status $start 20)
+    Expect 'nothing runs after that' 0 @(Get-Running $programs).Count
+}
+
+# Setup starts odial for its own user, so this is not the user from above.
+function Test-UpdateWithoutStart {
+    if ((Get-Process -Id $PID).SessionId -eq 0 -or [Token]::Elevation() -eq 2) {
+        Write-Output 'note: odial does not run for this user, so there is nothing to start again'
+        return
+    }
+    # The last Setup has started it again.
+    & "$app\odial.exe" --stop | Out-Null
+    Expect 'nothing runs at first' $true (Wait-Until 15 { @(Get-Running $programs).Count -eq 0 })
+    & "$app\odial.exe" --autostart off | Out-Null
+    Expect-NoStart 'the start is switched off'
+    Start-Process -FilePath "$app\odial.exe" -ArgumentList '--session' -WindowStyle Hidden
+    Start-Sleep -Seconds 5
+    Expect 'odial runs nevertheless' $true (@(Get-Running 'odial.exe').Count -gt 0)
+    $before = @(Get-Running 'odial.exe')
+    Install
+    $new = @(Get-Running 'odial.exe' | Where-Object { $before -notcontains $_ })
+    Expect 'it runs again after an update' $true ($new.Count -gt 0)
+
+    & "$app\odial.exe" --stop | Out-Null
+    Expect 'odial is stopped' $true (Wait-Until 15 { @(Get-Running $programs).Count -eq 0 })
+    Expect-NoStart 'the start is still switched off'
+    foreach ($wish in 'off', 'on') {
+        & "$app\odial.exe" --autostart $wish | Out-Null
+        Install
+        Start-Sleep -Seconds 3
+        Expect "whoever has stopped it is left alone, start $wish" 0 @(Get-Running $programs).Count
+    }
+}
+
 function Test-Uninstall {
     Start-Session
     if (-not (Test-Path -LiteralPath $approved)) { New-Item -Path $approved | Out-Null }
@@ -450,7 +488,8 @@ $shared = Join-Path $env:PUBLIC 'odial-check'
 New-Item -ItemType Directory $shared | Out-Null
 icacls.exe $shared /grant "${user}:(OI)(CI)M" | Out-Null
 
-foreach ($part in 'TooOld', 'First', 'Rights', 'Programs', 'Update', 'Uninstall', 'AsusDial') {
+foreach ($part in 'TooOld', 'First', 'Rights', 'Programs', 'Update', 'UpdateWithoutStart',
+    'Uninstall', 'AsusDial') {
     Write-Output "== $part"
     & "Test-$part"
 }

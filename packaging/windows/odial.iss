@@ -258,14 +258,19 @@ begin
       mbConfirmation, MB_OKCANCEL, IDOK) = IDOK;
 end;
 
-// Starts odial as the user who has started Setup, not as the administrator.
+// Starts odial as the user who has started Setup, not as the administrator. If it ran before, it
+// goes on also for a user who does not want it at sign-in: that is about the next time.
 procedure StartOdial;
 var
   Status: Integer;
+  Option: String;
 begin
   IsStopped := False;
+  Option := '--autostart';
+  if RanBefore then
+    Option := '--session';
   try
-    if not ExecAsOriginalUser(ExpandConstant('{app}\odial.exe'), '--autostart', '', SW_HIDE, ewNoWait, Status) then
+    if not ExecAsOriginalUser(ExpandConstant('{app}\odial.exe'), Option, '', SW_HIDE, ewNoWait, Status) then
       Log('odial was not started: ' + SysErrorMessage(Status));
   except
     Log('odial was not started: ' + GetExceptionMessage);
@@ -591,7 +596,8 @@ begin
     StartOdial;
     if not HasStarted then
       Remark('odial is not running now. It starts at the next sign-in, unless that is switched off.');
-  end;
+  end else
+    Remark('odial did not run before, so Setup has not started it. It starts at the next sign-in, unless that is switched off.');
 end;
 
 // The last thing that Setup does, also if it could not replace a file. It has then taken back
