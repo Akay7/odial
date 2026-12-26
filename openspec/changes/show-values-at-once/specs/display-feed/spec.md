@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Values without a program
-On Windows, the system SHALL answer the value commands `odial --value volume` and `odial --value brightness` itself instead of running them. It SHALL show such a value without a pause, and SHALL read it again for 0.2 seconds after the last change, so that the last picture has the value that Windows has in the end.
+On Windows, the system SHALL answer the value commands `odial --value volume` and `odial --value brightness` itself instead of running them. It SHALL show such a value without a pause, and SHALL read it again for 0.2 seconds after the last change, so that the last picture has the value that Windows has in the end. For a second after it has set the brightness, the value SHALL be the one that it has set.
 
 #### Scenario: One step
 - **WHEN** the volume function is open and the finger turns by one step
 - **THEN** a picture is sent at once, and more follow until Windows has acted on the step
+
+#### Scenario: Turning the brightness
+- **WHEN** the finger turns the brightness steadily down, and Windows still tells older values while the screen changes
+- **THEN** the pictures have the values that odial has set, and none goes back up
 
 #### Scenario: More than that in the command
 - **WHEN** a value command has anything besides these words, such as `odial --value volume & echo`

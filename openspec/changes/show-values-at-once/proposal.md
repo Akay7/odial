@@ -7,6 +7,7 @@ In the first trial on Windows, the volume and the brightness on the dial were ab
 ## What Changes
 
 - odial reads the volume and the brightness on Windows itself when a value command is exactly `odial --value volume` or `odial --value brightness`. Such a value is on the screen at once, and follows for 0.2 seconds after the last step, because Windows needs a moment to act on it.
+- While the brightness is turned, the dial shows what odial has set. Windows also tells older values in between, so the number jumped back.
 - On both systems, the display gets a new picture up to about 80 times a second instead of 20.
 - Commands of the user are still read once per picture, 50 milliseconds after a step, as before.
 
@@ -24,4 +25,4 @@ Different from the Python driver on purpose: it shows no values of its own on Wi
 
 ## Impact
 
-`display`, and `output` and `value` of Windows.
+`display`, and `output`, `value` and `brightness` of Windows.
