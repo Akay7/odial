@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use odial::windows::brightness::{Level, Panel, Screen, explain, follow};
+use odial::windows::brightness::{Level, Panel, Screen, explain, first, follow};
+use windows::Win32::Foundation::{S_FALSE, S_OK};
+use windows::Win32::System::Wmi::{WBEM_E_NOT_SUPPORTED, WBEM_S_TIMEDOUT};
 use windows::core::{Error, HRESULT};
 
 const NOTHING: [u8; 0] = [];
@@ -208,12 +210,23 @@ fn failures_of_wmi_are_explained() {
     assert!(!other.contains("WMI") && !other.contains("FormatMessage"), "{other}");
 }
 
-/// Only reads. A computer without a built-in screen has none.
+#[test]
+fn a_late_answer_is_no_missing_screen() {
+    let kind =
+        |code, object: Option<u8>| first(HRESULT(code), object).map_err(|error| error.kind());
+    assert_eq!(kind(S_OK.0, Some(7)), Ok(7));
+    assert_eq!(kind(S_FALSE.0, None), Err(io::ErrorKind::NotFound));
+    assert_eq!(kind(WBEM_S_TIMEDOUT.0, None), Err(io::ErrorKind::TimedOut));
+    let refused = first::<u8>(HRESULT(WBEM_E_NOT_SUPPORTED.0), None).unwrap_err();
+    assert_eq!(explain(refused).kind(), io::ErrorKind::NotFound);
+}
+
+/// Only reads. A computer without a built-in screen has none, but can still be asked.
 #[test]
 fn the_real_screen_has_a_brightness() {
-    match Panel::connect() {
-        Ok(mut panel) => {
-            let percent = panel.brightness().unwrap();
+    let reading = Panel::connect().and_then(|mut panel| Ok((panel.brightness()?, panel)));
+    match reading.map_err(explain) {
+        Ok((percent, panel)) => {
             assert!(percent <= 100, "{percent}");
             // What it would send for a change. It is not sent.
             let (path, arguments) = panel.request(45).unwrap();
@@ -224,6 +237,9 @@ fn the_real_screen_has_a_brightness() {
                 assert!(text.contains(line), "{text}");
             }
         }
-        Err(error) => eprintln!("skipped: {error}"),
+        Err(error) => {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
+            eprintln!("skipped: {error}");
+        }
     }
 }

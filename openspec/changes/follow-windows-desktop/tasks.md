@@ -9,13 +9,13 @@
 
 ## 2. Shared rules
 
-- [ ] 2.1 (Done on Windows, open on Linux.) Write failing tests in `tests/daemon.rs` for `Standing`: a pause begins and ends as before, a second reason during a pause carries nothing out, and stopping during a pause touches nothing. Extend the one test in `tests/log.rs`: each new reason is in the log once, also at the start. Then change `Presence::check`, `operate`, the Linux presence and the stand-in; `cargo test --workspace` passes on both systems
-- [ ] 2.2 (Done on Windows, open on Linux.) Write failing tests for `Active::after`: another window, the settings window after Firefox, and the settings window first. Then add it and use it in `ActiveWindow::update`; `tests/kde.rs` passes unchanged on Linux
+- [x] 2.1 Write failing tests in `tests/daemon.rs` for `Standing`: a pause begins and ends as before, a second reason during a pause carries nothing out, and stopping during a pause touches nothing. Extend the one test in `tests/log.rs`: each new reason is in the log once, also at the start. Then change `Presence::check`, `operate`, the Linux presence and the stand-in; `cargo test --workspace` passes on both systems
+- [x] 2.2 Write failing tests for `Active::after`: another window, the settings window after Firefox, and the settings window first. Then add it and use it in `ActiveWindow::update`; `tests/kde.rs` passes unchanged on Linux
 
 ## 3. Pointer
 
 - [x] 3.1 Write failing tests for `Gate` with every row of the table in design.md, a press before the touch with its release during it, a press during the touch with its release after it, and a second touch before `TAP_TIME` is over; then add it, and the tests pass
-- [x] 3.2 Use `windows::messages::MessageThread` from `prepare-for-windows`, which has tests for the order of posted messages, a setup that fails, and its end. Write failing tests with a pretended hook: it is there from a touch until a tap would have clicked, goes at once where the driver hides taps, goes with the thread, and is tried again if it cannot be set. Then add `windows::pointer`, and they pass
+- [x] 3.2 Use `windows::messages::MessageThread` from `prepare-for-windows`, which has tests for the order of posted messages, a setup that fails, and its end. Write failing tests with a pretended hook: it is there from a touch until a tap would have clicked, goes at once where the driver hides taps, goes with the thread, goes by itself after two seconds if odial hangs, is there for a tap that is over at once, and is tried again if it cannot be set. Then add `windows::pointer`, and they pass
 - [x] 3.3 Add the hook and connect it to `Effect::HoldPointer`. No test in `cargo test` sets a real hook, because a broken one would freeze the mouse. Write `examples/windows_desktop.rs`, which holds the pointer for five seconds on request and sends a wheel step and a middle click in that time
 - [ ] 3.4 On the laptop, with the owner and `windows_desktop hold`, which was never run: touchpad and an external mouse stand still, wheel and click arrive, the pointer moves again after five seconds, and at once if the example is ended in the Task Manager
 
@@ -29,7 +29,7 @@
 ## 5. Who is at the screen
 
 - [x] 5.1 Write failing tests for the pure decision: at the screen, another session there, nobody there, locked, unknown, a covered desktop, a screen saver, a remote session; then add it, and the tests pass
-- [x] 5.2 Write failing tests for `presence` with a simulated station and paused time: news arrive at once, a change without news is noticed after two seconds even if `changed` is dropped every 10 ms, and an error of the station ends it; then add it, and the tests pass
+- [x] 5.2 Write failing tests for `presence` with a simulated station and paused time: news arrive at once, a change without news is noticed after two seconds even if `changed` is dropped every 10 ms, and an error of the station counts as away; then add it, and the tests pass
 - [x] 5.3 Read the real station and its news, and let the example print them
 - [ ] 5.4 On the laptop: locking with Win + L, waiting at the picture and at the password field, unlocking, a prompt for an administrator, "Switch user" after Ctrl + Alt + Del, and a second account if the owner has one. If the lock is only noticed at the password field, correct design.md and add the missing sign
 
@@ -39,20 +39,20 @@
 - [x] 6.2 Write failing tests for `operate` with the Windows presence and simulated services: started while ASUS runs (no effect, no `arrive`), a service that starts while the dial is on (dial off once, and the light too if odial switches it), a touch before that was noticed, and one that stops (`arrive`, then a swipe switches the dial on). Then combine both, and the tests pass
 - [x] 6.3 Ask the real service manager. Tests: a service with a made-up name is missing, and `RpcSs`, which always runs, is running
 - [ ] 6.4 On the laptop, after asking the owner, because it needs an administrator: start and stop `ASUSDialService`; the example names it within three seconds. With it stopped and `AsusDial.exe` still running, a swipe and a turn make nothing of ASUS appear. Afterwards the service is as before
-- [ ] 6.5 (Done on Windows, open on Linux.) Write failing tests in `tests/dial.rs` for `Dial::follow`: on and off, the icon held and swiped without effect, no idle time, switched off during a turn, and back to its own gestures with `None`. Then ones for `operate`: on at the start, on again after a pause, a change during a pause, and nothing for the light. Then add both; all tests pass on both systems, and those for Linux are unchanged
+- [x] 6.5 Write failing tests in `tests/dial.rs` for `Dial::follow`: on and off, the icon held and swiped without effect, no idle time, switched off during a turn, and back to its own gestures with `None`. Then ones for `operate`: on at the start, on again after a pause, a change during a pause, and nothing for the light. Then add both; all tests pass on both systems, and those for Linux are unchanged
 - [x] 6.6 Write failing tests for reading the state from a key below `HKEY_CURRENT_USER` that the test makes and removes: on, off, a change that arrives, `DIAL` at 0, a missing value, and a key that is missing, removed or added again. Then add the thread; they pass, and it ends within a second
-- [ ] 6.7 On the laptop, `windows_desktop watch` prints each swipe, and the light agrees
+- [ ] 6.7 On the laptop, `windows_desktop watch` prints each swipe, and the light agrees. After a restart and after sleep, `DIAL_PARAM_07` agrees with the light
 
 ## 7. Together with the touches
 
 Needs `read-windows-touchpad`. If that is not finished, wait with this group.
 
-- [ ] 7.1 On the laptop, with `ASUSDialService` stopped after asking the owner, and once more with the example forced to odial's own gestures and switched on by holding the icon, so that the dial of the driver stays off: a full circle leaves the pointer where it was; 20 taps on the centre click nothing; a press that begins beside the dial and ends on it leaves no button down; a function with `BTN_MIDDLE` clicks once; beside the dial the pointer moves as without odial; ending odial in the Task Manager during a touch frees it; locking, a prompt for an administrator and `ASUSDialService` switch odial's dial off, and it is on again afterwards if the light is
+- [ ] 7.1 On the laptop, with `ASUSDialService` stopped after asking the owner, and once more with the example forced to odial's own gestures and switched on by holding the icon, so that the dial of the driver stays off: a full circle leaves the pointer where it was; 20 taps on the centre and 20 taps at the edge of odial's dial click nothing, because the area where the driver of ASUS hides taps is its own; a palm that rests on the dial while another mouse is used, see decision 1; a press that begins beside the dial and ends on it leaves no button down; a function with `BTN_MIDDLE` clicks once; beside the dial the pointer moves as without odial; ending odial in the Task Manager during a touch frees it; locking, a prompt for an administrator and `ASUSDialService` switch odial's dial off, and it is on again afterwards if the light is
 - [ ] 7.2 On the laptop: change to a program of the administrator and back while a finger turns the dial, with an external mouse for the way back. No key is down, the mouse moves, and the dial works. If the pointer stays held, write a failing test for reports that stop while a finger is down, and add that rule to the reader of the touches
 - [ ] 7.3 (Written from the design. To be compared with 7.1 and 7.2.) Add the section "Windows (in development)" to the README: not usable without building it; programs of the administrator, and that odial does not ask for these rights; other mice standing still; the pause while locked and after a prompt; how to stop `ASUSDialService`, how to start it again, and why `AsusDialPadService` stays on; which settings have no effect with the driver of ASUS. Each sentence matches what 7.1 and 7.2 showed
 - [ ] 7.4 Update the stage in docs/features.md; its status is right
 
 ## 8. Checks and review
 
-- [ ] 8.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
-- [ ] 8.2 Independent review by a subagent done and findings resolved
+- [x] 8.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on Linux
+- [x] 8.2 Independent review by a subagent done and findings resolved

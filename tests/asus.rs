@@ -4,20 +4,23 @@
 #![cfg(target_os = "windows")]
 
 use std::io;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use odial::windows::asus::{self, Hive, SERVICE, ServiceState};
 use tokio::sync::watch;
 use tokio::time::timeout;
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_VOLATILE, RegCreateKeyExW,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegSetValueExW,
 };
 use windows::Win32::System::Services::{
     SERVICE_CONTINUE_PENDING, SERVICE_PAUSE_PENDING, SERVICE_PAUSED, SERVICE_RUNNING,
     SERVICE_START_PENDING, SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, Owned, PCWSTR};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -65,8 +68,22 @@ fn windows_knows_its_services() {
 
 // The dial in the driver of the touchpad
 
-/// The settings of a driver, in a key of their own that goes with this.
+/// The settings of a driver, in a key of their own that goes with this. If a test is killed,
+/// it goes when the user signs out.
 struct Settings(String);
+
+fn make_key(path: &str) -> Owned<HKEY> {
+    let mut key = HKEY::default();
+    // SAFETY: the text lives long enough. The key is new, and only closed by its owner.
+    unsafe {
+        let (root, path, how) = (HKEY_CURRENT_USER, HSTRING::from(path), REG_OPTION_VOLATILE);
+        let none = PCWSTR::null();
+        RegCreateKeyExW(root, &path, None, none, how, KEY_SET_VALUE, None, &mut key, None)
+            .ok()
+            .unwrap();
+        Owned::new(key)
+    }
+}
 
 impl Settings {
     fn new(name: &str) -> Self {
@@ -82,30 +99,38 @@ impl Settings {
         settings
     }
 
-    fn part(&self, part: &str) -> HSTRING {
-        format!(r"{}\{part}", self.0).into()
-    }
-
-    /// Makes the key if it is not there.
+    /// Makes the keys if they are not there.
     fn set(&self, part: &str, name: &str, value: u32) {
-        let (key, name) = (self.part(part), HSTRING::from(name));
-        // SAFETY: the value has the length that is given.
+        let _whole = make_key(&self.0);
+        let key = make_key(&format!(r"{}\{part}", self.0));
+        // SAFETY: the key is open.
         let result = unsafe {
-            let (data, length) = ((&raw const value).cast(), size_of::<u32>() as u32);
-            RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_DWORD.0, Some(data), length)
+            let data = Some(value.to_ne_bytes());
+            RegSetValueExW(
+                *key,
+                &HSTRING::from(name),
+                None,
+                REG_DWORD,
+                data.as_ref().map(|data| &data[..]),
+            )
         };
         result.ok().unwrap();
     }
 
     fn remove(&self, part: &str, name: &str) {
-        let (key, name) = (self.part(part), HSTRING::from(name));
+        let key = HSTRING::from(format!(r"{}\{part}", self.0));
         // SAFETY: both texts live long enough.
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) }.ok().unwrap();
+        let result = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name)) };
+        result.ok().unwrap();
     }
 
-    fn remove_all(&self) {
+    fn remove_all(&self) -> io::Result<()> {
         // SAFETY: the text lives long enough, and names a key of this test.
-        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) };
+        match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) } {
+            // Not every test makes one.
+            ERROR_FILE_NOT_FOUND => Ok(()),
+            result => Ok(result.ok()?),
+        }
     }
 
     fn switch(&self) -> watch::Receiver<Option<bool>> {
@@ -115,7 +140,11 @@ impl Settings {
 
 impl Drop for Settings {
     fn drop(&mut self) {
-        self.remove_all();
+        if let Err(error) = self.remove_all() {
+            let message = format!(r"HKEY_CURRENT_USER\{} is left behind: {error}", self.0);
+            // A second panic would hide the first one.
+            if std::thread::panicking() { eprintln!("{message}") } else { panic!("{message}") }
+        }
     }
 }
 
@@ -175,13 +204,61 @@ async fn the_dial_in_the_driver_can_go_and_come_back() {
     settings.set("MainParameters", "DIAL", 1);
     assert_eq!(next(&mut switch).await, Some(true));
     // An update can remove everything and add it again.
-    settings.remove_all();
+    settings.remove_all().unwrap();
     assert_eq!(next(&mut switch).await, None);
     settings.set("MainParameters", "DIAL", 1);
     settings.set("AlgoParameters", "DIAL_PARAM_07", 0);
     assert_eq!(next(&mut switch).await, Some(false));
     settings.set("AlgoParameters", "DIAL_PARAM_07", 1);
     assert_eq!(next(&mut switch).await, Some(true));
+}
+
+/// By the time odial looks, there is a new key, and nobody tells about its changes yet.
+#[tokio::test]
+async fn an_update_that_is_over_at_once_is_noticed_at_once() {
+    let settings = Settings::with_dial("fast", 0);
+    let (entered, is_reading) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let is_used = move || {
+        let _ = entered.send(());
+        // Also when the test has ended.
+        let _ = may_go_on.recv_timeout(PATIENCE);
+        true
+    };
+    go_on.send(()).unwrap();
+    let mut switch = asus::switch_in(Hive::User, &settings.0, is_used).unwrap();
+    is_reading.recv_timeout(PATIENCE).unwrap();
+    settings.set("AlgoParameters", "DIAL_PARAM_02", 3);
+    is_reading.recv_timeout(PATIENCE).unwrap();
+    settings.remove_all().unwrap();
+    settings.set("MainParameters", "DIAL", 1);
+    settings.set("AlgoParameters", "DIAL_PARAM_07", 1);
+    let start = Instant::now();
+    for _ in 0..10 {
+        go_on.send(()).unwrap();
+    }
+    assert_eq!(next(&mut switch).await, Some(true));
+    assert!(start.elapsed() < Duration::from_secs(2), "after {:?}", start.elapsed());
+}
+
+/// Nobody tells that the touchpad has got its driver.
+#[tokio::test]
+async fn a_driver_that_comes_after_its_settings_is_noticed() {
+    let settings = Settings::with_dial("late", 1);
+    let is_there = Arc::new(AtomicBool::new(false));
+    let is_used = {
+        let is_there = is_there.clone();
+        move || is_there.load(Relaxed)
+    };
+    let mut switch = asus::switch_in(Hive::User, &settings.0, is_used).unwrap();
+    assert_eq!(*switch.borrow(), None);
+    is_there.store(true, Relaxed);
+    assert_eq!(next(&mut switch).await, Some(true));
+    // The time that passed changes nothing about the news.
+    let start = Instant::now();
+    settings.set("AlgoParameters", "DIAL_PARAM_07", 0);
+    assert_eq!(next(&mut switch).await, Some(false));
+    assert!(start.elapsed() < Duration::from_secs(2), "after {:?}", start.elapsed());
 }
 
 /// Whether somebody waits for changes or for the key itself.

@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "windows")]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -9,6 +11,7 @@ use odial::config::{Active, Config, Menu, Window};
 use odial::windows::events::{self, Events};
 use odial::windows::messages::{Kind, MessageThread};
 use odial::windows::window::{self, Seen, describe};
+use tokio::sync::watch;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -256,6 +259,67 @@ fn news_that_nobody_has_seen_yet_do_not_pile_up() {
     }
     received.recv_timeout(PATIENCE).unwrap();
     assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+/// Follows what the test calls the active window.
+struct Following {
+    active: Arc<AtomicIsize>,
+    thread: MessageThread,
+    windows: watch::Receiver<Active>,
+}
+
+impl Following {
+    fn start(active: HWND) -> Self {
+        let active = Arc::new(AtomicIsize::new(active.0 as isize));
+        let asked = active.clone();
+        let (thread, windows) =
+            window::follow_with(move || HWND(asked.load(Relaxed) as _)).unwrap();
+        Self { active, thread, windows }
+    }
+
+    /// As when Windows tells it.
+    fn activate(&self, window: HWND) {
+        self.active.store(window.0 as isize, Relaxed);
+        self.thread.post(events::NEWS, 0, 0).unwrap();
+    }
+
+    fn until(&self, title: &str) {
+        let start = Instant::now();
+        while self.windows.borrow().window.title != title {
+            assert!(start.elapsed() < PATIENCE, "never {title:?}: {:?}", self.windows.borrow());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[test]
+fn another_window_and_each_of_its_titles_are_reported() {
+    let (one, two) = (window_named("one", None), window_named("two", None));
+    let following = Following::start(one.window());
+    following.until("one");
+    following.activate(two.window());
+    following.until("two");
+    for title in ["three", "four"] {
+        rename(two.window(), title);
+        following.until(title);
+    }
+    following.activate(one.window());
+    following.until("one");
+}
+
+/// Nobody tells when the next one is there.
+#[test]
+fn a_window_that_is_not_there_yet_is_looked_for_again() {
+    let (one, two) = (window_named("one", None), window_named("two", None));
+    let following = Following::start(HWND::default());
+    following.active.store(one.window().0 as isize, Relaxed);
+    following.until("one");
+    // The last one stays until then.
+    following.activate(HWND::default());
+    std::thread::sleep(Duration::from_millis(300));
+    following.until("one");
+    following.active.store(two.window().0 as isize, Relaxed);
+    following.until("two");
 }
 
 /// Whatever the active window is where the tests run.

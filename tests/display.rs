@@ -222,6 +222,17 @@ async fn functions_without_a_working_value_show_none() {
 }
 
 #[tokio::test]
+async fn a_value_can_have_more_than_plain_letters() {
+    let rig = Rig::new(true);
+    rig.send(Update::Profile(profile(
+        "[[default.function]]\ntitle = \"Heat\"\nclockwise = { scroll = 1 }\n\
+         value = \"echo 20 °C\"",
+    )));
+    rig.view(None, Some(0));
+    assert_eq!(rig.shown().await, function("Heat", value("20 °C"), None));
+}
+
+#[tokio::test]
 async fn fast_rotation_shows_only_the_latest_state() {
     let rig = Rig::new(true);
     rig.view(None, Some(1));
