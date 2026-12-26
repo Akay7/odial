@@ -5,25 +5,22 @@
 //! Ctrl, so that they do not end up in a text. For plus and minus, the number pad is preferred
 //! where the program accepts it: it is the same on every keyboard.
 
+use odial::config::fits;
+
+use crate::applications::bare;
 use crate::document::Function;
 use crate::presets::{self, UNDO, shortcuts};
 
 /// Empty if the program is not known. The classes are those that its windows may have.
 pub fn for_program(classes: &[String]) -> Vec<Function> {
-    let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
-    let is_meant = |names: &[&str]| {
-        names.iter().any(|name| {
-            classes.iter().any(|class| match name.strip_prefix('=') {
-                Some(whole) => class == whole,
-                None => class.contains(name),
-            })
-        })
-    };
+    let classes: Vec<_> = classes.iter().map(|class| bare(class).to_lowercase()).collect();
+    let is_meant =
+        |names: &[&str]| names.iter().any(|name| classes.iter().any(|class| fits(name, class, "")));
     let known = all().into_iter().find(|(names, _)| is_meant(names));
     known.map(|(_, functions)| functions).unwrap_or_default()
 }
 
-/// Parts of the window classes in lower case, or a whole class after `=`, and the functions.
+/// Patterns for the window classes, as in the configuration but in lower case, and the functions.
 fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
     let ready_made = presets::all();
     let common = |title: &str| {

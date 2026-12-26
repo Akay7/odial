@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use odial::config::{
-    Action, Active, Config, Display, Function, Key, Layout, Position, Size, Style, Window,
+    Action, Active, Config, Display, Function, Key, Layout, Menu, Position, Size, Style, Window,
 };
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
@@ -159,6 +159,44 @@ fn first_matching_app_wins_ignoring_case() {
 }
 
 #[test]
+fn a_pattern_after_an_equals_sign_is_the_whole_name() {
+    let fits = |pattern: &str, class: &str, executable: &str| {
+        let config = parse(&format!(
+            "[[app]]\nmatch = [\"{pattern}\"]\n[[app.function]]\ntitle = \"T\"\npress = {{ scroll = 1 }}"
+        ));
+        let window = Window {
+            class: class.into(),
+            executable: executable.replace('/', "\\"),
+            title: "code steam".into(),
+        };
+        let on_linux = Window { executable: executable.into(), ..window.clone() };
+        let fits = config.menu_for(&window) == Menu::App(0);
+        assert_eq!(config.menu_for(&on_linux) == Menu::App(0), fits, "{pattern} {executable}");
+        fits
+    };
+    for pattern in ["=Code", " = code ", "=code.exe"] {
+        assert!(fits(pattern, "Code", "C:/Programs/Code.exe"), "{pattern}");
+    }
+    assert!(fits("=code", "", "/usr/share/code/code"));
+    assert!(fits("=code", "code", ""));
+    assert!(fits("=org.kde.kate", "org.kde.Kate", "/usr/bin/kate"));
+    // Everything that only has the name somewhere.
+    assert!(!fits("=code", "Adobe Media Encoder", "C:/Adobe/Adobe Media Encoder.exe"));
+    assert!(!fits("=code", "code-oss", "/usr/share/code/code-oss"));
+    assert!(!fits("=steam", "Teams", "C:/Teams/Teams.exe"));
+    assert!(!fits("=steam", "Game", "C:/Steam/steamapps/common/Game/Game.exe"));
+    assert!(!fits("=encoder", "Adobe Media Encoder", "C:/Adobe/Adobe Media Encoder.exe"));
+    // On Windows, the application id is behind the name of the program.
+    let writer = "TheDocumentFoundation.LibreOffice.Writer";
+    let class = format!("soffice.bin {writer}");
+    assert!(fits(&format!("={writer}"), &class, "C:/LibreOffice/program/soffice.bin"));
+    assert!(fits(&format!("={class}"), &class, "C:/LibreOffice/program/soffice.bin"));
+    assert!(!fits("=Writer", &class, "C:/LibreOffice/program/soffice.bin"));
+    // Without the sign it is as before.
+    assert!(fits("code", "Adobe Media Encoder", "") && fits("steam", "Game", "C:/Steam/Game.exe"));
+}
+
+#[test]
 fn a_title_does_not_match_a_class_pattern() {
     let config = parse(APPS);
     let terminal =
@@ -249,6 +287,7 @@ fn impossible_apps_are_rejected() {
     let function = "[[app.function]]\ntitle = \"T\"\npress = { scroll = 1 }\n";
     rejection(&format!("[[app]]\n{function}"));
     rejection(&format!("[[app]]\nmatch = [\"\"]\n{function}"));
+    rejection(&format!("[[app]]\nmatch = [\" = \"]\n{function}"));
     rejection("[[app]]\nmatch = [\"code\"]\n");
 }
 

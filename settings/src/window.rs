@@ -17,7 +17,7 @@ use iced::{Center, Element, Fill, Theme, padding, theme, window};
 use odial::config::{self, HIDE_AFTER, Size, Style};
 use odial::preview;
 
-use crate::applications::{Application, recognise};
+use crate::applications::{Application, bare, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu};
 use crate::keys::{Recorder, is_kept_part, label};
@@ -672,7 +672,7 @@ impl Window {
         let mut names: Vec<&str> = Vec::new();
         for pattern in &app.patterns {
             let program = recognise(&self.programs, std::slice::from_ref(pattern));
-            let name = program.map_or(pattern.as_str(), |program| program.name.as_str());
+            let name = program.map_or(bare(pattern), |program| program.name.as_str());
             if !names.contains(&name) {
                 names.push(name);
             }

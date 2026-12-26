@@ -1,8 +1,10 @@
 //! Changes the text of the configuration, and only where the user changed something.
 
-use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style};
+use odial::config::{self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Size, Style, fits};
 use odial::preview::Draft;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+
+use crate::applications::bare;
 
 /// Whose functions: an application of the file, by its place, or all others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +73,9 @@ fn count<T: PartialEq>(list: &[T], wanted: &T) -> usize {
 impl App {
     /// Whether odial would use this menu for windows with one of the classes.
     pub fn is_for(&self, classes: &[String]) -> bool {
-        let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
+        let classes: Vec<_> = classes.iter().map(|class| bare(class).to_lowercase()).collect();
         let mut patterns = self.patterns.iter().map(|pattern| pattern.trim().to_lowercase());
-        patterns.any(|pattern| classes.iter().any(|class| class.contains(&pattern)))
+        patterns.any(|pattern| classes.iter().any(|class| fits(&pattern, class, "")))
     }
 }
 

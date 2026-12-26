@@ -25,6 +25,8 @@ fn patterns_are_recognised_like_odial_does() {
     assert_eq!(name(&["KATE"]).as_deref(), Some("Kate"), "a part of the class is enough");
     assert_eq!(name(&["krita", "code-oss"]).as_deref(), Some("OSS Code"));
     assert_eq!(name(&["krita"]), None);
+    assert_eq!(name(&["=code"]).as_deref(), Some("Visual Studio Code"));
+    assert_eq!(name(&["=kate"]), None, "it is only a part");
     assert_eq!(name(&[]), None);
 }
 
@@ -37,6 +39,21 @@ fn only_the_patterns_that_are_needed_are_saved() {
     assert_eq!(patterns(&["org.mozilla.firefox", "firefox"]), ["firefox"]);
     assert_eq!(patterns(&["MuseScore4", "mscore"]), ["MuseScore4", "mscore"]);
     assert_eq!(patterns(&["kate", "Kate"]), ["kate"]);
+    // One that says the whole name replaces no other.
+    assert_eq!(patterns(&["=Code", "=Some.Code", "=code"]), ["=Code", "=Some.Code"]);
+    assert_eq!(patterns(&["=gimp", "gimp", "=Some.Gimp"]), ["gimp"]);
+}
+
+#[test]
+fn whole_names_are_recognised_too() {
+    let programs = [application("Chat", &["=Teams"]), application("Games", &["=steam", "=Id"])];
+    let name = |pattern: &str| {
+        recognise(&programs, &[pattern.into()]).map(|program| program.name.as_str())
+    };
+    assert_eq!(name("=Steam"), Some("Games"));
+    assert_eq!(name("=id"), Some("Games"));
+    assert_eq!(name("team"), Some("Chat"), "of an earlier file");
+    assert_eq!(name("="), None);
 }
 
 #[test]

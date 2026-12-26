@@ -595,6 +595,34 @@ fn two_quick_clicks_do_no_harm() {
     assert!(rig.shows("Scroll"), "the normal menu is still there");
 }
 
+/// As the Start menu names it. Its name is a part of many others.
+#[test]
+fn a_program_with_a_whole_name_gets_a_menu_for_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let program =
+        |name: &str, class: &str| Application { name: name.into(), classes: vec![class.into()] };
+    let path = dir.path().join("config.toml");
+    let programs = vec![program("Editor", "=Code"), program("Encoder", "=Adobe Media Encoder")];
+    let mut rig = Rig { window: Window::new(path.clone(), programs), dir, effects: Vec::new() };
+    rig.click("Add app");
+    rig.click("Editor");
+    rig.send(vec![Message::Save]);
+    assert!(rig.file().unwrap().contains("match = [\"=Code\"]"));
+    assert_eq!(rig.saved_titles("code").len(), 4, "with its ready-made menu");
+    assert_eq!(rig.saved_titles("Adobe Media Encoder"), ["Scroll", "Volume", "Brightness"]);
+    rig.click("Add app");
+    let added = |rig: &Rig| rig.ui().find("Added").into_iter().count();
+    assert_eq!(added(&rig), 1);
+    rig.send(vec![Message::PickApp(0)]);
+    assert!(!rig.window.is_changed(), "it is there already");
+    rig.click("Encoder");
+    rig.click("Editor");
+
+    // One that is not installed any more.
+    rig.window = Window::new(path, Vec::new());
+    assert!(rig.shows("Code") && !rig.shows("=Code"));
+}
+
 /// The versions in the name of its other classes change with every update.
 #[test]
 fn a_program_with_several_versions_has_one_name() {

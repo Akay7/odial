@@ -48,19 +48,24 @@ const UPDATER: &str = "update";
 /// nothing is known about its windows.
 pub fn application(entry: &Entry) -> Option<Application> {
     let classes: Vec<String> = if entry.id == EXPLORER {
-        vec!["explorer".into()]
+        vec!["=explorer".into()]
     } else if entry.target.is_empty() {
         // An app in a package. Without the mark it is a part of Windows, such as the desktop.
-        vec![entry.id.to_owned()].into_iter().filter(|id| id.contains('!')).collect()
+        Some(entry.id).filter(|id| id.contains('!')).map(whole).into_iter().collect()
     } else {
         let file = without_exe(entry.target.rsplit('\\').next()?)?;
         if file.to_lowercase().starts_with("unins") {
             return None;
         }
         let id = Some(entry.id).filter(|id| is_chosen(id));
-        program(file, entry.arguments).into_iter().chain(id).map(Into::into).collect()
+        program(file, entry.arguments).into_iter().chain(id.map(whole)).collect()
     };
     (!classes.is_empty()).then(|| Application { name: entry.name.to_owned(), classes })
+}
+
+/// As the configuration marks a whole name. Many are a part of others: "Code" of "Encoder".
+fn whole(name: &str) -> String {
+    format!("={name}")
 }
 
 /// The name of a file that is a program.
@@ -70,14 +75,14 @@ fn without_exe(file: &str) -> Option<&str> {
 }
 
 /// The name that the program has, whose window will open.
-fn program<'a>(file: &'a str, arguments: &'a str) -> Option<&'a str> {
+fn program(file: &str, arguments: &str) -> Option<String> {
     let name = file.to_lowercase();
     if name == UPDATER {
-        return started_by_updater(arguments).map(without_version);
+        return started_by_updater(arguments).map(class);
     }
     // A website is not the program that shows it.
     let is_host = HOSTS.contains(&name.as_str()) || arguments.contains("://");
-    (!is_host).then(|| without_version(file))
+    (!is_host).then(|| class(file))
 }
 
 /// From `--processStart Program.exe`.
@@ -91,12 +96,13 @@ fn started_by_updater(arguments: &str) -> Option<&str> {
     without_exe(file?)
 }
 
-/// Without a version and "-launcher" at the end: `gimp-3.0` is `gimp`, which is also found in the
-/// next version. Digits that belong to the name stay.
-fn without_version(name: &str) -> &str {
+/// Without a version and "-launcher" at the end. `gimp-3.0` is `gimp`, and only a part of the
+/// name, so that it is also found in the next version. Digits that belong to the name stay.
+fn class(name: &str) -> String {
     const LAUNCHER: &str = "-launcher";
 
     let mut name = name;
+    let mut has_version = false;
     loop {
         let version = name.rfind(['-', '_', ' ']).filter(|at| {
             let end = &name[at + 1..];
@@ -108,8 +114,11 @@ fn without_version(name: &str) -> &str {
             .checked_sub(LAUNCHER.len())
             .filter(|at| name.get(*at..).is_some_and(|end| end.eq_ignore_ascii_case(LAUNCHER)));
         match version.or(launcher) {
-            Some(at) if at > 0 => name = &name[..at],
-            _ => return name,
+            Some(at) if at > 0 => {
+                name = &name[..at];
+                has_version |= version.is_some();
+            }
+            _ => return if has_version { name.into() } else { whole(name) },
         }
     }
 }
