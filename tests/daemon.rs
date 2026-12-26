@@ -646,6 +646,20 @@ async fn the_dial_is_on_from_the_start_if_that_of_the_driver_is() {
     assert_eq!(rig.take_log(), ["profile Scroll"]);
 }
 
+/// Only a swipe opens it, and not signing in or unlocking.
+#[tokio::test(start_paused = true)]
+async fn a_dial_that_is_already_on_does_not_come_to_the_screen_by_itself() {
+    let rig = Rig::with_driver(Standing::Here, Some(true));
+    rig.wait(10.0).await;
+    assert_eq!(rig.take_log(), ["profile Scroll", "switch true"]);
+    rig.at_the_screen(false);
+    rig.announce().await;
+    rig.at_the_screen(true);
+    rig.announce().await;
+    rig.wait(10.0).await;
+    assert_eq!(rig.take_log(), ["switch false", "switch true"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_dial_goes_along_with_that_of_the_driver_and_leaves_the_light_alone() {
     let rig = Rig::with_driver(Standing::Here, Some(false));
@@ -658,7 +672,7 @@ async fn the_dial_goes_along_with_that_of_the_driver_and_leaves_the_light_alone(
     rig.wait(5.0).await;
     rig.touch(&[Touch::Up]).await;
     rig.wait(600.0).await;
-    assert!(rig.take_log().is_empty());
+    assert_eq!(rig.take_log(), ["closed"], "the swipe has opened it on the screen");
     rig.touch(&[TOP]).await;
     assert_eq!(rig.take_log(), ["hold true"]);
     rig.driver(Some(false)).await;

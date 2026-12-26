@@ -1493,6 +1493,22 @@ fn the_own_gestures_and_the_idle_time_can_come_back() {
     assert_eq!(switches(&rig.wait(120.0)), [false]);
 }
 
+/// The user has just swiped, and sees that the dial is there.
+#[test]
+fn a_change_of_that_switch_opens_the_menu_on_the_screen() {
+    let mut rig = Rig::off(MENU);
+    let menu = Feedback::View { group: None, selected: None, active: None };
+    let opened = [Effect::Switch(true), Effect::Feedback(menu)];
+    rig.dial.follow(Some(false));
+    assert_eq!(rig.dial.swiped(Some(true), rig.now), opened);
+    assert_eq!(rig.wait(4.9), []);
+    assert_eq!(rig.wait(0.1), HIDDEN, "nobody has used it");
+    assert_eq!(rig.dial.swiped(Some(true), rig.now), [], "no change");
+    assert_eq!(rig.dial.swiped(Some(false), rig.now), [Effect::Switch(false)]);
+    assert_eq!(rig.dial.swiped(Some(true), rig.now), opened, "each time");
+    assert_eq!(rig.dial.swiped(None, rig.now), [], "the driver is gone");
+}
+
 #[test]
 fn after_shutting_down_the_dial_follows_anew() {
     let mut rig = Rig::off(ONE);

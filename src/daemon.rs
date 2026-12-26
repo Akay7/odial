@@ -190,7 +190,7 @@ pub async fn operate(
             Ok(()) = windows.changed() => find_profile = true,
             // During a pause, the dial stays off. It catches up when that ends.
             Ok(()) = switch.changed(), if here => {
-                effects = dial.follow(*switch.borrow_and_update());
+                effects = dial.swiped(*switch.borrow_and_update(), now());
             }
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();

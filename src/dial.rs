@@ -236,7 +236,7 @@ impl Dial {
 
     /// With a state, someone else switches the dial, such as the driver of the touchpad. The
     /// dial is then as they say, and neither the icon nor time switches it. Without one, it
-    /// stays as it is and has its own gestures.
+    /// stays as it is and has its own gestures. It does not come to the screen by this.
     pub fn follow(&mut self, switch: Option<bool>) -> Vec<Effect> {
         let mut effects = Vec::new();
         self.is_switched_elsewhere = switch.is_some();
@@ -250,6 +250,19 @@ impl Dial {
             if self.contact != Contact::None {
                 self.contact = Contact::Ignored;
             }
+        }
+        effects
+    }
+
+    /// `follow` for a change that the user has just made, with a swipe. The dial then comes to the
+    /// screen, so that they see that it is on.
+    pub fn swiped(&mut self, switch: Option<bool>, now: Instant) -> Vec<Effect> {
+        let was_on = self.on;
+        let mut effects = self.follow(switch);
+        if self.on && !was_on {
+            self.shown = true;
+            self.last_use = Some(now);
+            effects.push(self.view());
         }
         effects
     }
