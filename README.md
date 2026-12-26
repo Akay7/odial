@@ -183,6 +183,8 @@ counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
 modifier = "shift"  # or "ctrl" or "alt"
 ```
 
+You need not remember the keys. When the menu opens, the centre of the dial on the screen lists them: "Hold and turn", and for example the key Shift beside Volume. If you go to a function in the menu that has a key, the centre says "or hold" and which one, and while you use a function by its key, that key is above its name.
+
 A key in the menu for all other apps also works in apps with a menu of their own, unless a function there has the same key. While you hold two of the keys, the dial works as without them, and AltGr does not count.
 
 The app gets the held key together with what the dial does, as with a real wheel or keyboard. So the key has to fit:
@@ -194,11 +196,11 @@ The app gets the held key together with what the dial does, as with a real wheel
 
 Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is released.
 
-On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
+On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, the dial names no keys, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
 
 ## On-screen dial
 
-`odial-display` shows the menu, the open function and its value while the dial is open. It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
+`odial-display` shows the menu, the open function and its value while the dial is open, and which keys you can [hold to use a function at once](#turning-with-a-key-held). It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.
 
 It needs a desktop with the layer-shell protocol. KDE Plasma, Sway and Hyprland have it, GNOME does not. The dial works without it, but you do not see which function you pick. The same is true if you switch the picture off in the settings.
 

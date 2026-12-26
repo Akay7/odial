@@ -28,4 +28,4 @@ The Python driver has nothing like it.
 
 ## Impact
 
-`src/{config,daemon,display}.rs`, `src/linux/modifiers.rs`, `src/windows/modifiers.rs`, `display/src/{message,picture}.rs`, the settings window, the README and docs/features.md. The messages get optional parts, so programs of different versions still understand each other. This change builds on `add-modifier-keys`.
+`src/{config,daemon,display,main,scheme}.rs`, `src/linux/modifiers.rs`, `src/windows/modifiers.rs`, `display/src/{look,message,picture}.rs`, `display/src/picture/keys.rs`, the settings window, the README and docs/features.md. The messages get optional parts, so programs of different versions still understand each other. This change builds on `add-modifier-keys`.

@@ -21,11 +21,17 @@ Not chosen: sending the keys of all functions with each menu. The display would 
 
 ### 2. Only what works is named
 
-`HeldKeys` tells whether the desktop answers at all: on Windows always, on Linux as soon as KWin has offered the protocol, and not after the connection has ended. `daemon::operate` passes a change on to `Machine` before the effects of the touches, so that the first menu after the swipe is right. It does not wait for the change: nothing on the screen has to change by itself for it.
+`HeldKeys` tells whether the desktop answers at all: on Windows always, on Linux as soon as KWin has offered the protocol, and not after the connection has ended. `daemon::operate` passes a change on to `Machine` before the effects of the touches, so that the first menu after the swipe is right. It does not wait for the change: nothing on the screen has to change by itself for it. So if the very first key is chosen while the menu is open on Linux, the menu names it from the next touch on that has an effect.
 
 ### 3. Pictures
 
-The words "Hold and turn" and "or hold" are smaller than titles and in the colour of the title, a little transparent if the contrast allows that: at least 4.5 to 1, as for all texts. A key is a rounded rectangle with its name, in the same colour, with a weak filling. Every style uses its own colours, `minimal` puts its label behind everything in the centre. In the compact size, "Hold and turn" may be left out if the list would become too small to read.
+The words "Hold and turn" and "or hold" are smaller than titles and in the colour of the title, a little transparent if the contrast allows that: at least 4.5 to 1, as for all texts. A key is a rounded rectangle with its name, in the same colour, with a weak filling. Every style uses its own colours, `minimal` puts its label behind everything in the centre. In the compact size, "Hold and turn" is left out with three keys, because the list would become too small to read.
+
+What turned out differently while drawing it:
+
+- The list has the same size in all styles, also in those with larger texts, because longer titles need the room.
+- In `dusk` the words are not transparent and the keys hardly filled, because its colours have no contrast to spare. In `minimal` the words are not transparent either, because nobody knows what is behind them.
+- The label of `minimal` is a little closer to the texts at the sides if it is high, so that its round corners stay inside the centre.
 
 ### 4. The settings window
 
@@ -36,4 +42,4 @@ The tip is below the buttons of the menu, where nothing follows, so that nothing
 ## Risks
 
 - Somebody who knows the keys sees the list each time the menu opens. It is where nothing was before, and is gone with the first step on the ring.
-- A held key on KDE Plasma works only while KWin answers. If the connection ends while the menu is open, the list stays until the next touch.
+- A held key on KDE Plasma works only while KWin answers. If the connection ends while the menu is open, the list stays until the next touch that has an effect.

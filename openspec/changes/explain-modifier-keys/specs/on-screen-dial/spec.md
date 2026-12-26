@@ -3,15 +3,23 @@
 ## ADDED Requirements
 
 ### Requirement: Keys in the centre
-The centre of a menu with nothing selected SHALL list the keys that the message names, each with the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key, and above the title of a function that a held key uses SHALL be this key. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre in every style and size; a title that is too long is shortened.
+The centre of a menu with nothing selected SHALL list the keys that the message names, each with the title of its function, below "Hold and turn". Below the title of a selected function SHALL be "or hold" with its key, and above the title of a function that a held key uses SHALL be this key. Keys SHALL look like those of a keyboard. All of it SHALL fit into the centre and be readable in every style and size.
 
 #### Scenario: One key
 - **WHEN** the menu opens and only Volume has a key, Shift
 - **THEN** the centre shows "Hold and turn" and below it the key Shift beside Volume
 
+#### Scenario: A title of two or three words
+- **WHEN** Ctrl has a function with a title that is a little too wide for the centre
+- **THEN** all titles of the list get smaller, to the same size, and none is shortened
+
 #### Scenario: Three keys with long titles
 - **WHEN** Shift, Ctrl and Alt each have a function with a title of 40 letters
 - **THEN** the centre lists all three, the titles end with "…", and nothing reaches the ring
+
+#### Scenario: Three keys in the compact size
+- **WHEN** the dial is compact and Shift, Ctrl and Alt each have a function
+- **THEN** the centre lists all three without "Hold and turn", which has no room there, and with letters as large as for two keys
 
 #### Scenario: Selected
 - **WHEN** Volume is selected in the menu and has the key Shift
