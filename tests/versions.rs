@@ -7,10 +7,14 @@ use odial::config::{Action, Config, Display, Layout, Position, Size, Style, Wind
 
 const FIRST: &str = include_str!("configs/0.1.0.toml");
 const GROUPS: &str = include_str!("configs/0.3.0.toml");
+const STYLES: &str = include_str!("configs/0.4.0.toml");
 const CURRENT: &str = include_str!("configs/current.toml");
 const LATER: &str = include_str!("configs/later.toml");
-const DEFAULTS: [&str; 2] =
-    [include_str!("configs/default-0.1.0.toml"), include_str!("configs/default-0.3.0.toml")];
+const DEFAULTS: [&str; 3] = [
+    include_str!("configs/default-0.1.0.toml"),
+    include_str!("configs/default-0.3.0.toml"),
+    include_str!("configs/default-0.4.0.toml"),
+];
 
 const PRESS: &str = "title = \"T\"\npress = { scroll = 1 }\n";
 
@@ -95,11 +99,7 @@ fn the_defaults_of_earlier_versions_still_are_the_defaults() {
     }
 }
 
-#[test]
-fn every_setting_of_this_version_is_known() {
-    let config = parse(CURRENT);
-    check_common(&config);
-    check_groups(&config);
+fn check_styles(config: &Config) {
     let display = Display {
         show: false,
         style: Style::Dusk,
@@ -109,7 +109,18 @@ fn every_setting_of_this_version_is_known() {
     };
     assert_eq!(config.display, display);
     assert!(!config.apps[0].profile.show);
-    assert_eq!(config.ignored, [""; 0]);
+}
+
+#[test]
+fn every_setting_of_this_version_is_known() {
+    // The first is the file of 0.4.0, which stays as it is.
+    for file in [STYLES, CURRENT] {
+        let config = parse(file);
+        check_common(&config);
+        check_groups(&config);
+        check_styles(&config);
+        assert_eq!(config.ignored, [""; 0]);
+    }
 }
 
 #[test]
