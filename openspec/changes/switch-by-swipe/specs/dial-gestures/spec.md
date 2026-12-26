@@ -41,7 +41,7 @@ Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, 
 - **THEN** nothing is switched
 
 ### Requirement: Opening and closing the dial
-Switching on SHALL leave the dial closed, unless a swipe has done it. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins the touch that opened the dial, it SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
+Switching on SHALL leave the dial closed, unless a swipe has done it. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins one of these touches, the dial SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
 
 #### Scenario: Only switched on
 - **WHEN** the dial is on because that of the touchpad driver was when odial started or the screen was unlocked, and no finger has touched it yet

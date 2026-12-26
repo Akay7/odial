@@ -19,4 +19,4 @@ While the ASUS dial keeps odial from working, the settings window SHALL say so o
 
 #### Scenario: Switched off meanwhile
 - **WHEN** the user stops the service of the ASUS dial and returns to the open window
-- **THEN** the window no longer mentions them
+- **THEN** the window no longer mentions it

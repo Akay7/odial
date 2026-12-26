@@ -25,7 +25,7 @@ Nothing changes on Linux. The Python driver only supports Linux.
 
 ### Modified Capabilities
 
-- `settings-window`: look, words, programs, shortcuts, saving and one window on Windows.
+- `settings-window`: look, words, programs, shortcuts, saving and one window on Windows. What happens after saving on Linux is only described more precisely.
 - `active-window`: the window above the dial.
 - `configuration`: whole names in `match`.
 - `on-screen-dial`: a click on the dial raises the window.
