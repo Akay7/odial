@@ -26,6 +26,47 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  # Builds the installer for Windows, then installs, updates and removes odial with it. The release
+  # publishes the very file that passed here.
+  windows-installer:
+    # The first with the build of Windows 11 24H2, which odial needs
+    runs-on: windows-2025
+    defaults:
+      run:
+        # Windows PowerShell, for which the scripts are written
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging\windows\inno-setup.ps1
+      - run: packaging\windows\build-installer.ps1
+      - name: Install, update and remove odial
+        run: >
+          packaging\windows\test-installer.ps1
+          -Setup (Get-Item target\installer\*-setup.exe).FullName
+          -TooOld target\installer-too-old\too-old-setup.exe
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-check
+          path: target/installer-check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: target/installer
+          if-no-files-found: error
+
   # The installed odial in a virtual machine, see tests/vm
   system-tests:
     runs-on: ubuntu-24.04
