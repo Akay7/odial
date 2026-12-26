@@ -40,7 +40,7 @@ All other changes for Windows must be finished. "On the laptop" means the PX13 w
 
 ## 5. Release
 
-- [ ] 5.1 Add the job `windows-installer` to `ci.yml`. A branch whose Setup lacks a file on purpose fails, without it the job passes, and Setup and checksum are in the artifact *(written, on the branch `windows-ci-installer`, because it needs a permission to push it. Never run)*
+- [ ] 5.1 Add the jobs `windows`, with format, clippy and tests, and `windows-installer` to `ci.yml`. A branch whose Setup lacks a file on purpose fails, without it the job passes, and Setup and checksum are in the artifact *(written, on the branch `windows-ci-installer`, because it needs a permission to push it. Never run)*
 - [ ] 5.2 Add both files to `release.yml`, and see on a fork, or in a private copy without the variable for OBS, that a tag with a broken installer publishes nothing and one with a good installer publishes the archive, Setup and both checksums. Ask the owner before creating that copy, and before deleting it *(written, on the same branch. Never run)*
 - [x] 5.3 docs/releasing.md: the installer, its version of Inno Setup and how to change it, the texts in `missing-licences`, and the list for the laptop. The list has light, swipe and ring, the pointer, menus per app, preview, dragging, the light and dark mode, sleep, locking, signing out while the dial is on, a second account, updating with the settings window open, and uninstalling with the ASUS dial back, also from an account without administrator rights; each entry says what must be seen
 

@@ -204,6 +204,8 @@ The installer's "Restart Manager" uses the same messages, which is fine.
 
 A program that is ended by force cannot clean up. As on Linux, the light then goes off when odial starts again.
 
+All this is about the light that odial switches. While the driver of ASUS switches the dial, as on the PX13, odial leaves the light alone, also at the end, see decision 6 of `follow-windows-desktop`. Then it stays as it is after signing out.
+
 ### 9. Console programs that open no console
 
 The usual way is a GUI program that attaches to the console it was started from. But a shell does not wait for a GUI program and does not get its status, so `odial --check && odial --reload` would not work, and its text would appear behind the next prompt.
@@ -240,7 +242,7 @@ Alternative: the session collects the output of both programs, as the journal do
 ## Risks / Trade-offs
 
 - [Another account takes the name of a pipe first] → It gets nothing, because the owner is checked. But odial then ends with status 2. Accepted: this needs an account of the same computer that means harm, and the message says it.
-- [Signing out behaves differently in reality than in the test, which sends the messages itself] → Task 5.5 signs out on the laptop. With the light, this can only be checked once `read-windows-touchpad` is merged, so the list of `install-on-windows` needs it, too.
-- [The computers of GitHub have no usable desktop for the hidden window] → Task 5.1 shows it. Then that test only runs on the laptop, and AGENTS.md says so.
+- [Signing out behaves differently in reality than in the test, which sends the messages itself] → Signing out on the laptop is in docs/windows-trials.md, and in the list of docs/releasing.md.
+- [The computers of GitHub have no usable desktop for the hidden window] → The job for Windows shows it, which belongs to task 5.1 of `install-on-windows`. Then that test only runs on the laptop, and AGENTS.md says so.
 - [Tests stop or change an odial that is in use] → Every test has its own `ODIAL_PIPES`, `APPDATA` and `LOCALAPPDATA`. So `files` has to read these variables instead of asking Windows for the folders. Stage 1 has done so already.
 - [Tests that now run on both systems no longer check the same on Linux] → What they expect there stays as it is, and `tests/vm/run.sh` passes.
