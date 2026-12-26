@@ -1,6 +1,9 @@
 //! Keep this the only test here: `tracing` remembers for the whole process which messages are
 //! wanted, so tests that run beside it would disturb it.
 
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::io;
 use std::sync::{Arc, Mutex};
 
@@ -114,6 +117,7 @@ async fn log_of(
 ) -> String {
     let written = Written::default();
     let writer = written.clone();
+    listener::keep_another();
     let subscriber = log::subscriber(filter.parse().unwrap(), hide_touches, move || writer.clone());
     let _guard = tracing::subscriber::set_default(subscriber);
 

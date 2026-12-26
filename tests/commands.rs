@@ -1,5 +1,8 @@
 //! Commands of the user, which run in the shell of the system: `sh` or `cmd`.
 
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -87,6 +90,7 @@ impl Write for Log {
 async fn commands_that_fail_or_cannot_start_are_logged() {
     let log = Log::default();
     let writer = log.clone();
+    listener::keep_another();
     let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
     let _guard = tracing::subscriber::set_default(subscriber);
     run_command("impossible\0command");

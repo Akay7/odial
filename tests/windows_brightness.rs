@@ -2,6 +2,9 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/listener.rs"]
+mod listener;
+
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -211,6 +214,7 @@ impl Write for Log {
 fn without_a_screen_the_log_says_why_once_and_it_is_tried_again() {
     let log = Log::default();
     let writer = log.clone();
+    listener::keep_another();
     let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
     let (sender, steps) = mpsc::channel();
     sender.send(1).unwrap();
