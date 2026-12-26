@@ -42,6 +42,10 @@ Shared already: `window` (what the window shows and does), `document`, `file`, `
 | Start menu folder | 124 entries. 77 have a target, 47 are packages. Reading all took a second through PowerShell |
 | Entries among them | Websites, a help file, consoles for administrators (`.msc`), a website opened by `explorer.exe`, `cmd.exe` with a script |
 | `SegUIVar.ttf` | One family, "Segoe UI Variable", with weights from 300 to 700 |
+| The program itself, unoptimised, at 250 % in dark mode | The title bar is dark, the text is Segoe UI and headings are semibold. The surface of the window was `#191A1B` when it was seen first and `#202020` from its first picture on, never white |
+| The same, optimised | The window is there 0.95 seconds after the start and has its first picture 0.1 seconds later. It uses 24 MB |
+| Reading the Start menu in Rust | 0.6 to 1.1 seconds, unoptimised and not right after a start of the computer |
+| Another helper window of winit | It is visible for Windows, 32 points large, transparent, and a tool window. A search for visible windows without an owner finds it |
 
 ## Goals / Non-Goals
 
@@ -53,15 +57,16 @@ Shared already: `window` (what the window shows and does), `document`, `file`, `
 
 ### 1. A second set of controls beside Breeze
 
-`Colours` gets a private field with the toolkit, `Breeze` or `Windows`. `Colours::of(scheme)` stays Breeze, `Colours::windows(scheme)` is new. Every style function, such as `button` or `switch`, chooses by it; those for Windows are in `settings/src/colours/windows.rs`. `Colours::sizes()` gives what `window.rs` has as numbers today. Both sets compile on both systems.
+`Colours` gets a private field with the toolkit, `Breeze` or `Windows`. `Colours::of(scheme)` stays Breeze, `Colours::windows(scheme, line)` is new, where `line` says how strong lines are, see stage 5. Every style function, such as `button` or `switch`, chooses by it; those for Windows are in `settings/src/colours/windows.rs`. `Colours::sizes()` gives what `window.rs` has as numbers today. Both sets compile on both systems.
 
 | Size | Breeze, as today | Windows |
 |---|---|---|
 | Text, small text | 16, 13 | 14, 12 |
+| Text on the small buttons beside a function | 13 | 14 |
 | Heading | 20 | 20, semibold |
 | Corners of controls, of dialogs and lists that open | 5, 5 | 4, 8 |
-| Space in a button, above and beside the text | 5, 10 | 7, 11, so it is 32 high |
-| Space in a field | 5 | 7, 10 |
+| Space in a button, above and beside the text | 5, 10 | 6.9, 11, so with a line of 18.2 it is 32 high |
+| Space in a field | 5 | 6.9, 10 |
 | Switch, choice (`radio`) | 16, 16 | 20 with a knob of 12, 20 |
 
 The colours are those of WinUI (`Common_themeresources_any.xaml`), with its opacities as they are. `Scheme` gives the backgrounds, texts and the two shades of the accent.
@@ -81,7 +86,8 @@ The colours are those of WinUI (`Common_themeresources_any.xaml`), with its opac
 - **A chosen entry** keeps its text colour and gets a bar in the accent colour at its left edge, 3 wide and 16 high. A tab gets it below its text, 16 wide.
 - **A switch or choice that is on** is filled with the accent colour, and its knob or dot has `selected_text`.
 - **A field** has the same border on all sides, in the accent colour while it is used. Windows only draws a stronger line at the bottom, which `text_input` cannot do.
-- **The dialog** has three buttons of the same width, as in Windows.
+- **The main button** keeps its full colour under the pointer if its text could not be read on 90 % of it, with a contrast below 4.5 to 1. While it is pressed it has 80 %, as in Windows, and 3 to 1 is enough for that moment.
+- **The dialog** has three buttons of the same width, in a part of their own with the colour of the window, as in Windows.
 - **With a contrast theme** (`line` of the scheme is 1), lines have the colour of the text, and a chosen entry has `selection` and `selected_text`. Opacities would make them invisible.
 
 ### 2. Font and window
@@ -96,7 +102,7 @@ Closing a minimised window with changes, for example from its picture in the tas
 
 ### 3. Changes in Windows while the window is open
 
-`UISettings.ColorValuesChanged` reports mode, accent and contrast themes. It calls from a thread of its own, and only as long as the object lives. The handler sends into a channel, and the stream from it, which also keeps the object, becomes `Message::Scheme`, in the same way as `Recalled` today. For every event `scheme::chosen` is read again. An unchanged scheme is not sent. Whether the new colours can already be read when the event comes is not certain, so it is read once more 200 ms later. Task 1.5 tries it.
+`UISettings.ColorValuesChanged` reports mode, accent and contrast themes. It calls from a thread of its own, and only as long as the object lives. The handler sends into a channel, and the stream from it, which also keeps the object, becomes `Message::Colours`, in the same way as `Recalled` today. For every event `scheme::chosen` is read again. An unchanged scheme is not sent. Whether the new colours can already be read when the event comes is not certain, so it is read once more 200 ms later. Task 1.5 tries it. `changes::follow` has these rules, and gets the events, the pause and what to read, so its test needs no Windows settings.
 
 `Message::Mode` stays for Linux without KDE.
 
@@ -119,9 +125,9 @@ The page for the dial already lists `Style::LOOKS` and marks `document.style().l
 
 ### 5. Programs of the Start menu
 
-`settings/src/windows/start_menu.rs` reads the folder `shell:AppsFolder`, which has desktop programs and packages alike: `SHGetKnownFolderItem(FOLDERID_AppsFolder)`, `BindToHandler(BHID_EnumItems)`, and for each `IShellItem2` the name (`SIGDN_NORMALDISPLAY`), the id (`SIGDN_PARENTRELATIVEPARSING`), `PKEY_Link_TargetParsingPath` and `PKEY_Link_Arguments`. Neither an entry that fails nor an unknown one stops the rest.
+`settings/src/windows/applications.rs` reads the folder `shell:AppsFolder`, which has desktop programs and packages alike: `SHGetKnownFolderItem(FOLDERID_AppsFolder)`, `BindToHandler(BHID_EnumItems)`, and for each `IShellItem2` the name (`SIGDN_NORMALDISPLAY`), the id (`SIGDN_PARENTRELATIVEPARSING`), `PKEY_Link_TargetParsingPath` and `PKEY_Link_Arguments`. Neither an entry that fails nor an unknown one stops the rest.
 
-A pure function makes an `Application` of these four texts, or nothing. Its classes must fit the class that stage 3 builds:
+A pure function in `settings/src/start_menu.rs`, tested on both systems, makes an `Application` of these four texts, or nothing. Its classes must fit the class that stage 3 builds:
 
 1. **Package** (no target, id with `!`): the id. The version is not in it, so it survives updates.
 2. **File Explorer** (id `Microsoft.Windows.Explorer`): `explorer`.
@@ -146,13 +152,15 @@ Presets and layouts keep one table with a branch where the systems differ.
 | Function | Windows | Source |
 |---|---|---|
 | "Undo and redo" in the list | Ctrl + Y | Usual in Windows |
-| Audacity 3, Shotcut, FreeCAD | Only Ctrl + Y | Their sources. FreeCAD takes the first standard key of Qt |
-| GIMP | Ctrl + Y | As on Linux |
-| MuseScore, LibreOffice | Both, so Ctrl + Y | Their sources |
-| Blender, Krita, Kdenlive | Ctrl + Shift + Z | Their sources, and KDE's standard keys |
-| VLC: seek, volume, speed | As on Linux | Its source |
+| Audacity 3 | Only Ctrl + Y | `src/menus/EditMenus.cpp` |
+| Audacity 4 | Only Ctrl + Shift + Z. Its program is `Audacity4.exe`, so it has an entry of its own | `src/app/configs/data/shortcuts.json`, `src/app/CMakeLists.txt` |
+| Shotcut | Only Ctrl + Y | `src/mainwindow.cpp` |
+| FreeCAD | Ctrl + Y, the first one that Qt has for `QKeySequence::Redo` on Windows | `src/Gui/CommandDoc.cpp`, `qplatformtheme.cpp` in Qt |
+| GIMP | Ctrl + Y, as on Linux | `app/actions/edit-actions.c` |
+| Inkscape, LibreOffice, MuseScore | Both, so Ctrl + Y | `share/keys/inkscape.xml`, `Accelerators.xcu`, Qt's standard keys |
+| Blender, Krita, Kdenlive | Ctrl + Shift + Z | `blender_default.py`, `kritamenu.action`, `kstandardshortcut.cpp` in KConfig |
 
-Not checked: Inkscape, Audacity 4, and all other functions in `layouts`. Task 3.4 checks each against the documentation or source for Windows. What is not a default there is left out.
+Every other function of `layouts` has the same shortcut on Windows. Checked on 2026-12-26 against the newest sources: Firefox and Thunderbird (`browser-sets`, `ShortcutUtils`, `mainKeySet`), Chrome (`accelerator_table.cc` and its help for Windows), LibreOffice, Shotcut, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC (`libvlc-module.c`), mpv (`input.conf`), Okular and VS Code. For **Cuts** in Kdenlive only lists of shortcuts by others were found, which agree. None of it was tried in the programs on Windows, see task 3.5.
 
 Names: `chrome.exe` needs the entry `=chrome` in `layouts`. It must be the whole class, because websites that Chrome installed have the id `Chrome._crx_…`. All others are found by the names that are there already.
 
@@ -182,7 +190,7 @@ iced's own `set_level` is not enough: `HWND_NOTOPMOST` puts the window above all
 
 The dial makes itself topmost each time it appears, and would then cover an active settings window. So after that, if `GetForegroundWindow()` is the settings window, the display puts that one on top again with `HWND_TOPMOST` and `SWP_ASYNCWINDOWPOS`.
 
-`odial::windows::settings` finds the window, for the display and for raising: `find()` goes through `EnumWindows` from front to back and takes the first that is visible, has no owner, and whose program (`QueryFullProcessImageNameW`) is `odial-settings.exe` beside the own program, without case. A minimised window is visible for Windows. winit's helper windows are not. It draws nothing, so it may be in `odial`.
+`odial::windows::settings` finds the window, for the display and for raising: `find()` goes through `EnumWindows` from front to back and takes the first that is visible, has no owner, and whose program (`QueryFullProcessImageNameW`) is `odial-settings.exe` beside the own program, without case. A minimised window is visible for Windows. A helper window of winit is visible, too, but a tool window, so these are left out. It draws nothing, so it may be in `odial`.
 
 ### 9. Opening and raising with a click on the dial
 
@@ -204,7 +212,7 @@ The file name gets `env::consts::EXE_SUFFIX`; without it the program beside the 
 
 ### 10. One window from the Start menu
 
-A second start from the Start menu must not trust the lock: while a click on the dial is opening a window, the display holds it for that window. So the window has the mutex `Local\odial-settings`, which exists as long as the window does.
+A second start from the Start menu must not trust the lock: while a click on the dial is opening a window, the display holds it for that window. So the window has the mutex `Local\odial-settings`, which exists as long as the window does. `ODIAL_PIPES` takes the place of `odial` in its name, so that tests do not meet a window in use.
 
 A start without `--config` creates it. If it is new, the window opens. If it exists, this start raises the other window as in decision 9, but without `recall`, because nobody has clicked on the dial, and ends. The other window may still be starting or just ending, so both steps are repeated every 50 ms for up to five seconds.
 
@@ -240,7 +248,7 @@ Asking each time the window becomes active needs no timer, and that is when the 
 
 - [Rules for the Start menu miss a program: its window belongs to another file, as with Git Bash] → Its menu never applies. The user can write the right name into the file, and the README says how to find it. New hosts and helpers are added to the list.
 - [Reading the Start menu takes longer after the computer has just started] → The window opens anyway, and names come later. Task 3.2 measures it.
-- [The window flashes white before its first picture in dark mode: iced shows it, and draws after that] → Task 1.6 looks. If so: open it with `visible: false`, hide it from the user with `DWMWA_CLOAK` in `window::run`, show it with `set_mode`, and take the cloak away after the first frame. A window that is only hidden would never draw that frame. This way is not tried yet.
+- [The window flashes white before its first picture in dark mode: iced shows it, and draws after that] → Its surface was dark from the start, see above. Task 1.6 looks with eyes. If it does flash: open it with `visible: false`, hide it from the user with `DWMWA_CLOAK` in `window::run`, show it with `set_mode`, and take the cloak away after the first frame. A window that is only hidden would never draw that frame. This way is not tried yet.
 - [Two starts at the same moment] → The mutex decides, and only one opens a window.
 - [A program that runs as administrator is in front] → Windows lets no ordinary program come before it. The button in the taskbar flashes.
 - [The colours of WinUI change with a new Windows] → They are copied as numbers, and stay as they are until someone changes them.

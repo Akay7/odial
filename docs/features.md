@@ -47,7 +47,7 @@ Each stage is a change in `openspec/changes`. 31 to 33 only need 30, so they can
 | 32 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 30 | in progress |
 | 33 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, but nothing is drawn yet | 30 | in progress |
 | 34 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, also in the colours of Windows | 33 | planned |
-| 35 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu | 32, 33, 34 | planned |
+| 35 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu, `odial-settings`. The dial does not open them yet | 32, 33, 34 | in progress |
 | 36 | Installer (`install-on-windows`) | One setup file, starting at sign-in, and switching off the dial of ASUS | all | planned |
 
 ## Later

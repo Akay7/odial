@@ -560,3 +560,12 @@ fn the_settings_window_keeps_the_window_before() {
     assert_eq!(settings.after(None), settings);
     assert_eq!(settings.after(Some(window("gimp"))).window, window("gimp"));
 }
+
+#[test]
+fn the_examples_in_the_readme_are_valid() {
+    let examples: Vec<_> = include_str!("../README.md").split("```toml").skip(1).collect();
+    assert!(!examples.is_empty());
+    for example in examples {
+        parse(example.split_once("```").expect("it ends").0);
+    }
+}
