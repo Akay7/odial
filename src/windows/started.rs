@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread::{self, JoinHandle};
 use std::{env, io};
 
-use tracing::warn;
+use tracing::debug;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 /// The program next to this one. All programs of odial are in one folder on Windows, so it is not
@@ -24,12 +24,13 @@ impl Started {
     pub fn new(command: &mut Command, lock: Option<File>) -> io::Result<Self> {
         // The program has a log of its own.
         let command = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        // Only the program that was used last may bring a window to the front. That is this one,
-        // with the click on the dial, and it passes that on until the next click or key. Windows
-        // refuses to do so for only the new program, because that has no window yet.
+        // Only the program that was used last may bring a window to the front. After a click on
+        // the dial, that is this one, and it passes that on until the next click or key. Windows
+        // refuses to do so for only the new program, because that has no window yet. After a
+        // touch, nobody has the right, and the settings program gets it by itself.
         // SAFETY: always allowed.
         if let Err(error) = unsafe { AllowSetForegroundWindow(ASFW_ANY) } {
-            warn!("the settings may open behind other windows: {error}");
+            debug!("the settings have to come to the front by themselves: {error}");
         }
         let mut program = command.spawn()?;
         Ok(Self(thread::spawn(move || {

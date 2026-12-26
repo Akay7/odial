@@ -168,6 +168,11 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
 }
 
+/// One event of the mouse that does nothing: no way, no button, no wheel.
+pub fn nothing() -> INPUT {
+    mouse(MOUSE_EVENT_FLAGS(0), 0)
+}
+
 /// What a combination of keys is on Windows.
 pub struct Shortcut {
     /// Presses the keys in order.

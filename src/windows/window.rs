@@ -18,13 +18,15 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND, FindWindowExW, GetClassNameW,
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, KillTimer, SetTimer, WM_TIMER,
+    EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW,
+    GetWindowThreadProcessId, KillTimer, SetTimer, WM_TIMER,
 };
 use windows::core::{Owned, PCWSTR, PWSTR, w};
 
 use super::events::{self, Events};
 use super::messages::{Kind, Message, MessageThread};
+use super::settings::are_minimised_of;
 use crate::config::{Active, Window};
 
 /// Is beside `odial.exe`.
@@ -177,26 +179,33 @@ pub(super) fn settings_program() -> Option<String> {
 /// Reports the active window until the thread is dropped.
 pub fn follow() -> io::Result<(MessageThread, watch::Receiver<Active>)> {
     // SAFETY: always allowed.
-    follow_with(|| unsafe { GetForegroundWindow() })
+    follow_with(|| unsafe { GetForegroundWindow() }, settings_program().unwrap_or_default())
 }
 
-/// The same with somebody else who says which window is active.
+/// The same with somebody else who says which window is active, and the path of the settings
+/// program.
 pub fn follow_with(
     active: impl FnMut() -> HWND + Send + 'static,
+    settings: String,
 ) -> io::Result<(MessageThread, watch::Receiver<Active>)> {
     let (reports, windows) = watch::channel(Active::default());
     let setup = |own| {
         let mut follower = Follower {
             active,
-            settings: settings_program().unwrap_or_default(),
+            settings,
             reports,
             window: HWND::default(),
             titles: None,
             waits: 0,
-            _changes: Events::everywhere(own, EVENT_SYSTEM_FOREGROUND)?,
+            look_again: true,
+            _changes: [
+                Events::everywhere(own, EVENT_SYSTEM_FOREGROUND)?,
+                Events::everywhere(own, EVENT_SYSTEM_MINIMIZESTART)?,
+                Events::everywhere(own, EVENT_SYSTEM_MINIMIZEEND)?,
+            ],
             _com: Com::new()?,
         };
-        follower.look(own);
+        follower.look(own, true);
         Ok(follower)
     };
     let thread = MessageThread::start("active window", Kind::MessageOnly, setup, Follower::handle);
@@ -214,7 +223,9 @@ struct Follower<Ask> {
     titles: Option<Events>,
     /// How often it was looked at because something was missing.
     waits: u32,
-    _changes: Events,
+    /// Windows tells that a window will be minimised before it is.
+    look_again: bool,
+    _changes: [Events; 3],
     /// The last one, because it has to outlive what uses it.
     _com: Com,
 }
@@ -223,21 +234,25 @@ impl<Ask: FnMut() -> HWND> Follower<Ask> {
     fn handle(&mut self, message: Message) -> Option<LRESULT> {
         match message.id {
             events::NEWS => {
-                events::seen();
+                let is_more = events::seen();
                 self.waits = 0;
-                self.look(message.window);
+                self.look_again |= is_more;
+                self.look(message.window, is_more);
             }
             WM_TIMER => {
                 self.waits += 1;
-                self.look(message.window);
+                let look_again = std::mem::take(&mut self.look_again);
+                self.look(message.window, look_again);
             }
             _ => return None,
         }
         Some(LRESULT(0))
     }
 
-    fn look(&mut self, own: HWND) {
+    /// `at_settings` says whether to look for the settings windows, too. That takes longer.
+    fn look(&mut self, own: HWND, at_settings: bool) {
         let window = (self.active)();
+        let mut new = self.reports.borrow().clone();
         // There is none for a moment while the user changes windows.
         let mut is_waiting = window.is_invalid();
         if !is_waiting {
@@ -249,17 +264,19 @@ impl<Ask: FnMut() -> HWND> Follower<Ask> {
             }
             let seen = read(window);
             is_waiting = seen.is_waiting();
-            let described = describe(&seen, &self.settings);
-            self.reports.send_if_modified(|current| {
-                let new = current.after(described);
-                let changed = *current != new;
-                *current = new;
-                changed
-            });
+            new = new.after(describe(&seen, &self.settings));
         }
+        if at_settings {
+            new.are_settings_hidden = are_minimised_of(&self.settings);
+        }
+        self.reports.send_if_modified(|current| {
+            let changed = *current != new;
+            *current = new;
+            changed
+        });
         // SAFETY: these only take numbers.
         unsafe {
-            if is_waiting && self.waits < MOST_WAITS {
+            if (is_waiting || self.look_again) && self.waits < MOST_WAITS {
                 SetTimer(Some(own), TIMER, WAIT.as_millis() as u32, None);
             } else {
                 // It fails if there is none.

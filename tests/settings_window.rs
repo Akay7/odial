@@ -6,14 +6,18 @@
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use odial::windows::settings::{active_of, find_of, find_usual_of, is_active, mark, raise};
+use odial::windows::settings::{
+    active_of, are_minimised_of, find_of, find_usual_of, is_active, mark, raise,
+};
+use odial::windows::window::follow_with;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, IsIconic,
-    IsZoomed, LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_HIDE, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, ShowWindow, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MINIMIZESTART,
+    GWL_EXSTYLE, GetForegroundWindow, IsIconic, IsZoomed, LWA_ALPHA, MSG, OBJID_WINDOW, PM_REMOVE,
+    PeekMessageW, RegisterClassW, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWMINNOACTIVE,
+    SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, WINDOW_EX_STYLE,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::w;
 
@@ -92,10 +96,40 @@ impl Drop for TestWindow {
     }
 }
 
+/// What odial learns about the settings while they are minimised, as this window is.
+fn check_hidden(program: &str, window: &TestWindow) {
+    assert!(are_minimised_of(program));
+    // SAFETY: always allowed.
+    let active = || unsafe { GetForegroundWindow() };
+    let (_thread, windows) = follow_with(active, program.into()).unwrap();
+    let hidden = || windows.borrow().are_settings_hidden;
+    assert!(window.wait(hidden), "minimised before odial started");
+    window.show(SW_SHOWNOACTIVATE);
+    assert!(window.wait(|| !hidden()), "shown again");
+    window.show(SW_SHOWMINNOACTIVE);
+    assert!(window.wait(hidden), "minimised again");
+
+    let other = TestWindow::new(None, WINDOW_EX_STYLE(0));
+    other.show(SW_SHOWNOACTIVATE);
+    assert!(!are_minimised_of(program), "one of two");
+    window.show(SW_SHOWNOACTIVATE);
+    assert!(window.wait(|| !hidden()));
+    window.show(SW_SHOWMINNOACTIVE);
+    thread::sleep(Duration::from_millis(300));
+    assert!(!hidden(), "one of two");
+    drop(other);
+    // Closing the active window makes another one the active one. This one cannot be that, so any
+    // news has to do.
+    // SAFETY: it only tells others about the window.
+    unsafe { NotifyWinEvent(EVENT_SYSTEM_MINIMIZESTART, window.0, OBJID_WINDOW.0, 0) };
+    assert!(window.wait(hidden), "the other one is closed");
+}
+
 #[test]
 fn the_window_of_a_program_is_found_and_raised() {
     let program = env::current_exe().unwrap().display().to_string();
     assert_eq!(find_of(&program), None, "there is none yet");
+    assert!(!are_minimised_of(&program));
     // As winit has one, in front or behind.
     let tool = TestWindow::new(None, WS_EX_TOOLWINDOW);
     tool.show(SW_SHOWNOACTIVATE);
@@ -126,6 +160,7 @@ fn the_window_of_a_program_is_found_and_raised() {
     drop(owned);
     window.show(SW_SHOWMINNOACTIVE);
     assert_eq!(find_of(&program), Some(window.0), "minimised");
+    check_hidden(&program, &window);
     window.show(SW_HIDE);
     assert_eq!(find_of(&program), None);
 

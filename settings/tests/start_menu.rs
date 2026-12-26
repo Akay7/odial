@@ -1,8 +1,9 @@
 //! What the entries of the Start menu say about the windows of their programs.
 
+use odial::config::{Config, Menu, Window};
 use odial_settings::applications::{Application, merged};
 use odial_settings::layouts;
-use odial_settings::start_menu::{Entry, application};
+use odial_settings::start_menu::{Entry, application, is_same, pattern};
 
 const FIREFOX: Entry = Entry {
     name: "Firefox",
@@ -163,11 +164,53 @@ fn versions_of_a_program_are_one() {
     assert_eq!(found, [blender]);
 }
 
+fn window(class: &str, executable: &str) -> Window {
+    Window { class: class.into(), executable: executable.into(), title: "x".into() }
+}
+
+/// For the app that was used last, which need not be in the Start menu.
+#[test]
+fn an_app_is_saved_with_the_whole_name_of_its_program() {
+    let store = r"C:\Program Files\WindowsApps\Calculator_11_x64\CalculatorApp.exe";
+    for (window, expected) in [
+        (window("BEGame", r"C:\Games\Blue Estate\BEGame.exe"), Some("=BEGame")),
+        (window("CalculatorApp Microsoft.Calculator_8we!App", store), Some("=CalculatorApp")),
+        // Windows does not tell the program.
+        (window("Some.Id", ""), Some("=Some.Id")),
+        // The desktop, the taskbar and the Start menu.
+        (window("", ""), None),
+    ] {
+        assert_eq!(pattern(&window).as_deref(), expected, "{window:?}");
+        let Some(expected) = expected else { continue };
+        let config = format!(
+            "[[app]]\nmatch = [\"{expected}\"]\n[[app.function]]\ntitle = \"a\"\nclockwise = {{ scroll = 1 }}\n"
+        );
+        assert_eq!(Config::parse(&config).unwrap().menu_for(&window), Menu::App(0));
+    }
+}
+
+#[test]
+fn an_installed_program_is_recognised_by_its_window() {
+    let firefox = window("firefox 308046B0AF4A39CB", FIREFOX.target);
+    let gimp = window("gimp-3.2", r"C:\Program Files\GIMP 3\bin\gimp-3.2.exe");
+    for (entry, window, expected) in [
+        ("=firefox", &firefox, true),
+        ("=Firefox", &firefox, true),
+        ("=308046B0AF4A39CB", &firefox, true),
+        ("=fire", &firefox, false),
+        // Without its version, as from the Start menu.
+        ("gimp", &gimp, true),
+        ("gimp", &window("gimpgame", r"C:\gimpgame.exe"), false),
+        ("gimp", &window("", ""), false),
+    ] {
+        assert_eq!(is_same(entry, window), expected, "{entry} {window:?}");
+    }
+}
+
 /// What the Start menu says, what odial sees of the window, and what is saved, together.
 #[cfg(target_os = "windows")]
 #[test]
 fn the_menu_of_a_program_is_found_for_its_window() {
-    use odial::config::{Config, Menu};
     use odial::windows::window::{Seen, describe};
 
     let window = |executable: &str, id: &str| {

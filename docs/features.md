@@ -44,6 +44,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 43 | Switching by the swipe alone (`switch-by-swipe`) | Only the swipe switches the dial, on both systems, and it brings the dial to the screen at once. Holding the icon and the switch-off after two minutes are gone; `idle_timeout` can bring the latter back | in progress |
 | 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | in progress |
 | 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | in progress |
+| 46 | Holding the centre on Windows (`settings-by-holding-on-windows`) | Holding the centre brings the settings to the front also on Windows, the dial leaves the screen while they are minimised, and the app in use can be added | in progress |
 
 ## Windows 11 on the ProArt PX13
 

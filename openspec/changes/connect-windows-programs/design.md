@@ -76,10 +76,10 @@ To odial:
 
 | Request | Answer | Meaning |
 |---|---|---|
-| `{"type":"open"}` | `{"type":"menu","menu":2}` | "I am a settings window." The menu is the one for the window that was used last. From now on, this connection gets `recalled` |
+| `{"type":"open"}` | `{"type":"current","menu":2,"window":{"class":"…","executable":"…","title":"…"}}` | "I am a settings window." This is the window that was used last, and its menu. From now on, this connection gets `recalled` |
 | `{"type":"show","text":"…","menu":2}` | `done` or `refused` | The preview: the text of a whole configuration, or `null` for the file as it is, and the chosen menu |
 | `{"type":"active"}` | `{"type":"active","active":true}` | Whether the settings window is the active one |
-| `{"type":"recall"}` | `done` | Sends `{"type":"recalled","menu":0}` to every connection that has sent `open` |
+| `{"type":"recall"}` | `done` | Sends `{"type":"recalled","menu":0,"window":{…}}` to every connection that has sent `open` |
 | `{"type":"reload"}`, `{"type":"stop"}` | `done` | As the signals on Linux |
 
 To the display:

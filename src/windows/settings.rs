@@ -37,16 +37,25 @@ pub fn find_usual() -> Option<HWND> {
 /// their own do not count: hidden ones, dialogs of another window, and tool windows. winit has one
 /// of these in every program, which is visible for Windows and transparent for the user.
 pub fn find_of(program: &str) -> Option<HWND> {
-    find_usual_of(program).or_else(|| search(program, false))
+    find_usual_of(program).or_else(|| search(program, |_| true))
 }
 
 /// The same with the mark for the usual file.
 pub fn find_usual_of(program: &str) -> Option<HWND> {
-    search(program, true)
+    // SAFETY: it fails if the window is gone.
+    search(program, |window| unsafe { !GetPropW(window, USUAL).is_invalid() })
 }
 
-fn search(program: &str, is_usual: bool) -> Option<HWND> {
-    let mut search = Search { program: program.to_lowercase(), is_usual, found: None };
+/// Whether the program with this path has windows, and all of them are minimised.
+pub fn are_minimised_of(program: &str) -> bool {
+    // SAFETY: always allowed.
+    let is_shown = |window| unsafe { !IsIconic(window).as_bool() };
+    search(program, |_| true).is_some() && search(program, is_shown).is_none()
+}
+
+/// The front window of the program for which `counts` is true.
+fn search(program: &str, counts: fn(HWND) -> bool) -> Option<HWND> {
+    let mut search = Search { program: program.to_lowercase(), counts, found: None };
     // SAFETY: `search` is only used until this returns. It is an error if the search ends early.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
     search.found
@@ -54,8 +63,7 @@ fn search(program: &str, is_usual: bool) -> Option<HWND> {
 
 struct Search {
     program: String,
-    /// Whether only a window with the mark counts.
-    is_usual: bool,
+    counts: fn(HWND) -> bool,
     found: Option<HWND>,
 }
 
@@ -70,10 +78,9 @@ extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
             IsWindowVisible(window).as_bool()
                 && GetWindow(window, GW_OWNER).is_err()
                 && style & WS_EX_TOOLWINDOW.0 == 0
-                && (!search.is_usual || !GetPropW(window, USUAL).is_invalid())
         }
     };
-    if is_there() && belongs_to(window, &search.program) {
+    if is_there() && (search.counts)(window) && belongs_to(window, &search.program) {
         search.found = Some(window);
     }
     search.found.is_none().into()
@@ -104,7 +111,8 @@ pub fn is_active(window: HWND) -> bool {
 }
 
 /// Asks Windows to show the window in front of the others, as large as it was. Windows only does
-/// that for a program that the user has just used. It takes a moment, see `is_active`.
+/// that for a program that the user has just used, see `output::send_nothing`. It takes a moment,
+/// see `is_active`.
 pub fn raise(window: HWND) {
     // SAFETY: these fail if the window is gone, and do not wait for its program.
     unsafe {

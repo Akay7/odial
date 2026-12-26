@@ -109,6 +109,14 @@ impl Output {
     }
 }
 
+/// Makes this program the one that got the last input, and only that one may bring a window to the
+/// front. A finger on the touchpad gives this right to nobody. The pointer stays where it is.
+///
+/// Only for a program that the user has started to see its window.
+pub fn send_nothing() -> io::Result<()> {
+    send(&[keys::nothing()])
+}
+
 fn send(events: &[INPUT]) -> io::Result<()> {
     // SAFETY: the size is the one of the structure, which has the type that it says.
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };

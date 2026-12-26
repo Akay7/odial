@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 
 use anyhow::bail;
-use odial_settings::windows::only::{OnlyWindow, claim_with};
+use odial_settings::windows::only::{OnlyWindow, bring_with, claim_with};
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::Security::{
     ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
@@ -61,6 +61,28 @@ fn a_window_that_stays_behind_is_a_problem() {
     let raise = |_| bail!("it does not come to the front");
     let error = claim_with(&name, || Some(WINDOW), raise).err().expect("it is raised");
     assert!(error.to_string().contains("to the front"), "{error}");
+}
+
+/// Windows refuses a program that got no input, and a finger on the touchpad is none for it.
+#[test]
+fn a_window_that_windows_keeps_behind_is_raised_after_an_empty_event() {
+    let (asked, sent) = (Cell::new(0), Cell::new(0));
+    let ask = || asked.set(asked.get() + 1);
+    let send = || {
+        sent.set(sent.get() + 1);
+        Ok(())
+    };
+    bring_with(ask, || true, send).unwrap();
+    assert_eq!((asked.take(), sent.take()), (1, 0), "it was allowed at once");
+    bring_with(ask, || sent.get() == 1 && asked.get() == 2, send).unwrap();
+    assert_eq!((asked.take(), sent.take()), (2, 1));
+
+    let error = bring_with(ask, || false, || bail_io("no")).unwrap_err();
+    assert!(error.to_string().contains("to the front"), "{error}");
+}
+
+fn bail_io(text: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other(text))
 }
 
 /// As if it was started as administrator.

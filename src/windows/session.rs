@@ -113,7 +113,9 @@ pub fn follow(news: Arc<Notify>) -> io::Result<MessageThread> {
     };
     MessageThread::start("session", Kind::MessageOnly, setup, move |_, message| {
         match message.id {
-            events::NEWS => events::seen(),
+            events::NEWS => {
+                events::seen();
+            }
             WM_WTSSESSION_CHANGE => {}
             _ => return None,
         }

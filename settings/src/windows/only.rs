@@ -5,6 +5,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use odial::windows::output::send_nothing;
 use odial::windows::pipe::Names;
 use odial::windows::settings::{self, is_active};
 use windows::Win32::Foundation::{
@@ -88,15 +89,27 @@ pub fn raise() -> anyhow::Result<()> {
 }
 
 fn bring_to_front(window: HWND) -> anyhow::Result<()> {
+    bring_with(|| settings::raise(window), || is_active(window), send_nothing)
+}
+
+/// The same with others who ask Windows for it, know whether it has done so, and make this the
+/// program that got the last input.
+pub fn bring_with(
+    raise: impl Fn(),
+    is_active: impl Fn() -> bool,
+    send_nothing: impl Fn() -> io::Result<()>,
+) -> anyhow::Result<()> {
     let start = Instant::now();
     loop {
-        settings::raise(window);
+        raise();
         sleep(RETRY_DELAY);
-        if is_active(window) {
+        if is_active() {
             return Ok(());
         }
         if start.elapsed() > RAISE_LIMIT {
             bail!("Windows does not bring the settings window to the front");
         }
+        // It also fails while Windows asks for an administrator. Then the time runs out.
+        let _ = send_nothing();
     }
 }

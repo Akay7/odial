@@ -9,8 +9,8 @@ use tracing::debug;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CHILDID_SELF, GetWindowThreadProcessId, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT,
-    WM_APP,
+    CHILDID_SELF, EVENT_OBJECT_NAMECHANGE, GetWindowThreadProcessId, OBJID_WINDOW, PostMessageW,
+    WINEVENT_OUTOFCONTEXT, WM_APP,
 };
 
 /// Own message: something has happened. Call `seen` before finding out what.
@@ -21,6 +21,8 @@ thread_local! {
     static FOLLOWED: RefCell<Vec<Followed>> = const { RefCell::new(Vec::new()) };
     /// Whether `NEWS` is on its way. One is enough, however much happens.
     static IS_POSTED: Cell<bool> = const { Cell::new(false) };
+    /// Whether there was more than new titles, which some programs have many times per second.
+    static IS_MORE: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Followed {
@@ -79,15 +81,17 @@ impl Drop for Events {
     }
 }
 
-/// From now on, there can be another `NEWS`.
-pub fn seen() {
+/// From now on, there can be another `NEWS`. Says whether anything else than a title has changed
+/// since the last time.
+pub fn seen() -> bool {
     IS_POSTED.set(false);
+    IS_MORE.replace(false)
 }
 
 /// Windows only calls this while the thread waits for messages.
 extern "system" fn on_event(
     hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     window: HWND,
     object: i32,
     child: i32,
@@ -100,9 +104,11 @@ extern "system" fn on_event(
         let counts = one.window.is_none_or(|followed| followed == window && is_window);
         counts.then_some(one.own)
     });
-    if let Some(own) = own
-        && !IS_POSTED.get()
-    {
+    let Some(own) = own else { return };
+    if event != EVENT_OBJECT_NAMECHANGE {
+        IS_MORE.set(true);
+    }
+    if !IS_POSTED.get() {
         // SAFETY: it only takes numbers, and fails if the window is gone.
         match unsafe { PostMessageW(Some(own), NEWS, WPARAM(0), LPARAM(0)) } {
             Ok(()) => IS_POSTED.set(true),

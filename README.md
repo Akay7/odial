@@ -115,7 +115,7 @@ A function can also be a group, such as "Programs" with several programs to star
 
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open and not minimised, the dial stays.
 
-Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure).
+Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure). Up to version 0.4 that happened after two minutes, so a file that you have copied from there can still have `idle_timeout = 120`; delete that line if the dial should stay on. The old settings `swipe` and `activation_time` have no effect any more.
 
 ## Configure
 
@@ -123,7 +123,7 @@ Click on the dial on the screen, hold its centre on the touchpad for a second, o
 
 The window opens on the menu of the app that you used last. While you work in it, the dial has the menu that you have chosen there, with every change before you save it, so you can try it. If you change to another app, the dial has the menu for that one, also with your changes. A dot marks the apps whose menu is not saved, and the window names them beside **Save**. **Save** keeps the changes; if you close the window without saving, the dial goes back to the saved menus. A new group is on the dial as soon as it has a function.
 
-The dial stays on the screen while the settings window is open, also beside or behind others. On KDE Plasma it leaves as usual while that window is minimised. If the window is minimised or behind others there, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now.
+The dial stays on the screen while the settings window is open, also beside or behind others. On KDE Plasma and on Windows it leaves as usual while that window is minimised. If the window is minimised or behind others there, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now.
 
 There are such menus for Firefox, Chrome and Chromium, Microsoft Edge, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 
@@ -307,13 +307,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
   .\odial --reload
   ```
 
-- **If a menu does not apply:** the window of a few programs belongs to another file than their entry in the Start menu, as with Git Bash. Open the program and type this in PowerShell, which lists the names of all programs with a window:
-
-  ```powershell
-  Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle
-  ```
-
-  Save a menu for the program in the settings, and then change its line `match` in the file to that name after `=`. For Git Bash it becomes `match = ["=mintty"]`.
+- **If a menu does not apply:** the window of a few programs belongs to another file than their entry in the Start menu, as with Git Bash. Open the program and hold the centre of the dial. The settings then ask whether to add it, and save the right name.
 
 - **Shortcuts that you cannot record:** Windows keeps many shortcuts with the Windows key for itself, and PrtScn. The settings then say so. Write such a shortcut into the file, where the Windows key is `KEY_LEFTMETA` and PrtScn is `KEY_SYSRQ`. This changes to another virtual desktop:
 

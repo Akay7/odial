@@ -9,16 +9,17 @@ use std::time::{Duration, Instant};
 
 use odial::config::{Active, Config, Menu, Window};
 use odial::windows::events::{self, Events};
-use odial::windows::messages::{Kind, MessageThread};
+use odial::windows::messages::{Kind, Message, MessageThread};
 use odial::windows::window::{self, Seen, describe};
 use tokio::sync::watch;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, EVENT_OBJECT_NAMECHANGE, RegisterClassW, SetWindowTextW,
-    WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_MINIMIZESTART,
+    OBJID_WINDOW, RegisterClassW, SetWindowTextW, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -178,15 +179,14 @@ fn a_window_that_is_gone_has_nothing() {
 
 // Following them
 
-/// Reports whenever there is news about a window.
-fn news_of(window: HWND, event: u32) -> (MessageThread, Receiver<()>) {
+/// Reports whenever there is news about a window, and whether that is more than a title.
+fn news_of(window: HWND, event: u32) -> (MessageThread, Receiver<bool>) {
     let (reports, received) = mpsc::channel();
     let window = window.0 as isize;
     let setup = move |own| Ok((Events::of(own, event, HWND(window as _))?, reports));
     let thread = MessageThread::start("news", Kind::MessageOnly, setup, |(_, reports), message| {
         if message.id == events::NEWS {
-            events::seen();
-            let _ = reports.send(());
+            let _ = reports.send(events::seen());
         }
         None
     });
@@ -233,8 +233,35 @@ fn a_new_title_is_news_but_only_for_that_window() {
     assert!(news.recv_timeout(Duration::from_millis(300)).is_err(), "news of another window");
     for title in ["two", "three"] {
         rename(named.window(), title);
-        news.recv_timeout(PATIENCE).unwrap();
+        assert!(!news.recv_timeout(PATIENCE).unwrap(), "only the title has changed");
         assert_eq!(window::read(named.window()).title, title);
+    }
+}
+
+#[test]
+fn something_else_than_a_title_is_told_apart() {
+    let named = window_named("one", None);
+    let window = named.window().0 as isize;
+    let (reports, received) = mpsc::channel();
+    let setup = move |own| {
+        let of = |event| Events::of(own, event, HWND(window as _));
+        Ok((of(EVENT_OBJECT_NAMECHANGE)?, of(EVENT_SYSTEM_MINIMIZESTART)?, reports))
+    };
+    let handle = |(_, _, reports): &mut (_, _, mpsc::Sender<bool>), message: Message| {
+        if message.id == events::NEWS {
+            let _ = reports.send(events::seen());
+        }
+        None
+    };
+    let _thread = MessageThread::start("news", Kind::MessageOnly, setup, handle).unwrap();
+    for _ in 0..2 {
+        rename(named.window(), "two");
+        assert!(!received.recv_timeout(PATIENCE).unwrap());
+        // SAFETY: it only tells others about the window.
+        unsafe {
+            NotifyWinEvent(EVENT_SYSTEM_MINIMIZESTART, named.window(), OBJID_WINDOW.0, 0);
+        }
+        assert!(received.recv_timeout(PATIENCE).unwrap());
     }
 }
 
@@ -273,7 +300,7 @@ impl Following {
         let active = Arc::new(AtomicIsize::new(active.0 as isize));
         let asked = active.clone();
         let (thread, windows) =
-            window::follow_with(move || HWND(asked.load(Relaxed) as _)).unwrap();
+            window::follow_with(move || HWND(asked.load(Relaxed) as _), SETTINGS.into()).unwrap();
         Self { active, thread, windows }
     }
 
