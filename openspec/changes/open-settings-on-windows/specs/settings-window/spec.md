@@ -122,10 +122,41 @@ On Windows, opening the settings from the Start menu while the window is open SH
 On Windows, the window SHALL open inside of the part of the screen that the taskbar leaves free. If it has no room there, it SHALL be made smaller.
 
 #### Scenario: Large scale
-- **WHEN** the window opens on a screen with 2880 x 1800 points at 250 %
+- **WHEN** the window opens on a screen with 2880 x 1800 pixels at 250 %
 - **THEN** all of it can be seen, with the button "Save", and nothing of it is behind the taskbar
 
 ## MODIFIED Requirements
+
+### Requirement: Saving
+No change to a menu SHALL be written before the user saves. Saving SHALL change only what the user changed: other sections and settings that the window does not show SHALL stay, and so SHALL comments, except those of something that the user deletes and those inside a list that is written in one piece, such as `app = [{ ... }]`. The window SHALL NOT write a configuration that odial refuses, and SHALL show the reason instead.
+
+#### Scenario: First use
+- **WHEN** there is no file and the user adds a menu for one application and saves
+- **THEN** the new file contains that application, and the built-in normal menu still applies
+
+#### Scenario: Hidden settings
+- **WHEN** the user changes the title of a function that has a `threshold` and a `value`
+- **THEN** both are still there after saving
+
+#### Scenario: Application without functions
+- **WHEN** an application has no functions and the user saves
+- **THEN** nothing is written, and the window names the application
+
+#### Scenario: File with a mistake
+- **WHEN** the existing file cannot be read by odial
+- **THEN** the window shows the mistake and does not overwrite the file
+
+#### Scenario: File changed meanwhile
+- **WHEN** another program has changed the file since the window was opened
+- **THEN** saving does not overwrite it, and the window says why
+
+#### Scenario: Closing
+- **WHEN** the user closes the window with changes that are not saved, or while something has been entered in a function
+- **THEN** the window asks first
+
+#### Scenario: Use at once
+- **WHEN** saving succeeds on Linux and odial runs as a service
+- **THEN** odial uses the new menus without the user doing anything else; if it does not run as a service, the window says so
 
 ### Requirement: Appearance
 On KDE Plasma the window SHALL use the colours of the user's colour scheme. On other desktops of Linux, or if they cannot be read, it SHALL use KDE's Breeze colours, light or dark as the desktop asks for.

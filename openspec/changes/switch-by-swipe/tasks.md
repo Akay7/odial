@@ -8,7 +8,8 @@ This change can only be archived after `follow-windows-desktop`, which adds the 
 - [x] 1.2 Write failing tests for the default of `idle_timeout` and for files with `activation_time` and `swipe`; change `config` and both default configurations
 - [x] 1.3 Change the system test: the dial is on the screen after the swipe; `tests/vm/run.sh` passes on GitHub
 - [x] 1.4 Update the README and docs/features.md
-- [ ] 1.5 On the PX13 with Windows, with the owner: the dial appears with the swipe, and not after unlocking the screen
+- [x] 1.5 On the PX13 with Windows, with the owner: the dial appears with the swipe (on 26 December. The logs of that afternoon have three swipes that switched it on, and each opened the dial at the same moment. Once, Windows covered the desktop for two seconds, as it does to ask for an administrator. Then the dial was on again and stayed closed)
+- [ ] 1.6 On the PX13 with Windows, with the owner: it does not appear after unlocking the screen (not tried; moved to docs/windows-trials.md. `a_dial_that_is_already_on_does_not_come_to_the_screen_by_itself` tests it for every pause)
 
 ## 2. Checks and review
 

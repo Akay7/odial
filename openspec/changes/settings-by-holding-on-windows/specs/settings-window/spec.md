@@ -53,8 +53,12 @@ An installed program SHALL be added as from the search, with its ready-made menu
 - **THEN** the question names the website, and Edge itself gets no menu
 
 #### Scenario: Windows game
-- **WHEN** the question is about a window with the class `steam_app_123` and the title "Blue Estate", and the user adds it with that name
+- **WHEN** the question on Linux is about a window with the class `steam_app_123` and the title "Blue Estate", and the user adds it with that name
 - **THEN** the file gets, after saving, an entry that matches "steam_app_123" and has the name "Blue Estate"
+
+#### Scenario: Game on Windows
+- **WHEN** the question is about a window of `C:\Games\Blue\BEGame.exe` on Windows, which is not in the Start menu, and the user adds it with the name "Blue Estate"
+- **THEN** the file gets, after saving, an entry that matches "=BEGame" and has the name "Blue Estate"
 
 #### Scenario: Cancelled
 - **WHEN** the user changes the name and then chooses not to add the app

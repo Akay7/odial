@@ -17,5 +17,5 @@
 ## 4. Checks and review
 
 - [x] 4.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems
-- [ ] 4.2 On the PX13 with Windows, with the owner: hold the centre while the settings are closed, behind another window, and minimised; the dial leaves the screen while they are minimised; add the app in use
+- [ ] 4.2 On the PX13 with Windows, with the owner: hold the centre while the settings are closed, behind another window, and minimised; the dial leaves the screen while they are minimised; add the app in use (not confirmed; moved to docs/windows-trials.md. The log of the owner's use on 26 December has three holds that asked for the settings, and the settings have logged no refusal by Windows. But it does not say where the window was before and after)
 - [x] 4.3 Independent review done and findings resolved
