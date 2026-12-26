@@ -26,19 +26,20 @@ const PATIENCE: Duration = Duration::from_secs(5);
 struct TestWindow(HWND);
 
 impl TestWindow {
-    /// Nobody sees it, because it is outside of all screens, and transparent.
-    fn new(owner: Option<HWND>) -> Self {
+    /// Nobody sees it, because it is outside of all screens, and transparent. It has no button in
+    /// the taskbar, because nobody can activate it.
+    fn new(owner: Option<HWND>, kind: WINDOW_EX_STYLE) -> Self {
         unsafe extern "system" fn handle(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             // SAFETY: the arguments are those of Windows.
             unsafe { DefWindowProcW(w, m, wp, lp) }
         }
         let class = w!("odial test of the settings window");
-        let style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        let style = WS_EX_LAYERED | WS_EX_NOACTIVATE | kind;
         // SAFETY: the class stays registered, which fails the second time, and all texts live.
         unsafe {
-            let kind =
+            let class_of_it =
                 WNDCLASSW { lpfnWndProc: Some(handle), lpszClassName: class, ..Default::default() };
-            RegisterClassW(&kind);
+            RegisterClassW(&class_of_it);
             let window = CreateWindowExW(
                 style,
                 class,
@@ -95,7 +96,11 @@ impl Drop for TestWindow {
 fn the_window_of_a_program_is_found_and_raised() {
     let program = env::current_exe().unwrap().display().to_string();
     assert_eq!(find_of(&program), None, "there is none yet");
-    let window = TestWindow::new(None);
+    // As winit has one, in front or behind.
+    let tool = TestWindow::new(None, WS_EX_TOOLWINDOW);
+    tool.show(SW_SHOWNOACTIVATE);
+    assert_eq!(find_of(&program), None, "it is not the window");
+    let window = TestWindow::new(None, WINDOW_EX_STYLE(0));
     assert_eq!(find_of(&program), None, "it is hidden");
     window.show(SW_SHOWNOACTIVATE);
     assert_eq!(find_of(&program), Some(window.0));
@@ -103,7 +108,7 @@ fn the_window_of_a_program_is_found_and_raised() {
     assert_eq!(find_of(&format!("{program}x")), None);
     assert_eq!(find_of(""), None);
 
-    let owned = TestWindow::new(Some(window.0));
+    let owned = TestWindow::new(Some(window.0), WINDOW_EX_STYLE(0));
     owned.show(SW_SHOWNOACTIVATE);
     assert_eq!(find_of(&program), Some(window.0), "a dialog is not the window");
     drop(owned);

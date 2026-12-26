@@ -18,8 +18,8 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE,
-    ShowWindowAsync, WM_CLOSE,
+    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, Owned};
 
@@ -106,7 +106,9 @@ impl Place {
             // SAFETY: only the number of the process is written.
             let is_visible = unsafe {
                 GetWindowThreadProcessId(window, Some(&mut process));
-                IsWindowVisible(window).as_bool()
+                // winit has a tool window that nobody sees.
+                let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+                IsWindowVisible(window).as_bool() && style & WS_EX_TOOLWINDOW.0 == 0
             };
             if is_visible && process == search.0 {
                 search.1 = Some(window);
