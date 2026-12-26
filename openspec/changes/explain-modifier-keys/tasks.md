@@ -27,4 +27,4 @@ Each group begins with tests that fail.
 - [x] 5.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
 - [ ] 5.2 The same on Linux, and `tests/vm/run.sh`
 - [ ] 5.3 On the PX13 with Windows, with the owner: the three pictures on the dial, and the texts in the settings
-- [ ] 5.4 Independent review done and findings resolved
+- [x] 5.4 Independent review done and findings resolved
