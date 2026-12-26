@@ -180,10 +180,9 @@ async fn a_slow_command_is_stopped_with_everything_that_it_started() {
         either(format!("{} &", scripts[1]), format!("start \"\" /b cmd /d /c {}", scripts[1])),
     ];
     for command in commands {
-        let start = Instant::now();
+        // That it did not wait for the end is seen below: there is no "late".
         let error = read(&command, Duration::from_secs(1)).await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{command}: {error}");
-        assert!(start.elapsed() < Duration::from_secs(2), "{command}: {:?}", start.elapsed());
     }
     tokio::time::sleep(Duration::from_secs(4)).await;
     for dir in dirs {
