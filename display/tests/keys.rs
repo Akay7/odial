@@ -248,17 +248,8 @@ fn minimal_has_its_label_behind_the_keys() {
     let painter = Painter::new();
     for size in Size::ALL {
         let look = Look::of(Style::Minimal, size, || None);
-        let places = |with: &View, without: &View| {
-            let [with, without] = [with, without].map(|view| painter.paint(view, &look, 2.0));
-            differences(&with, &without)
-        };
-        let list = menu(None, &[("Shift", "Volume"), ("Ctrl", "Undo")], None);
-        let keys = {
-            let look = without_label(&look);
-            let paint = |view: &View| painter.paint(view, &look, 2.0);
-            differences(&paint(&list), &paint(&menu(None, &[], None)))
-        };
-        let label = places(&list, &menu(None, &[], None));
+        let bare = without_label(&look);
+        let paint = |view: &View, look: &Look| painter.paint(view, look, 2.0);
         let edge = |places: &[(f64, f64)]| {
             let inside = |part: fn(&(f64, f64)) -> f64| {
                 let (low, high) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -269,11 +260,21 @@ fn minimal_has_its_label_behind_the_keys() {
             };
             (inside(|(x, _)| *x), inside(|(_, y)| *y))
         };
-        let ((left, right), (top, bottom)) = edge(&label);
-        let ((first, last), (highest, lowest)) = edge(&keys);
-        for space in [first - left, right - last, highest - top, bottom - lowest] {
-            assert!((3.0..16.0).contains(&space), "{size:?}: {space} around the keys");
+        let list = menu(None, &[("Shift", "Volume"), ("Ctrl", "Undo")], None);
+        let selected = menu(Some(1), &[], Some("Shift"));
+        for (view, without) in [(&list, None), (&selected, Some(1))] {
+            let label = differences(&paint(view, &look), &paint(view, &bare));
+            let keys = differences(&paint(view, &bare), &paint(&menu(without, &[], None), &bare));
+            let ((left, right), (top, bottom)) = edge(&label);
+            let ((first, last), (highest, lowest)) = edge(&keys);
+            for space in [first - left, right - last, bottom - lowest] {
+                assert!((3.0..16.0).contains(&space), "{size:?}: {space} around {view:?}");
+            }
+            // Above the key of a selected function is its title.
+            let above = if without.is_some() { 20.0..50.0 } else { 3.0..16.0 };
+            let space = highest - top;
+            assert!(above.contains(&space), "{size:?}: {space} above {view:?}");
+            assert!(label.len() as f64 > keys.len() as f64 * 1.5, "{size:?}: it is filled");
         }
-        assert!(label.len() as f64 > keys.len() as f64 * 1.5, "{size:?}: it is filled");
     }
 }

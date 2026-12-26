@@ -194,7 +194,8 @@ fn main() -> anyhow::Result<()> {
         });
         save(name, &pictures, 4)?;
     }
-    // The styles below each other, each with the normal size and then the compact one.
+    // The styles below each other, each with the normal size and then the compact one: beside each
+    // other for two views, and below each other for four.
     for scale in [1.0, 1.5] {
         for (name, views) in [
             ("keys", views_with_keys().to_vec()),
@@ -209,7 +210,7 @@ fn main() -> anyhow::Result<()> {
                     pictures.extend(views.iter().map(|view| painter.paint(view, &look, scale)));
                 }
             }
-            save(&format!("{name}-{}", scale * 100.0), &pictures, 6)?;
+            save(&format!("{name}-{}", scale * 100.0), &pictures, 4)?;
         }
     }
     let look = Look::of(Style::DESKTOP, Size::Normal, || Some(own));

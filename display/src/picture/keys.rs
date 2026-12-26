@@ -49,9 +49,8 @@ impl<'l> Keys<'l> {
         Self { look, scale: look.text_scale.min(LARGEST) }
     }
 
-    /// The keys with the titles of their functions, below "Hold and turn". Like
-    /// the others, tells how far up and down from the middle that is. `text_width` measures SVG
-    /// texts.
+    /// The keys with the titles of their functions, below "Hold and turn". Like `or_hold`, tells
+    /// how far up and down from the middle that is. `text_width` measures SVG texts.
     pub fn list(
         &self,
         svg: &mut String,
