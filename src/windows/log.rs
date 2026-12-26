@@ -1,30 +1,56 @@
 //! Where the log goes: into files, because nobody sees the error output unless odial was started
-//! in a terminal.
+//! in a terminal. Each of them is written by a thread of its own, so that nothing has to wait.
 
 use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::panic;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tracing::{Level, enabled, error};
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::files;
+use super::queue::Queue;
 use crate::log::{filter, subscriber};
 
 /// Of each file. There are four programs with two files each, so all together have 4 MB.
 const LIMIT: usize = 500_000;
+/// How much may wait for each output, in bytes. That is much more than usual, but not much memory.
+const ROOM: usize = 1024 * 1024;
+/// How long the end of the program may wait for the outputs.
+const LAST_LINES: Duration = Duration::from_secs(1);
 
 /// Starts the log of this program, such as `odial`: a file and the error output. See
-/// `log::subscriber` for `hide_touches`.
-pub fn start(program: &'static str, hide_touches: bool) {
+/// `log::subscriber` for `hide_touches`. Keep the result until the end of the program.
+pub fn start(program: &'static str, hide_touches: bool) -> Log {
     // Without a folder, the error output has to do.
     let path = files::state().ok().map(|folder| folder.join(format!("{program}.log")));
-    let outputs = Outputs(path.map(|path| LogFile::new(path, LIMIT)));
-    subscriber(filter(), hide_touches, Mutex::new(outputs)).init();
-    panic::set_hook(Box::new(move |panic| problem(program, panic)));
+    let file = path.map(|path| Queue::start("log file", ROOM, LogFile::new(path, LIMIT)));
+    let printed = Queue::start("log output", ROOM, io::stderr());
+    // Without the thread, that output is missing, and nobody can be told.
+    let outputs = file.into_iter().chain([printed]).filter_map(Result::ok).collect();
+    let outputs = Arc::new(Outputs(outputs));
+    subscriber(filter(), hide_touches, outputs.clone()).init();
+    let log = outputs.clone();
+    panic::set_hook(Box::new(move |panic| {
+        problem(program, panic);
+        // Some of them end the program at once.
+        log.finish();
+    }));
+    Log(outputs)
+}
+
+/// Its end waits until the last lines are written, but not for long.
+#[must_use = "without it, the last lines can be missing"]
+pub struct Log(Arc<Outputs>);
+
+impl Drop for Log {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
 }
 
 /// Tells the user about a problem: in the log, or in the terminal if this program has none.
@@ -36,16 +62,19 @@ pub fn problem(program: &str, text: impl Display) {
     }
 }
 
-/// The file, if there is one, and the error output.
-struct Outputs(Option<LogFile>);
+/// The file, if there is one, and the error output. If one of them is blocked, the other goes on.
+struct Outputs(Vec<Queue>);
 
-impl Write for Outputs {
+impl Outputs {
+    fn finish(&self) {
+        let until = Instant::now() + LAST_LINES;
+        self.0.iter().for_each(|queue| queue.finish(until));
+    }
+}
+
+impl Write for &Outputs {
     fn write(&mut self, message: &[u8]) -> io::Result<usize> {
-        // Each of them also if the other one fails, which nobody can be told.
-        if let Some(file) = &mut self.0 {
-            let _ = file.write_all(message);
-        }
-        let _ = io::stderr().write_all(message);
+        self.0.iter().for_each(|queue| queue.push(message));
         Ok(message.len())
     }
 

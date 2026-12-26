@@ -2,6 +2,8 @@
 //! after a failure, and ends them when it ends. Applications that they have started go on.
 
 use std::future::Future;
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
@@ -16,6 +18,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, sleep_until};
 use tracing::{error, info, warn};
+use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
 
 use super::ending::Ending;
@@ -23,13 +26,14 @@ use super::log;
 use super::pipe::{Connection, Listener, Names, PATIENCE, Program};
 use super::privilege::Rights;
 use super::requests::{self, Answer, Client, MAX_LENGTH, Request};
-use crate::restart::{Next, Restarts, Rules};
+use crate::restart::{Next, Restarts, Rules, USER_STATUS};
 
 pub const NAME: &str = "odial-session";
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+/// How long a new session waits for the end of the one before. That may have to end its programs
+/// by force first.
+const START_LIMIT: Duration = STOP_LIMIT.saturating_add(PATIENCE);
 const RETRY_DELAY: Duration = Duration::from_millis(50);
-/// For what only the user can fix, as in `main`.
-const EXIT_USER: u8 = 2;
 
 /// A program that is kept running.
 #[derive(Debug, Clone)]
@@ -60,12 +64,12 @@ pub enum Outcome {
 /// already has a session, that one starts what has ended, and this returns at once. Refuses the
 /// rights of an administrator, see `Rights`.
 pub fn session() -> ExitCode {
-    log::start(NAME, false);
+    let _log = log::start(NAME, false);
     match Rights::own().map(|rights| rights.refusal()) {
         Ok(None) => {}
         Ok(Some(reason)) => {
             log::problem(NAME, reason);
-            return ExitCode::from(EXIT_USER);
+            return ExitCode::from(USER_STATUS as u8);
         }
         Err(error) => {
             log::problem(NAME, error);
@@ -76,8 +80,9 @@ pub fn session() -> ExitCode {
         Ok(Outcome::NothingLeft { failed: true }) => ExitCode::FAILURE,
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
-            log::problem(NAME, error);
-            ExitCode::FAILURE
+            log::problem(NAME, &error);
+            let is_for_the_user = error.kind() == io::ErrorKind::AddrInUse;
+            if is_for_the_user { ExitCode::from(USER_STATUS as u8) } else { ExitCode::FAILURE }
         }
     }
 }
@@ -89,7 +94,7 @@ fn run_session() -> io::Result<Outcome> {
     };
     let programs = [kept(Program::Odial, "odial")?, kept(Program::Display, "odial-display")?];
     Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let Some(listener) = claim_or_start(&names).await? else {
+        let Some(listener) = claim_or_start(&names, START_LIMIT).await? else {
             info!("odial already runs, or is started again by the session that was there before");
             return Ok(Outcome::Stopped);
         };
@@ -110,25 +115,45 @@ pub fn beside(name: &str) -> io::Result<PathBuf> {
 /// Starts `odial --session` and does not wait for it. `odial` is the path of that program, see
 /// `beside`.
 pub fn launch(odial: &Path) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
+    command(odial).arg("--session").spawn().map(drop)
+}
 
-    let mut command = process::Command::new(odial);
-    command.arg("--session").creation_flags(DETACHED_PROCESS.0);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+/// For a program of odial that goes on without this one. It gets no console, and keeps neither
+/// the output of this program open nor the folder that this was started in.
+fn command(program: &Path) -> process::Command {
+    // Windows also passes on what the new program does not ask for.
+    for own in
+        [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()]
+    {
+        // SAFETY: it only changes a mark of the handle, and fails if there is none.
+        let _ =
+            unsafe { SetHandleInformation(HANDLE(own), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
+    let mut command = process::Command::new(program);
+    if let Some(folder) = program.parent() {
+        command.current_dir(folder);
+    }
+    command.creation_flags(DETACHED_PROCESS.0);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
 }
 
 /// Takes the place of the session. If there already is one, it starts what has ended for good
-/// instead, and the result is nothing. If that one is just ending, this waits for a moment.
-pub async fn claim_or_start(names: &Names) -> io::Result<Option<Listener>> {
-    let deadline = Instant::now() + PATIENCE;
+/// instead, and the result is nothing. If that one is just ending, this waits for it, but not
+/// longer than `limit`. The error is `AddrInUse` if the name belongs to somebody else.
+pub async fn claim_or_start(names: &Names, limit: Duration) -> io::Result<Option<Listener>> {
+    let deadline = Instant::now() + limit;
     loop {
-        match Listener::claim(names, Program::Session) {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+        let taken = match Listener::claim(names, Program::Session) {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => error,
             result => return result.map(Some),
-        }
+        };
         match requests::ask(names, Program::Session, &Request::Start).await {
             Ok(_) => return Ok(None),
-            Err(error) if Instant::now() >= deadline => return Err(error),
+            Err(error) if Instant::now() >= deadline => {
+                let is_nobody_there = error.kind() == io::ErrorKind::NotFound;
+                return Err(if is_nobody_there { taken } else { error });
+            }
             Err(_) => sleep(RETRY_DELAY).await,
         }
     }
@@ -242,10 +267,7 @@ impl Slot {
 
     fn start(&mut self) {
         let Kept { program, path, arguments } = &self.kept;
-        let mut command = Command::new(path);
-        command.args(arguments).creation_flags(DETACHED_PROCESS.0);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        match command.spawn() {
+        match Command::from(command(path)).args(arguments).spawn() {
             Ok(child) => {
                 info!("started {program}");
                 self.state = State::Running(Box::new(child));

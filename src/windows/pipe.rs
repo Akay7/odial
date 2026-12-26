@@ -157,7 +157,9 @@ impl Listener {
 fn create(path: &str, user: &str, is_first: bool) -> io::Result<NamedPipeServer> {
     // The owner has to be named: with administrator rights it would be their group, and then the
     // other end would not trust this one.
-    let rights = HSTRING::from(format!("O:{user}D:P(A;;GA;;;{user})"));
+    // The last part keeps out programs of this user that Windows trusts less than others, such as
+    // parts of a browser. Without it, they could connect and only read.
+    let rights = HSTRING::from(format!("O:{user}D:P(A;;GA;;;{user})S:(ML;;NWNRNX;;;ME)"));
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: the text and `descriptor` live long enough.
     unsafe {

@@ -1,0 +1,19 @@
+//! What things are called on Linux, and in the dialogs of KDE.
+
+pub const META_KEY: &str = "Meta";
+pub const RIGHT_META_KEY: &str = "Right Meta";
+pub const PRINT_KEY: &str = "Print";
+
+/// The question about changes that are not saved, and the answer that leaves them behind.
+pub const ASKS: &str = "Do you want to save your changes or discard them?";
+pub const DISCARD: &str = "Discard";
+
+/// Where the user finds the window.
+pub const PLACE: &str = "in the program menu";
+/// A program that everybody has.
+pub const EXAMPLE_COMMAND: &str = "konsole";
+/// The style of the dial with the colours of the desktop.
+pub const DESKTOP_STYLE: &str = "KDE colours";
+
+/// Nothing keeps shortcuts for itself: the window gets every key while it is active.
+pub const KEPT_SHORTCUT: Option<&str> = None;

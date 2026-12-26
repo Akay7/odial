@@ -222,6 +222,28 @@ A version for Windows 11 on the ProArt PX13 is being built; [docs/features.md](d
   ```
 
   Leave the service `AsusDialPadService` on. It belongs to the touchpad driver, which switches the dial and the light.
+- **Settings:** a click on the dial on the screen or `odial-settings.exe` opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The file is `%APPDATA%\odial\config.toml`. After changing it yourself, run `odial --reload`. While the dial of ASUS on the screen is on, the window tells you so.
+- **If a menu does not apply:** the window of a few programs belongs to another file than their entry in the Start menu, as with Git Bash. Open the program and type this in PowerShell, which lists the names of all programs with a window:
+
+  ```powershell
+  Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle
+  ```
+
+  Save a menu for the program in the settings, and then change its line `match` in the file to that name. For Git Bash it becomes `match = ["mintty"]`.
+
+- **Shortcuts that you cannot record:** Windows keeps many shortcuts with the Windows key for itself, and PrtScn. The settings then say so. Write such a shortcut into the file, where the Windows key is `KEY_LEFTMETA` and PrtScn is `KEY_SYSRQ`. This changes to another virtual desktop:
+
+  ```toml
+  [[app]]
+  match = ["firefox"]
+
+  [[app.function]]
+  title = "Desktops"
+  clockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTMETA", "KEY_RIGHT"] }
+  counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTMETA", "KEY_LEFT"] }
+  ```
+
+  In the window, functions with these shortcuts can be moved and renamed like all others.
 - **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
 - **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
 - **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked and while Windows asks for an administrator. Afterwards it is on again if the light is.
@@ -245,6 +267,8 @@ That applies to the source code of all three programs. A finished program also c
 | `odial-settings` | GPL 3 or later | Some of its libraries are under the Apache License 2.0, which fits version 3 of the GPL but not version 2 |
 
 `odial-settings` also contains the font Cantarell, which stays under the SIL Open Font License 1.1. The texts of these other licences are in [LICENSES](LICENSES).
+
+On Windows, `odial-display` also contains 25 icons from [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) by Microsoft, under the [MIT licence](display/icons/LICENSE). [SOURCES.md](display/icons/SOURCES.md) lists them.
 
 This only matters if you pass odial on or build something from it. Using it has no conditions.
 

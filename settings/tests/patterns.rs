@@ -1,6 +1,9 @@
 //! The classes of a program, and what the configuration has of them.
 
-use odial_settings::applications::{Application, merged, recognise};
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use odial_settings::applications::{Application, in_time, merged, recognise};
 
 fn application(name: &str, classes: &[&str]) -> Application {
     let classes = classes.iter().map(|class| class.to_string()).collect();
@@ -53,4 +56,26 @@ fn versions_and_packages_of_a_program_are_one() {
         application("Notes", &["electron"]),
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn the_window_only_waits_for_the_programs_until_its_deadline() {
+    let programs = || vec![application("Kate", &["kate"])];
+    let (found, receiver) = channel();
+    found.send(programs()).unwrap();
+    // Also if the deadline is over, because they are there.
+    assert_eq!(in_time(receiver, Instant::now()).ok(), Some(programs()));
+
+    let (found, receiver) = channel();
+    let start = Instant::now();
+    let later = in_time(receiver, start + Duration::from_millis(50)).expect_err("nothing is there");
+    assert!(start.elapsed() >= Duration::from_millis(50));
+    found.send(programs()).unwrap();
+    assert_eq!(later.recv(), Ok(programs()), "they can still come");
+
+    let (found, receiver) = channel();
+    drop(found);
+    let start = Instant::now();
+    assert_eq!(in_time(receiver, start + Duration::from_secs(60)).ok(), Some(Vec::new()));
+    assert!(start.elapsed() < Duration::from_secs(30), "nobody looks for them");
 }

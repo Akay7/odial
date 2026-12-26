@@ -4,18 +4,23 @@
 use std::fs;
 
 use odial::config::{Size, Style};
-use odial::scheme::Scheme;
+use odial::scheme::{Scheme, Windows};
 use odial_display::look::Look;
 use odial_display::message::{Slice, View};
 use odial_display::picture::{Painter, strips};
 use resvg::tiny_skia::Pixmap;
+
+/// These two have no fixed colours.
+fn is_of_the_desktop(style: Style) -> bool {
+    matches!(style, Style::Kde | Style::Windows)
+}
 
 fn look(style: Style) -> Look {
     Look::of(style, Size::Normal, || Some(Scheme::BREEZE_DARK))
 }
 
 fn paint(style: Style, view: &View) -> Pixmap {
-    Painter::new().paint(view, &look(style), 2)
+    Painter::new().paint(view, &look(style), 2.0)
 }
 
 /// Four parts, of which the first ones have these titles.
@@ -168,26 +173,30 @@ fn text_contrast(with: &Pixmap, without: &Pixmap, in_ring: bool, over: u8, has_e
     contrast(text.1, behind.1).max(contrast(text.0, behind.0))
 }
 
+/// Title, value, pressed centre and selected part.
+fn check_texts(painter: &Painter, look: &Look, name: &str) {
+    // Large, so that the letters have pixels without a trace of what is behind.
+    let paint = |view: &View| painter.paint(view, look, 5.0);
+    let pressed = |title: &str| View::Pressed { title: Some(title.into()) };
+    for (what, with, without, in_ring) in [
+        ("title", function("HHH", None), function("", None), false),
+        ("value", function("", Some("HHH")), function("", Some("")), false),
+        ("pressed", pressed("HHH"), pressed(""), false),
+        ("selected", menu(&["HHH"], Some(0)), menu(&[""], Some(0)), true),
+    ] {
+        let (with, without) = (paint(&with), paint(&without));
+        for over in [0, 255] {
+            let contrast = text_contrast(&with, &without, in_ring, over, look.outline.is_some());
+            assert!(contrast >= 4.5, "{name} over {over}: {contrast:.2} for {what}");
+        }
+    }
+}
+
 #[test]
 fn text_is_readable_in_every_style_with_fixed_colours() {
     let painter = Painter::new();
-    for style in Style::ALL.into_iter().filter(|style| *style != Style::Kde) {
-        // Large, so that the letters have pixels without a trace of what is behind.
-        let paint = |view: &View| painter.paint(view, &look(style), 5);
-        let pressed = |title: &str| View::Pressed { title: Some(title.into()) };
-        for (what, with, without, in_ring) in [
-            ("title", function("HHH", None), function("", None), false),
-            ("value", function("", Some("HHH")), function("", Some("")), false),
-            ("pressed", pressed("HHH"), pressed(""), false),
-            ("selected", menu(&["HHH"], Some(0)), menu(&[""], Some(0)), true),
-        ] {
-            let (with, without) = (paint(&with), paint(&without));
-            for over in [0, 255] {
-                let contrast =
-                    text_contrast(&with, &without, in_ring, over, style == Style::Minimal);
-                assert!(contrast >= 4.5, "{style:?} over {over}: {contrast:.2} for {what}");
-            }
-        }
+    for style in Style::ALL.into_iter().filter(|style| !is_of_the_desktop(*style)) {
+        check_texts(&painter, &look(style), &format!("{style:?}"));
     }
 }
 
@@ -218,7 +227,7 @@ fn a_mark_in_dusk_points_to_the_selected_part() {
 fn the_kde_style_has_the_colours_of_the_scheme() {
     let scheme = Scheme { selection: [128, 0, 128], ..Scheme::BREEZE_DARK };
     let own = Look::of(Style::Kde, Size::Normal, || Some(scheme));
-    let picture = Painter::new().paint(&menu(&[], Some(0)), &own, 2);
+    let picture = Painter::new().paint(&menu(&[], Some(0)), &own, 2.0);
     let is = |angle, radius, [red, green, blue]: [u8; 3]| {
         assert_eq!(at(&picture, angle, radius), [red, green, blue, 255], "at {angle}");
     };
@@ -231,8 +240,49 @@ fn the_kde_style_has_the_colours_of_the_scheme() {
 }
 
 #[test]
-fn only_kde_looks_for_a_scheme() {
-    for style in Style::ALL.into_iter().filter(|style| *style != Style::Kde) {
+fn kde_and_windows_are_two_names_for_the_colours_of_the_desktop() {
+    for size in Size::ALL {
+        for scheme in [Some(Scheme::BREEZE_DARK), Some(Scheme::windows(None)), None] {
+            let of = |style| Look::of(style, size, || scheme);
+            assert_eq!(of(Style::Kde), of(Style::Windows));
+        }
+    }
+}
+
+#[test]
+fn lines_are_as_strong_as_the_scheme_says() {
+    let lines = |scheme: Scheme| {
+        let look = Look::of(Style::DESKTOP, Size::Normal, || Some(scheme));
+        [look.part_line, look.rim, look.pressed_rim].map(|line| {
+            let line = line.unwrap();
+            assert_eq!((line.colour, line.width), (scheme.text, 1.0));
+            line.opacity
+        })
+    };
+    assert_eq!(lines(Scheme::BREEZE_LIGHT), [0.25; 3]);
+    assert_eq!(lines(Scheme::BREEZE_DARK), [0.25; 3], "as before there was Windows");
+    assert_eq!(lines(Scheme { line: 1.0, ..Scheme::BREEZE_DARK }), [1.0; 3]);
+    let windows = Scheme::windows(None);
+    assert_eq!(lines(windows), [windows.line; 3]);
+}
+
+/// `tests/windows_colours.rs` of odial has many more accent colours, but no pictures.
+#[test]
+fn text_is_readable_with_the_colours_of_windows() {
+    let (light, dark) = ([0xff, 0xf9, 0xb0], [0x16, 0x16, 0x16]);
+    let painter = Painter::new();
+    // The unusual ones: a dark colour in the dark mode, and a light one in the light mode.
+    for (foreground, accent_light, accent_dark) in [([255; 3], dark, light), ([0; 3], dark, light)]
+    {
+        let mode = Windows::Mode { foreground, accent_light, accent_dark };
+        let look = Look::of(Style::Windows, Size::Normal, || Some(Scheme::windows(Some(mode))));
+        check_texts(&painter, &look, &format!("{mode:02x?}"));
+    }
+}
+
+#[test]
+fn only_the_colours_of_the_desktop_need_a_scheme() {
+    for style in Style::ALL.into_iter().filter(|style| !is_of_the_desktop(*style)) {
         Look::of(style, Size::Normal, || panic!("{style:?} has its own colours"));
     }
 }
@@ -244,7 +294,7 @@ fn every_style_can_be_compact() {
         let compact = Look::of(style, Size::Compact, || Some(Scheme::BREEZE_DARK));
         assert_eq!(normal.size, 236);
         assert!(compact.size.abs_diff(236 * 2 / 3) <= 1, "{style:?}: {}", compact.size);
-        let paint = |look: &Look, selected| Painter::new().paint(&menu(&[], selected), look, 2);
+        let paint = |look: &Look, selected| Painter::new().paint(&menu(&[], selected), look, 2.0);
         let (nothing, selected) = (paint(&compact, None), paint(&compact, Some(1)));
         assert_eq!((nothing.width(), nothing.height()), (2 * compact.size, 2 * compact.size));
         let angles = differences(&nothing, &selected, 0.66, 1.2);

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use odial::config::{
@@ -51,9 +52,10 @@ fn the_shipped_file_equals_the_built_in_defaults() {
 }
 
 #[test]
-fn the_defaults_of_both_systems_only_differ_in_commands_and_pictures() {
+fn the_defaults_of_both_systems_only_differ_in_commands_and_looks() {
     let common = |text| {
         let mut config = parse(text);
+        config.display.style = Style::DESKTOP;
         for function in &mut config.default.functions {
             function.icon = None;
             function.value = function.value.take().map(|_| "a command".into());
@@ -61,6 +63,28 @@ fn the_defaults_of_both_systems_only_differ_in_commands_and_pictures() {
         config
     };
     assert_eq!(common(FOR_LINUX), common(FOR_WINDOWS));
+}
+
+#[test]
+fn both_files_name_every_style_beside_the_setting() {
+    for (file, own) in [(FOR_LINUX, Style::Classic), (FOR_WINDOWS, Style::Windows)] {
+        assert_eq!(parse(file).display.style, own);
+        let line = file.lines().find(|line| line.starts_with("style = ")).unwrap();
+        let (_, comment) = line.split_once('#').unwrap();
+        let words: Vec<_> = comment.split(|letter: char| !letter.is_alphanumeric()).collect();
+        for style in Style::ALL {
+            assert!(words.contains(&style.name()), "{style:?} in {line}");
+        }
+    }
+}
+
+#[test]
+fn the_functions_for_windows_have_icons_that_come_with_odial() {
+    for function in parse(FOR_WINDOWS).default.functions {
+        let icon = function.icon.unwrap_or_else(|| panic!("{} has none", function.title));
+        assert_eq!(Path::new(&icon).components().count(), 1, "only a name: {icon}");
+        assert!(Path::new("display/icons").join(&icon).is_file(), "{icon}");
+    }
 }
 
 #[test]
@@ -333,12 +357,27 @@ fn the_dial_on_the_screen_can_be_switched_off() {
 #[test]
 fn the_dial_on_the_screen_has_a_style() {
     let style = |name: &str| parse(&format!("[display]\nstyle = \"{name}\"")).display.style;
-    let names = ["classic", "dusk", "kde", "light", "minimal"];
+    let names = ["classic", "dusk", "kde", "windows", "light", "minimal"];
     assert_eq!(names.map(style), Style::ALL);
     assert_eq!(names, Style::ALL.map(Style::name));
-    assert_eq!(parse("[display]\nmargin = 8").display.style, Style::Classic);
+    let usual = if cfg!(target_os = "windows") { Style::Windows } else { Style::Classic };
+    assert_eq!(parse("[display]\nmargin = 8").display.style, usual);
     let error = rejection("[display]\nstyle = \"asus\"");
     assert!(error.contains("style") && error.contains("dusk"), "{error}");
+}
+
+#[test]
+fn the_colours_of_the_desktop_have_two_names() {
+    let desktop = if cfg!(target_os = "windows") { Style::Windows } else { Style::Kde };
+    assert_eq!(Style::DESKTOP, desktop);
+    assert_eq!([Style::Kde, Style::Windows].map(Style::look), [desktop; 2]);
+    // The others are only themselves, and all looks can be chosen once.
+    for style in Style::ALL {
+        assert_eq!(style.look() == style, Style::LOOKS.contains(&style), "{style:?}");
+    }
+    let mut looks: Vec<_> = Style::ALL.map(Style::look).to_vec();
+    looks.dedup();
+    assert_eq!(looks, Style::LOOKS);
 }
 
 #[test]
@@ -356,7 +395,7 @@ fn the_display_can_be_placed() {
         parse("").display,
         Display {
             show: true,
-            style: Style::Classic,
+            style: Display::default().style,
             size: Size::Normal,
             position: Position::Center,
             margin: 40
@@ -559,4 +598,13 @@ fn the_settings_window_keeps_the_window_before() {
     assert_eq!(settings, Active { window: window("firefox"), is_settings: true });
     assert_eq!(settings.after(None), settings);
     assert_eq!(settings.after(Some(window("gimp"))).window, window("gimp"));
+}
+
+#[test]
+fn the_examples_in_the_readme_are_valid() {
+    let examples: Vec<_> = include_str!("../README.md").split("```toml").skip(1).collect();
+    assert!(!examples.is_empty());
+    for example in examples {
+        parse(example.split_once("```").expect("it ends").0);
+    }
 }

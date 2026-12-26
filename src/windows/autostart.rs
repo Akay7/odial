@@ -32,7 +32,7 @@ pub fn run(wish: Option<Wish>) -> ExitCode {
         if !file().is_ok_and(|file| file.exists()) {
             return supervisor::session();
         }
-        log::start(supervisor::NAME, false);
+        let _log = log::start(supervisor::NAME, false);
         info!("not started, because of `odial --autostart off`; `odial --autostart on` undoes it");
         return ExitCode::SUCCESS;
     };

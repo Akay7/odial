@@ -22,6 +22,25 @@ From the earlier stages this one needs:
 | `UISettings` in a program without a package | Gives mode, accent colour and its six shades |
 | `SegUIVar.ttf` | Axes `wght` and `opsz`. `usvg` 0.51 sets `opsz` to the text size by itself |
 | `GetFileInformationByHandle` for a named pipe | Succeeds and says "normal file". So `is_file()` of Rust would, too |
+| Letters that only `seguisym.ttf` might have | Of 6738 letters in it, DirectWrite names a font that draws them for all but 5 control characters |
+| A program with windows on a desktop of its own (`CreateDesktopW`) | `WindowFromPoint` works there as on the visible one, also while the computer is locked |
+| The dial on the built-in screen at 250 % | 590 pixels wide, sharp. The active window stayed active |
+
+### Measured there (release build)
+
+| What | Result |
+|---|---|
+| Memory of `odial-display` alone, before the first picture and while the dial is shown at 250 % | 2 MB of its own. With the fonts and libraries that are only read, 15 and 20 MB |
+| Usual time for a picture at 200 %: menu, selected part, value, pressed centre | 9, 9, 6 and 3 ms, while other programs were compiled |
+| The same at 250 %, as the built-in screen has it | 13, 13, 9 and 5 ms |
+| `odial-display.exe` | 6 MB |
+
+### Not known yet
+
+- Whether a mouse or finger that moves fast loses the dial (decision 4).
+- Whether new colours can be read as soon as Windows tells about them (decision 5), and how the light mode and a contrast theme look on a real screen. The colours of these modes were only calculated, because nobody may change the settings of the laptop without its owner.
+- Whether the dial moves on when its screen is unplugged, its scale changes or the taskbar moves, and whether it is on a second virtual desktop.
+- Whether `display/tests/window.rs` can make a desktop on GitHub (decision 9).
 
 ## Goals / Non-Goals
 
@@ -44,13 +63,15 @@ They are made once and then shown and hidden, because a hidden disc still gets t
 
 To show the dial: `UpdateLayeredWindow` for both, with position, size and picture in one call, so that nothing flashes at the old place; then `SetWindowPos` with `HWND_TOPMOST` and `SWP_NOACTIVATE | SWP_SHOWWINDOW`, which also puts it above other topmost windows. The pixels are a 32-bit DIB section (top-down, premultiplied, blue first). `copy` in the Linux overlay already makes that order and becomes shared.
 
-One thread has the windows and a `GetMessageW` loop. Views, reload and stop from stage 4 arrive as a message posted to the disc. The window procedure only notes what happened, and the loop acts after `DispatchMessageW`: `SetWindowPos` and others call the procedure again while they run, which must not find the state in use.
+One thread has the windows and a `GetMessageW` loop. Views, reload and stop from stage 4 arrive as a message posted to the disc. The window procedure only notes what happened, and the loop acts after `DispatchMessageW`: `SetWindowPos` and others call the procedure again while they run, which must not find the state in use. Messages about screens and colours are sent and not posted, so they never end a `GetMessageW`. The procedure therefore posts a message of its own when it has noted something.
+
+Other programs can send `WM_CLOSE` and `WM_QUIT`. Both are ignored: ending the display is the task of `odial --stop`.
 
 If a picture cannot be drawn, that is logged and the next message tries again. Only if the windows cannot be made, the program ends.
 
 ### 2. Points and pixels
 
-The program calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` before anything else with windows. Otherwise Windows stretches the picture. A manifest would do the same, but needs a build script.
+The program calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` before anything else with windows. Otherwise Windows stretches the picture. The manifest could say the same, but the tests and examples do not have it.
 
 `Painter::paint` takes the scale as `f64`. The side is `(look.size * scale).round()`, and everything else is already calculated from side / 236 as `f64`. Whole numbers give the same value as before, bit by bit, which `classic.rs` shows. The Linux overlay keeps its whole number, because Wayland's buffer scale is one, and only converts it for `paint`. The places that change are `paint` with its two uses of `look.size * scale`, two calls in the Linux overlay, and the calls in the tests.
 
@@ -66,7 +87,7 @@ So `Place`, `Drag` and the file `display-place` stay in points, as on Linux.
 
 Chosen each time the dial appears: `MonitorFromWindow` of `GetForegroundWindow`, with `MONITOR_DEFAULTTOPRIMARY`. The desktop itself (`GetShellWindow`, or the class `WorkerW`) covers all screens, so it counts as no window. The display asks Windows itself, so it does not need stage 3.
 
-While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and `WM_SETTINGCHANGE` with `SPI_SETWORKAREA` it reads that screen again, and places and draws the dial anew if something changed. If `GetMonitorInfoW` fails, the screen is gone, and another one is chosen. The rectangle that `WM_DPICHANGED` suggests is ignored.
+While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and every `WM_SETTINGCHANGE` it reads that screen again, and places and draws the dial anew if something changed. If `GetMonitorInfoW` fails, the screen is gone, and another one is chosen. The rectangle that `WM_DPICHANGED` suggests is ignored.
 
 ### 4. Dragging
 
@@ -74,7 +95,7 @@ While the dial is shown, it stays on its screen. On `WM_DISPLAYCHANGE`, `WM_DPIC
 
 The mouse comes from `GetMessagePos`, in pixels of the screen. The coordinates in the message count from the disc, which moves. Both halves are signed: a screen on the left has negative ones.
 
-Not certain: Microsoft's page on `SetCapture` says that a window in the background keeps the mouse while the button is down, and also that only the active window can. Task 5.4 finds out. If the dial loses a fast mouse, a timer reads `GetCursorPos` and `GetAsyncKeyState` during the drag instead.
+Not certain: Microsoft's page on `SetCapture` says that a window in the background keeps the mouse while the button is down, and also that only the active window can. Nobody has dragged the dial with a real mouse yet; task 5.4 finds out. If the dial loses a fast mouse, a timer reads `GetCursorPos` and `GetAsyncKeyState` during the drag instead.
 
 ### 5. Colours of Windows
 
@@ -96,11 +117,11 @@ These are the values of WinUI, with its half-transparent ones mixed with the bac
 
 `selected_text` is whichever of black and white has the higher contrast. That is at least 4.58 to 1 on every colour. For the standard blue it gives the same as Windows. Windows always takes white in light mode, which is hard to read on yellow.
 
-`line` is new in `Scheme`: how strong the lines between surfaces are. KDE keeps 0.25, so its pictures stay the same. Windows uses 0.06 to 0.08 for such lines, which may be too weak between the parts of the ring; the owner decides with pictures.
+`line` is new in `Scheme`: how strong the lines between surfaces are. KDE keeps 0.25, so its pictures stay the same. Windows uses 0.06 to 0.08 for such lines, which is too weak between the parts of the ring: in the light mode, one hardly sees it. 0.12 is clearly visible in both modes and still thinner than KDE's. This was judged by pictures of 0.06, 0.12, 0.18 and 0.25; the owner has not seen them yet.
 
 With a contrast theme (`SPI_GETHIGHCONTRAST`), the scheme comes from `GetSysColor` instead: `COLOR_WINDOW`, `COLOR_WINDOWTEXT`, `COLOR_BTNFACE`, `COLOR_BTNTEXT`, `COLOR_GRAYTEXT`, `COLOR_HIGHLIGHT` and `COLOR_HIGHLIGHTTEXT`, with `line` 1.
 
-The scheme is read each time the dial appears and on a reload. While the dial is shown, also after `WM_SETTINGCHANGE` with `ImmersiveColorSet`, `WM_DWMCOLORIZATIONCOLORCHANGED` and `WM_SYSCOLORCHANGE`. It is not certain that the new colours can be read already when these arrive; reading at every appearance makes that harmless.
+The scheme is read each time the dial appears and on a reload. While the dial is shown, also after every `WM_SETTINGCHANGE`, `WM_DWMCOLORIZATIONCOLORCHANGED` and `WM_SYSCOLORCHANGE`. `WM_SETTINGCHANGE` says with a pointer what has changed. Any program can send it, so the pointer is not read; looking once too often costs nothing. It is not certain that the new colours can be read already when these arrive; reading at every appearance makes that harmless.
 
 ### 6. One look, two names
 
@@ -117,7 +138,7 @@ The scheme is read each time the dial appears and on a reload. While the dial is
 
 `OneByOne`, `Known` and `Face::draws` are shared. Only `find` differs. On Windows the usual font is `SegUIVar.ttf` in the folder of fonts (`FOLDERID_Fonts`), or else `segoeui.ttf`. Nothing is copied or shipped.
 
-For a letter that it lacks, `IDWriteFontFallback::MapCharacters` names a font, with the user's language, so that Chinese and Japanese get their own shapes. It needs a small `IDWriteTextAnalysisSource` of our own (`#[implement]`, which may need the crate `windows-core` directly). The path comes from `GetFontFace`, `GetFiles` and `IDWriteLocalFontFileLoader`, the place in the file from `GetIndex`. If the font does not draw the letter, `seguisym.ttf` is tried, and then the letter stays away as on Linux. If DirectWrite fails altogether, `all_fonts` takes over, with "Segoe UI" added to its names.
+For a letter that it lacks, `IDWriteFontFallback::MapCharacters` names a font, with the user's language, so that Chinese and Japanese get their own shapes. It needs a small `IDWriteTextAnalysisSource` of our own (`#[implement]`, which needs the crate `windows-core` directly). The path comes from `GetFontFace`, `GetFiles` and `IDWriteLocalFontFileLoader`, the place in the file from `GetIndex`. If that does not draw the letter, or if DirectWrite fails, the letter is the empty box of the usual font, and the rest of the text stays. The first plan was to try `seguisym.ttf` then, but it has nothing that DirectWrite does not find. `all_fonts`, with "Segoe UI" added to its names, takes over only if neither of the usual fonts can be read.
 
 ### 8. Icons
 
@@ -153,7 +174,7 @@ Fluent UI System Icons, "regular" in 24 points, which is the size of icons on th
 
 These are all 25 names in `config/default.toml`, `presets` and `layouts`. All files exist. They have one colour, and `silhouette` only uses the opacity of an icon, so they are recoloured like Breeze.
 
-**Built into the program.** `odial-display` for Windows contains them with `include_str!`, about 30 kB. The first plan was a folder beside the programs. Built in, there is nothing to install or to protect, `cargo run` and tests have them, and a name cannot lead out of a folder.
+**Built into the program.** `odial-display` for Windows contains them with `include_str!`, 27 kB. The first plan was a folder beside the programs. Built in, there is nothing to install or to protect, `cargo run` and tests have them, and a name cannot lead out of a folder.
 
 In a configuration the icon is a file name such as `zoom-in.svg`. `Painter::icon` asks the platform for the content. On Windows, a text with only one normal path component is a name and is only looked up in the set. Anything else is a path. There, the opened file must be of the type `FILE_TYPE_DISK` (`GetFileType`) before it is read, because the check on Linux, `is_file()`, lets a pipe through, and reading that may never end. The limit of 64 KiB stays.
 
@@ -163,14 +184,16 @@ The licence stays beside the icons and not in `LICENSES`. All files there go int
 
 ### 9. Tests
 
-On both systems: scale, colours, styles and names of the icons. On Windows also places in pixels, fonts and icons, and `display/tests/window.rs`, which shows the real windows for a moment. It asks Windows with `WindowFromPoint`, `GetForegroundWindow` and `GetWindowLongPtrW`, so it needs no mouse. Whether GitHub's Windows computers have a desktop for that is not known; task 5.2 finds out. If not, the test says that it was skipped and runs on the laptop.
+On both systems: scale, colours, styles and names of the icons. On Windows also places in pixels, fonts and icons, and `display/tests/window.rs` with the real windows. It asks Windows with `WindowFromPoint`, `GetForegroundWindow` and `GetWindowLongPtrW`, so it needs no mouse.
 
-`display/examples/views.rs` shows a menu, a selected part, a value and a pressed centre one after the other. It is for pictures and for trying the mouse, without a touchpad.
+These windows are on a desktop of their own, which nobody sees (`CreateDesktopW` and `SetThreadDesktop`). On the visible one, the tests failed as soon as the computer was locked, and they would disturb whoever uses it. Only the last test shows the dial on the visible desktop for a moment, and says that it was skipped if nobody is there. Whether GitHub's Windows computers can make a desktop is not known. If not, the test says that it was skipped and runs on the laptop.
+
+`display/examples/views.rs` shows a menu, a selected part, a value and a pressed centre one after the other. It is for trying the mouse, without a touchpad. `display/examples/pictures.rs` writes the look into files, also in the modes that Windows does not have at the moment.
 
 ## Risks / Trade-offs
 
 - [Something is above the dial: the Start menu, a program that has the whole screen for itself (exclusive mode), or another topmost window that appears later] → Windows does not allow more for an ordinary program. The dial goes on top each time it appears.
 - [The dial is missing on another virtual desktop] → Windows without an entry in the taskbar should be on all of them. Task 5.6 checks that.
 - [While the pointer is on the dial, scrolling reaches the dial and not the window below] → As on Linux today. Changing it is a change of its own for both systems.
-- [`UISettings` and DirectWrite need much memory] → The limit of 10 MB only holds with fontconfig. Task 7.1 measures it for the owner.
+- [`UISettings` and DirectWrite need much memory] → They do not, see "Measured there".
 - [An icon of Fluent does not say what the Breeze icon says] → The owner sees all of them in a picture.

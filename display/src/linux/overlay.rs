@@ -10,7 +10,6 @@ use anyhow::{Context, anyhow};
 use odial::config::{Config, Display};
 use odial::files;
 use odial::linux::scheme;
-use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -54,7 +53,7 @@ use super::requests::Requests;
 use crate::drag::Drag;
 use crate::look::Look;
 use crate::message::View;
-use crate::picture::{Painter, strips};
+use crate::picture::{Painter, copy, strips};
 use crate::place::{Place, room};
 use crate::reload;
 use crate::settings::Opener;
@@ -165,7 +164,7 @@ pub fn run(
     };
     // Look for the fonts now rather than when the dial is first used.
     let sample = View::Function { title: "odial".into(), value: None, unit: None };
-    overlay.painter.paint(&sample, &overlay.look, 1);
+    overlay.painter.paint(&sample, &overlay.look, 1.0);
 
     let mut events_loop = EventLoop::<Overlay>::try_new()?;
     let handle: LoopHandle<_> = events_loop.handle();
@@ -397,7 +396,7 @@ impl Overlay {
         let Some(surface) = self.surface.as_ref().filter(|surface| surface.area.is_some()) else {
             return Ok(());
         };
-        let picture = self.painter.paint(&self.view, &self.look, surface.scale);
+        let picture = self.painter.paint(&self.view, &self.look, surface.scale.into());
         let side = (self.look.size * surface.scale) as i32;
         let stride = side * BYTES_PER_PIXEL as i32;
         let format = wl_shm::Format::Argb8888;
@@ -408,13 +407,6 @@ impl Overlay {
         buffer.attach_to(&surface.dial)?;
         surface.dial.commit();
         Ok(())
-    }
-}
-
-/// Wayland wants the bytes of a pixel in the order blue, green, red, alpha.
-fn copy(picture: &Pixmap, canvas: &mut [u8]) {
-    for (pixel, target) in picture.pixels().iter().zip(canvas.as_chunks_mut::<4>().0) {
-        *target = [pixel.blue(), pixel.green(), pixel.red(), pixel.alpha()];
     }
 }
 

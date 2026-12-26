@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use odial_settings::document::{Action, Document, Function, Menu};
 use odial_settings::layouts;
@@ -18,6 +19,7 @@ const PROGRAMS: &[(&[&str], &[&str])] = &[
         &[
             "google-chrome",
             "google-chrome-beta",
+            "chrome",
             "com.google.Chrome",
             "chromium",
             "Chromium-browser",
@@ -121,13 +123,25 @@ fn all_layouts_can_be_saved_together() {
     }
 }
 
+/// Whether its icon is one that the display finds. The files in `display/icons` stand for those of
+/// Breeze, so every name has one there, also if it is only used on Linux.
+fn has_icon(function: &Function) -> bool {
+    let icon = Path::new(function.icon.as_deref().unwrap_or_default());
+    let is_known = icon.file_name().is_some_and(|name| {
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../display/icons").join(name);
+        ours.is_file()
+    });
+    let is_name = icon.components().count() == 1;
+    let is_from_breeze = icon.starts_with("/usr/share/icons/breeze");
+    is_known && if cfg!(target_os = "windows") { is_name } else { is_from_breeze }
+}
+
 #[test]
 fn every_function_turns_both_ways_and_has_an_icon() {
     for (classes, _) in PROGRAMS {
         for function in layout(classes[0]) {
             let name = format!("{} in {}", function.title, classes[0]);
-            // STAND-IN: `show-dial-on-windows` gives the built-in functions icons there too.
-            assert!(function.icon.is_some() || cfg!(target_os = "windows"), "{name}");
+            assert!(has_icon(&function), "{name}: {:?}", function.icon);
             assert!(function.clockwise.is_some(), "{name}");
             assert!(function.counterclockwise.is_some(), "{name}");
             assert_ne!(function.clockwise, function.counterclockwise, "{name}");
@@ -167,13 +181,15 @@ fn what_several_programs_have_in_common_is_the_same() {
 /// Where a program differs from the others, or where right and left are easily mixed up.
 #[test]
 fn turning_right_goes_forward() {
+    // In the programs that follow the system.
+    let redo = if cfg!(target_os = "windows") { "Ctrl + Y" } else { "Ctrl + Shift + Z" };
     for (class, title, right, left) in [
         ("firefox", "Switch tab", "Ctrl + Page Down", "Ctrl + Page Up"),
         ("firefox", "Zoom", "Ctrl + Num +", "Ctrl + Num -"),
         ("thunderbird", "Messages", "Down", "Up"),
         ("thunderbird", "Zoom", "Ctrl + Num +", "Ctrl + Num -"),
         ("libreoffice-writer", "Zoom", "Ctrl + Shift + Page Up", "Ctrl + Shift + Page Down"),
-        ("libreoffice-writer", "Undo and redo", "Ctrl + Shift + Z", "Ctrl + Z"),
+        ("libreoffice-writer", "Undo and redo", redo, "Ctrl + Z"),
         ("libreoffice-writer", "Font size", "Ctrl + ]", "Ctrl + ["),
         ("libreoffice-calc", "Switch sheet", "Ctrl + Page Down", "Ctrl + Page Up"),
         ("libreoffice-impress", "Change slide", "Page Down", "Page Up"),
@@ -225,5 +241,33 @@ fn some_functions_need_a_larger_turn() {
     for (class, title) in [("freecad", "Rotate view"), ("thunderbird", "Messages")] {
         let function = layout(class).into_iter().find(|function| function.title == title);
         assert_eq!(function.unwrap().threshold, Some(90.0), "{title}");
+    }
+}
+
+/// Many programs for Windows redo with Ctrl + Y, and some with nothing else. The names are those of
+/// their programs there.
+#[test]
+#[cfg(target_os = "windows")]
+fn every_program_on_windows_redoes_with_a_shortcut_that_it_has() {
+    let y = ["KEY_LEFTCTRL", "KEY_Y"].map(String::from).to_vec();
+    let shift_z = ["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"].map(String::from).to_vec();
+    for (class, redo) in [
+        ("TheDocumentFoundation.LibreOffice.Writer", &y),
+        ("TheDocumentFoundation.LibreOffice.Calc", &y),
+        ("TheDocumentFoundation.LibreOffice.Impress", &y),
+        ("shotcut", &y),
+        ("blender", &shift_z),
+        ("kdenlive", &shift_z),
+        ("gimp", &y),
+        ("krita", &shift_z),
+        ("inkscape", &y),
+        ("FreeCAD", &y),
+        ("Audacity", &y),
+        ("Audacity4", &shift_z),
+        ("MuseScore4", &y),
+    ] {
+        let function = layout(class).into_iter().find(|function| function.title == "Undo and redo");
+        let function = function.unwrap_or_else(|| panic!("nothing for {class}"));
+        assert_eq!(function.clockwise, Some(Action::Keys(redo.clone())), "{class}");
     }
 }

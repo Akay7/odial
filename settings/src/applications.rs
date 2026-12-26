@@ -1,5 +1,8 @@
 //! The installed programs. `platform::applications` finds them.
 
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Instant;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Application {
     /// For people, in their language if the file has it.
@@ -101,4 +104,18 @@ pub fn recognise<'a>(
         let closest = matching.min_by_key(|(class, _)| class.chars().count());
         closest.map(|(_, application)| application)
     })
+}
+
+/// Waits for the programs until the deadline. If they take longer, it gives back the receiver, so
+/// that the window can open without them.
+pub fn in_time(
+    programs: Receiver<Vec<Application>>,
+    deadline: Instant,
+) -> Result<Vec<Application>, Receiver<Vec<Application>>> {
+    match programs.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(found) => Ok(found),
+        Err(RecvTimeoutError::Timeout) => Err(programs),
+        // Nobody looks for them any more.
+        Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
 }

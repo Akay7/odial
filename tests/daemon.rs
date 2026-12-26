@@ -723,6 +723,11 @@ async fn the_one_who_switches_the_dial_can_change() {
 
 // Command line
 
+/// Windows: instead of `odial` at the beginning of the names of pipes.
+fn pipes() -> String {
+    format!("odial-test-check-{}", std::process::id())
+}
+
 fn odial(home: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_odial"))
         .args(arguments)
@@ -730,13 +735,21 @@ fn odial(home: &Path, arguments: &[&str]) -> Output {
         .env("HOME", home)
         // Windows: the same folder as on Linux.
         .env("APPDATA", home.join(".config"))
+        .env("ODIAL_PIPES", pipes())
         .output()
         .unwrap()
 }
 
-#[test]
-fn check_accepts_defaults_and_the_users_file() {
+#[tokio::test]
+async fn check_accepts_defaults_and_the_users_file() {
     let home = tempfile::tempdir().unwrap();
+    // If it did more than checking, it would end here and leave the touchpad alone.
+    #[cfg(target_os = "windows")]
+    let _taken = {
+        use odial::windows::pipe::{Listener, Names, Program};
+        let names = Names { prefix: pipes(), ..Names::own().unwrap() };
+        Listener::claim(&names, Program::Odial).unwrap()
+    };
     assert!(odial(home.path(), &["--check"]).status.success());
 
     let directory = home.path().join(".config/odial");
@@ -746,6 +759,19 @@ fn check_accepts_defaults_and_the_users_file() {
     let message = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(2));
     assert!(message.contains("config.toml") && message.contains("threshold"), "{message}");
+}
+
+#[test]
+fn the_help_is_about_this_system() {
+    let home = tempfile::tempdir().unwrap();
+    let help = String::from_utf8(odial(home.path(), &["--help"]).stdout).unwrap();
+    let (system, file) = if cfg!(target_os = "windows") {
+        ("Windows", r"%APPDATA%\odial\config.toml")
+    } else {
+        ("Linux", "~/.config/odial/config.toml")
+    };
+    assert!(help.starts_with(&format!("DialPad driver for ASUS laptops on {system}\n")), "{help}");
+    assert!(help.contains(&format!("Configuration file [default: {file}]\n")), "{help}");
 }
 
 #[test]

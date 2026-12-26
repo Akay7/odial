@@ -13,10 +13,12 @@ use iced_test::core::widget::operation::scrollable::scroll_to;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{self, Action, Config, Size, Style, Window as ActiveWindow};
+use odial::config::{self, Action, Config, Display, Size, Style, Window as ActiveWindow};
 use odial::preview::Draft;
 use odial_settings::applications::Application;
+use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::Menu;
+use odial_settings::platform::words;
 use odial_settings::window::{Effect, Message, SEARCH_LIST, Window};
 
 struct Rig {
@@ -49,7 +51,7 @@ impl Rig {
         for message in messages {
             let effect = self.window.update(message);
             // Every question comes with it.
-            self.effects.extend(effect.filter(|effect| *effect != Effect::Unfocus));
+            self.effects.extend(effect.filter(|effect| *effect != Effect::Ask));
             // It is sent to odial after every change.
             self.window.draft();
         }
@@ -516,7 +518,6 @@ fn the_result_of_applying_is_told() {
 #[test]
 fn without_kde_the_desktop_chooses_light_or_dark_breeze() {
     use iced::theme::Mode;
-    use odial_settings::colours::Colours;
 
     let mut rig = Rig::new("");
     for (mode, colours) in [
@@ -879,11 +880,11 @@ fn a_time_that_is_no_number_is_not_saved() {
 
 #[test]
 fn what_odial_refuses_or_someone_else_changed_is_not_saved_at_once() {
-    let mut rig = Rig::new("[settings]\nhide_after = 3\n");
+    let mut rig = Rig::new("[settings]\nhide_after = 3\n[display]\nstyle = \"classic\"\n");
     rig.click(DIAL_PAGE);
     rig.enter_seconds("4000000000");
     assert!(rig.window.notice().unwrap().starts_with("Not saved: "));
-    let other = "[settings]\nhide_after = 3\n# mine\n";
+    let other = "[settings]\nhide_after = 3\n[display]\nstyle = \"classic\"\n# mine\n";
     fs::write(rig.dir.path().join("config.toml"), other).unwrap();
     rig.click("Dusk");
     assert!(rig.window.notice().unwrap().contains("changed by another program"));
@@ -954,12 +955,20 @@ fn the_page_for_the_dial_is_apart_from_the_apps() {
     assert!(rig.shows("Choose Done or Cancel first."));
 }
 
+/// What the colours of the desktop are called here, and what the other system calls them.
+const DESKTOP: [(&str, Style); 2] = if cfg!(target_os = "windows") {
+    [("Windows colours", Style::Windows), ("KDE colours", Style::Kde)]
+} else {
+    [("KDE colours", Style::Kde), ("Windows colours", Style::Windows)]
+};
+
 #[test]
 fn a_style_and_a_size_are_chosen_by_their_names() {
     let mut rig = Rig::new("[display]\nmargin = 8 # small\n");
     rig.click(DIAL_PAGE);
-    assert!(rig.shows("Dark and flat."), "Classic is the default");
-    for name in ["Light", "Minimal", "KDE colours", "Classic", "Dusk"] {
+    let is_classic = Display::default().style == Style::Classic;
+    assert_eq!(rig.shows("Dark and flat."), is_classic, "the default");
+    for name in ["Light", "Minimal", DESKTOP[0].0, "Classic", "Dusk"] {
         rig.click(name);
         assert_eq!(rig.shows("Dark and flat."), name == "Classic");
     }
@@ -973,6 +982,31 @@ fn a_style_and_a_size_are_chosen_by_their_names() {
     rig.click("Classic");
     let display = rig.display();
     assert_eq!((display.style, display.size), (Style::Classic, Size::Normal));
+}
+
+#[test]
+fn the_colours_of_the_desktop_are_offered_once() {
+    let hint = "The colours that you have chosen for your desktop.";
+    let mut rig = Rig::new("");
+    rig.click(DIAL_PAGE);
+    let is_default = Display::default().style == Style::DESKTOP;
+    assert_eq!(rig.shows(hint), is_default, "without a style in the file");
+
+    let [(own, _), (other, other_style)] = DESKTOP;
+    let file = format!("[display]\nstyle = \"{}\" # from the other system\n", other_style.name());
+    let mut rig = Rig::new(&file);
+    rig.click(DIAL_PAGE);
+    for name in ["Classic", "Dusk", own, "Light", "Minimal"] {
+        assert!(rig.shows(name), "{name}");
+    }
+    assert!(!rig.shows(other), "it is the same");
+    assert!(rig.shows(hint), "it is marked");
+    rig.click(own);
+    assert_eq!(rig.file().unwrap(), file, "it is chosen already, under its other name");
+    rig.click("Dusk");
+    assert!(!rig.shows(hint));
+    rig.click(own);
+    assert_eq!(rig.display().style, Style::DESKTOP);
 }
 
 #[test]
@@ -1005,7 +1039,7 @@ fn a_late_answer_does_not_hide_other_news() {
     assert!(rig.window.notice().unwrap().contains("no"));
 }
 
-const ASKS: &str = "Do you want to save your changes or discard them?";
+const ASKS: &str = words::ASKS;
 
 #[test]
 fn closing_can_save_first() {
@@ -1103,7 +1137,7 @@ fn nothing_of_the_page_reaches_over_the_question() {
     screen.click(&rig, place);
     assert!(is_list(&screen.click(&rig, entry)), "the list of actions is open");
     screen.click(&rig, place);
-    assert_eq!(rig.window.update(Message::CloseRequested), Some(Effect::Unfocus));
+    assert_eq!(rig.window.update(Message::CloseRequested), Some(Effect::Ask));
     assert!(!is_list(&screen.click(&rig, entry)));
 }
 
@@ -1332,4 +1366,197 @@ fn a_changed_group_and_its_new_functions_are_marked() {
     assert!(rig.shows("Not saved"));
     rig.click("Back");
     assert!(rig.shows("Not saved"));
+}
+
+const LISTED: [(&str, &str); 2] = [("Kate Editor", "org.kde.kate"), ("Krita", "krita")];
+
+#[test]
+fn programs_that_are_found_later_give_the_menus_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, KATE).unwrap();
+    let mut rig = Rig { window: Window::new(path, Vec::new()), dir, effects: Vec::new() };
+    rig.click("kate");
+    rig.click_id("delete-0".into());
+    rig.click("Add app");
+    rig.type_into("search", "kr");
+    rig.send(vec![Message::OnlyReadyMade(true)]);
+    assert!(!rig.shows("Krita"));
+
+    let program = |(name, class): (&str, &str)| Application {
+        name: name.into(),
+        classes: vec![class.into()],
+    };
+    let found = || Message::Programs(LISTED.map(program).into());
+    rig.send(vec![found()]);
+    assert!(rig.shows("Krita") && rig.shows("Not saved: Kate Editor"));
+    assert_eq!(rig.ui().find("Kate Editor").into_iter().count(), 1, "in the list of menus only");
+    rig.click("Krita");
+    assert!(rig.shows("Added"));
+    rig.send(vec![found()]);
+    rig.click("Save");
+    assert_eq!(rig.saved_titles("krita").len(), 4, "with its ready-made menu");
+    assert_eq!(rig.saved_titles("kate"), ["Terminal"]);
+
+    // The question stays, too.
+    rig.click("Kate Editor");
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.send(vec![Message::CloseRequested, found()]);
+    assert!(rig.shows(ASKS));
+}
+
+#[test]
+fn new_colours_keep_everything_that_was_entered() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    rig.type_into("title", "!");
+    rig.click_id("record-right".into());
+    rig.send(vec![Message::Colours(Colours::BREEZE_DARK)]);
+    assert_eq!(rig.window.theme().palette(), Colours::BREEZE_DARK.theme().palette());
+    assert!(rig.window.is_recording());
+    rig.press_keys(&[Code::ControlLeft, Code::KeyU]);
+    rig.send(vec![Message::CloseRequested, Message::Colours(Colours::BREEZE_LIGHT)]);
+    assert!(rig.shows(ASKS));
+    assert_eq!(rig.window.theme().palette(), Colours::BREEZE_LIGHT.theme().palette());
+    rig.send(vec![Message::KeepEditing]);
+    rig.click("Done");
+    assert!(rig.shows("Undo!") && rig.shows("Right: Ctrl + U   Left: Ctrl + Z"));
+}
+
+#[test]
+fn what_keeps_odial_from_working_is_told_on_every_page() {
+    const REASON: &str = "odial does not react, because another dial is on.";
+    let mut rig = Rig::new("");
+    let told = |rig: &Rig| rig.shows(REASON);
+    assert!(!told(&rig));
+    rig.send(vec![Message::InTheWay(Some(REASON.into()))]);
+    assert!(told(&rig));
+    rig.click("Dial on the screen");
+    assert!(told(&rig));
+    rig.click_id("leave".into());
+    assert!(told(&rig) && rig.shows("Saved."), "both have room");
+    rig.click("Apps");
+    rig.click("Add app");
+    assert!(told(&rig));
+    rig.click("Firefox");
+    rig.click("Save");
+    // It has saved twice.
+    rig.send(vec![Message::Applied(Ok(true)), Message::Applied(Ok(true))]);
+    assert!(told(&rig) && rig.shows("Saved. The dial uses it now."));
+    rig.send(vec![Message::InTheWay(None)]);
+    assert!(!told(&rig) && rig.shows("Saved. The dial uses it now."));
+}
+
+/// The size of a part of the window with this look, whose text has the size of that look.
+fn size_of(rig: &Rig, id: &'static str) -> iced::Size {
+    let settings = Settings {
+        default_text_size: rig.window.colours().sizes().text.into(),
+        ..Default::default()
+    };
+    let size = iced::Size::new(900.0, 900.0);
+    let mut ui = Simulator::with_size(settings, size, rig.window.view());
+    ui.find(selector::id(id)).unwrap().visible_bounds().unwrap().size()
+}
+
+#[test]
+fn controls_are_as_large_as_on_the_desktop() {
+    let scheme = odial::scheme::Scheme::BREEZE_LIGHT;
+    // The height of a small button, of a switch, of a list and of the buttons of the question,
+    // and how wide a switch is.
+    for (colours, heights, width) in [
+        (Colours::of(scheme), [26.9, 20.8, 30.8, 30.8], 32.0),
+        (Colours::windows(scheme), [32.0, 20.0, 32.0, 32.0], 40.0),
+    ] {
+        let is_near = |one: f32, other: f32| (one - other).abs() < 0.01;
+        let mut rig = Rig::new(KATE);
+        rig.send(vec![Message::Colours(colours), Message::Choose(Menu::App(0))]);
+        let button = size_of(&rig, "up-0").height;
+        rig.send(vec![Message::Change(0)]);
+        let list = size_of(&rig, "kind-right").height;
+        rig.send(vec![Message::Title("x".into()), Message::CloseRequested]);
+        let answer = size_of(&rig, "ask-save");
+        // The words of Windows only have room in its own look.
+        if *colours.sizes() == Sizes::WINDOWS || cfg!(target_os = "linux") {
+            let others = ["ask-discard", "ask-cancel"].map(|id| size_of(&rig, id));
+            assert_eq!(others, [answer; 2], "buttons of the same size");
+        }
+        rig.send(vec![Message::KeepEditing, Message::Cancel, Message::OpenScreen]);
+        let switch = size_of(&rig, "show").height;
+        for (seen, expected) in [button, switch, list, answer.height].into_iter().zip(heights) {
+            assert!(is_near(seen, expected), "{seen} and not {expected}");
+        }
+        assert!(is_near(2.0 * colours.sizes().switch, width));
+    }
+}
+
+/// Windows shows no more than a part of the shortcuts that it carries out itself.
+#[cfg(target_os = "windows")]
+mod kept_by_windows {
+    use super::*;
+
+    fn recording() -> Rig {
+        let mut rig = Rig::new(KATE);
+        rig.click("Kate");
+        rig.click_id("change-0".into());
+        rig.click_id("record-right".into());
+        rig
+    }
+
+    fn assert_kept(mut rig: Rig) {
+        assert!(!rig.window.is_recording());
+        assert_eq!(rig.window.notice(), Some(words::KEPT_SHORTCUT.unwrap()));
+        assert!(rig.shows("Ctrl + Y"), "the shortcut from before");
+        // It has nothing to do with the next recording.
+        rig.click_id("record-right".into());
+        assert_eq!(rig.window.notice(), None);
+    }
+
+    #[test]
+    fn a_window_that_opens_ends_the_recording() {
+        let mut rig = recording();
+        rig.send(vec![Message::KeyPressed(Physical::Code(Code::SuperLeft)), Message::FocusLost]);
+        assert_kept(rig);
+    }
+
+    #[test]
+    fn modifiers_with_the_windows_key_are_only_a_part() {
+        let mut rig = recording();
+        rig.press_keys(&[Code::SuperLeft, Code::ShiftLeft]);
+        assert_kept(rig);
+        let mut rig = recording();
+        rig.press_keys(&[Code::SuperRight]);
+        assert_kept(rig);
+    }
+
+    #[test]
+    fn a_shortcut_that_can_be_seen_is_recorded() {
+        let mut rig = recording();
+        rig.press_keys(&[Code::SuperLeft, Code::F13]);
+        assert!(rig.shows("Win + F13") && rig.window.notice().is_none());
+        // Other modifiers alone are fine.
+        rig.click_id("record-right".into());
+        rig.press_keys(&[Code::ControlLeft, Code::ShiftLeft]);
+        assert!(rig.shows("Ctrl + Shift"));
+    }
+
+    #[test]
+    fn a_lost_focus_without_the_windows_key_only_starts_anew() {
+        let mut rig = recording();
+        rig.send(vec![
+            Message::KeyPressed(Physical::Code(Code::ControlLeft)),
+            Message::KeyPressed(Physical::Code(Code::KeyC)),
+            Message::FocusLost,
+        ]);
+        assert!(rig.window.is_recording() && rig.window.notice().is_none());
+        // The Windows key was released before.
+        rig.send(vec![
+            Message::KeyPressed(Physical::Code(Code::SuperLeft)),
+            Message::KeyPressed(Physical::Code(Code::F13)),
+            Message::KeyReleased(Physical::Code(Code::SuperLeft)),
+            Message::FocusLost,
+        ]);
+        assert!(rig.window.is_recording());
+    }
 }

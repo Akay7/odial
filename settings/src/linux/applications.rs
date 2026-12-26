@@ -2,11 +2,19 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::{env, fs};
 
 use odial::linux::scheme::data_folders;
 
 use crate::applications::{Application, merged};
+
+/// Looks for them. The result is there at once.
+pub fn search() -> Receiver<Vec<Application>> {
+    let (found, programs) = mpsc::channel();
+    let _ = found.send(installed());
+    programs
+}
 
 /// With their names in the language of the user.
 pub fn installed() -> Vec<Application> {

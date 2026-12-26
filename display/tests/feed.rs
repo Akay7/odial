@@ -78,7 +78,15 @@ async fn every_kind_of_picture_arrives() {
     let value = Some("40".into());
     let (title, unit) = ("a } b".into(), Some("%".into()));
     let expected = View::Function { title, value, unit };
-    assert_eq!(shown(profile, vec![on(), view(Some(0), Some(0))]).await, expected);
+    let mut arrived = View::Off;
+    // odial leaves the value out if the computer is too busy to give it in time.
+    for _ in 0..5 {
+        arrived = shown(profile, vec![on(), view(Some(0), Some(0))]).await;
+        if arrived == expected {
+            break;
+        }
+    }
+    assert_eq!(arrived, expected);
 }
 
 #[cfg(target_os = "linux")]

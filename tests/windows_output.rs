@@ -153,7 +153,12 @@ fn brightness_keys_are_steps_and_no_keys() {
     };
     assert_eq!(shortcut(&[Key::KEY_BRIGHTNESSUP]), (0, 0, 1));
     assert_eq!(shortcut(&[Key::KEY_BRIGHTNESSDOWN]), (0, 0, -1));
-    assert_eq!(shortcut(&[Key::KEY_LEFTCTRL, Key::KEY_BRIGHTNESSUP]), (1, 1, 1));
+    // Win or Alt alone would open a menu.
+    for other in [Key::KEY_LEFTMETA, Key::KEY_LEFTALT, Key::KEY_LEFTSHIFT] {
+        assert_eq!(shortcut(&[other, Key::KEY_BRIGHTNESSUP]), (0, 0, 1), "{other:?}");
+    }
+    let both = [Key::KEY_LEFTMETA, Key::KEY_BRIGHTNESSUP, Key::KEY_BRIGHTNESSDOWN];
+    assert_eq!(shortcut(&both), (0, 0, 0));
 }
 
 #[test]

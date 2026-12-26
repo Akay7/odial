@@ -23,7 +23,7 @@ menu_slices = 4         # the menu ring is divided into at least this many parts
 # The dial on the screen
 [display]
 show = true             # false: no picture, while the dial on the touchpad works as before
-style = "classic"       # classic, dusk, light, minimal
+style = "windows"       # classic, dusk, light, minimal, or the colours of your desktop: windows or kde
 size = "normal"         # normal, compact
 position = "center"     # center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right
 margin = 40             # distance from the edges of the screen, or from the taskbar there
@@ -36,18 +36,23 @@ margin = 40             # distance from the edges of the screen, or from the tas
 # A single function with only `press` is a menu too.
 #
 # Keys are named by their place on a US keyboard. A key that Windows does not have does nothing,
-# and nor do the others of the same shortcut.
+# and nor do the others of the same shortcut. A brightness key changes the brightness, and no other
+# key of the same shortcut is pressed then.
 #
 # `command` and `value` are commands for `cmd`, which only reads their first line. Put one that
 # has \ or " in it between single quotes, such as '"C:\Program Files\app\app.exe" --new'
+# They start in your folder in C:\Users. A program there or in another current folder needs .\ in
+# front of its name.
 [[default.function]]
 title = "Scroll"
+icon = "rotation-allowed-symbolic.svg"
 threshold = 30
 clockwise = { scroll = 1 }         # up
 counterclockwise = { scroll = -1 } # down
 
 [[default.function]]
 title = "Volume"
+icon = "audio-volume-medium-symbolic.svg"
 threshold = 30
 clockwise = { keys = ["KEY_VOLUMEUP"] }
 counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
@@ -56,6 +61,7 @@ unit = "%"
 
 [[default.function]]
 title = "Brightness"
+icon = "brightness-high.svg"
 threshold = 45
 clockwise = { keys = ["KEY_BRIGHTNESSUP"] }     # of the built-in screen
 counterclockwise = { keys = ["KEY_BRIGHTNESSDOWN"] }

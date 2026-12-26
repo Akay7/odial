@@ -17,6 +17,9 @@ use crate::touch::Touch;
 /// What only the user can fix, so trying again does not help.
 #[derive(Debug, thiserror::Error)]
 pub enum UserError {
+    /// With everything that it says itself.
+    #[error("{0:#}")]
+    Configuration(anyhow::Error),
     #[error(
         "may not open {}. An administrator has to set odial up once for this computer, see \
          \"Install\" in its README. Then start the installed program, not a copy of it", .0.display()

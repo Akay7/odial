@@ -12,6 +12,7 @@ pub mod link;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod presets;
+pub mod start_menu;
 pub mod window;
 #[cfg(target_os = "windows")]
 pub mod windows;

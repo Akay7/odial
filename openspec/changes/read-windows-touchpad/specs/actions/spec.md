@@ -26,11 +26,15 @@ On Windows, the system SHALL press the same keys and mouse buttons for the same 
 - **THEN** the window under the pointer scrolls by two wheel steps
 
 ### Requirement: Brightness on Windows
-Windows has no keys for the brightness that a program could press. For `KEY_BRIGHTNESSUP` and `KEY_BRIGHTNESSDOWN` the system SHALL therefore change the brightness of the built-in screen itself, by 5 percentage points and within 0 to 100.
+Windows has no keys for the brightness that a program could press. For `KEY_BRIGHTNESSUP` and `KEY_BRIGHTNESSDOWN` the system SHALL therefore change the brightness of the built-in screen itself, by 5 percentage points and within 0 to 100. It SHALL NOT press the other keys of such a shortcut.
 
 #### Scenario: Brighter
 - **WHEN** the brightness is 50 % and a function sends `KEY_BRIGHTNESSUP`
 - **THEN** it is 55 %
+
+#### Scenario: With another key
+- **WHEN** a function sends `KEY_LEFTMETA` and `KEY_BRIGHTNESSUP`
+- **THEN** the screen gets brighter, and the Start menu stays closed
 
 #### Scenario: Fast rotation
 - **WHEN** the finger turns by many steps in a second
@@ -60,7 +64,15 @@ On Windows, commands SHALL run with the command prompt, `cmd`, as if they were t
 
 #### Scenario: Program of odial
 - **WHEN** a command calls `odial --version` and the folder of odial is not in the user's `PATH`
-- **THEN** it runs the odial that runs the command
+- **THEN** it runs the odial that runs the command, also if the user's folder has another program of that name
+
+#### Scenario: Slow value command
+- **WHEN** the finger turns while a value command starts and runs
+- **THEN** the dial goes on without a pause
+
+#### Scenario: Letters in a value
+- **WHEN** a value command is `echo 20 °C`
+- **THEN** its value is "20 °C"
 
 ## MODIFIED Requirements
 

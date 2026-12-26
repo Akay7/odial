@@ -1,0 +1,74 @@
+//! One window for the usual configuration file, however often it is started.
+
+use std::io;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use anyhow::bail;
+use odial::windows::pipe::Names;
+use odial::windows::settings::{self, is_active};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::core::{HSTRING, Owned};
+
+/// How long another window may take to open or to close.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// How long Windows may take to bring a window to the front.
+const RAISE_LIMIT: Duration = Duration::from_secs(1);
+const RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Exists as long as the window. The lock on the file does not say the same: the dial also holds
+/// that one, while it is opening the window.
+pub struct OnlyWindow {
+    _mutex: Owned<HANDLE>,
+}
+
+/// Allows this program to open its window. If there already is one, that one comes to the front,
+/// and the result is nothing.
+pub fn claim() -> anyhow::Result<Option<OnlyWindow>> {
+    // With the names of the pipes, so that tests do not meet a window that is in use.
+    let name = format!(r"Local\{}-settings", Names::own()?.prefix);
+    let start = Instant::now();
+    while start.elapsed() < PATIENCE {
+        if let Some(only) = OnlyWindow::new(&name)? {
+            return Ok(Some(only));
+        }
+        // It may still be opening, or just be closing.
+        if settings::find().is_some() {
+            raise()?;
+            return Ok(None);
+        }
+        sleep(RETRY_DELAY);
+    }
+    bail!("the settings window is open already, but cannot be found")
+}
+
+impl OnlyWindow {
+    /// Nothing if another program has it.
+    fn new(name: &str) -> io::Result<Option<Self>> {
+        // SAFETY: the text lives long enough. The handle is new, and closed by its owner, also if
+        // the mutex is an old one. Then the last error says so.
+        unsafe {
+            let mutex = Owned::new(CreateMutexW(None, false, &HSTRING::from(name))?);
+            let is_new = GetLastError() != ERROR_ALREADY_EXISTS;
+            Ok(is_new.then_some(Self { _mutex: mutex }))
+        }
+    }
+}
+
+/// Brings the window that is already open to the front. Fails if there is none, or if Windows does
+/// not allow it. The button of the window in the taskbar flashes then.
+pub fn raise() -> anyhow::Result<()> {
+    let Some(window) = settings::find() else { bail!("no settings window is open") };
+    let start = Instant::now();
+    loop {
+        settings::raise(window);
+        sleep(RETRY_DELAY);
+        if is_active(window) {
+            return Ok(());
+        }
+        if start.elapsed() > RAISE_LIMIT {
+            bail!("Windows does not bring the settings window to the front");
+        }
+    }
+}
