@@ -34,7 +34,7 @@ Each group begins with tests that fail.
 
 ## 6. Checks and review
 
-- [ ] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
+- [x] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on Windows, and clippy for Linux
 - [ ] 6.2 The same on Linux, and `tests/vm/run.sh`
 - [ ] 6.3 On the PX13 with Windows, with the owner: Shift and turning from the menu, from an open function and with the dial closed; Ctrl with undo; typing capital letters shows nothing
 - [ ] 6.4 Independent review done and findings resolved
