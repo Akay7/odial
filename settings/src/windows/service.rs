@@ -1,8 +1,9 @@
-//! Makes a running odial use the saved configuration, or starts odial.
+//! Makes a running odial use the saved configuration, or starts odial, also at sign-in.
 
 use std::io;
 use std::time::{Duration, Instant};
 
+use odial::windows::autostart::{Choice, Entry};
 use odial::windows::link::{Reached, reload};
 use odial::windows::pipe::Names;
 use odial::windows::supervisor::{beside, launch};
@@ -19,6 +20,18 @@ const RETRY_DELAY: Duration = Duration::from_millis(100);
 pub fn apply() -> Result<bool, String> {
     let names = Names::own().map_err(|error| error.to_string())?;
     apply_with(&names, || launch(&beside("odial")?), PATIENCE)
+}
+
+/// Whether odial starts when the user signs in. Nothing if Windows does not start it at all, as
+/// without the installer: the choice of the user would change nothing then.
+pub fn starts_at_sign_in() -> Option<bool> {
+    let is_in_use = Entry::read().is_ok_and(|entry| entry.is_in_use());
+    is_in_use.then(|| Choice::own().map_or(true, |choice| choice.is_on()))
+}
+
+/// Changes it for this account.
+pub fn start_at_sign_in(on: bool) -> Result<(), String> {
+    Choice::own().and_then(|choice| choice.set(on)).map_err(|error| format!("{error:#}"))
 }
 
 /// `start` starts odial and its display, or what is missing of them, and does not wait for it.

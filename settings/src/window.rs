@@ -44,6 +44,8 @@ pub enum ActionKind {
 pub enum Effect {
     /// Make odial use the saved file.
     Apply,
+    /// Start odial when the user signs in, or no longer.
+    StartAtSignIn(bool),
     Close,
     /// The window asks something. The user has to see that, and keys must not reach any field.
     Ask,
@@ -63,6 +65,7 @@ pub enum Message {
     LeaveScreen(bool),
     /// After how long, as it was entered.
     Seconds(String),
+    StartAtSignIn(bool),
     /// The user has clicked on the dial while this was the menu for their app.
     Recalled(config::Menu),
     AddApp,
@@ -112,6 +115,10 @@ pub enum Message {
     Programs(Vec<Application>),
     /// Why odial does not react, and what the user can do about it. `None` if it can.
     InTheWay(Option<String>),
+    /// Whether odial starts when the user signs in. `None` if the user cannot change that.
+    StartsAtSignIn(Option<bool>),
+    /// What was asked for, and why it failed.
+    StartChanged(bool, Result<(), String>),
     /// The window is on the screen, or has got or lost the focus. Only for `platform::window`.
     Opened(window::Id),
     Focused(window::Id),
@@ -142,6 +149,8 @@ pub struct Window {
     /// The apps in the last draft, which odial means by their places.
     drafted: Vec<App>,
     in_the_way: Option<String>,
+    /// `None` if the user cannot change it here.
+    starts_at_sign_in: Option<bool>,
     colours: Colours,
 }
 
@@ -204,6 +213,7 @@ impl Window {
             unread: None,
             drafted: Vec::new(),
             in_the_way: None,
+            starts_at_sign_in: None,
             colours: Colours::BREEZE_LIGHT,
         }
     }
@@ -362,6 +372,21 @@ impl Window {
                 self.in_the_way = reason;
                 return None;
             }
+            Message::StartsAtSignIn(starts) => {
+                self.starts_at_sign_in = starts;
+                return None;
+            }
+            Message::StartChanged(on, result) => {
+                self.notice = Some(match result {
+                    Ok(()) => {
+                        self.starts_at_sign_in = Some(on);
+                        let what = if on { STARTS } else { STARTS_NOT };
+                        format!("{SAVED} {what}")
+                    }
+                    Err(error) => format!("Not saved: {error}"),
+                });
+                return None;
+            }
             Message::Opened(_) | Message::Focused(_) | Message::Unfocused(_) => return None,
             // Such as keys, which a field behind the dialog still gets.
             _ if self.is_asking => return None,
@@ -488,6 +513,7 @@ impl Window {
             },
             Message::Cancel => self.open(self.menu),
             Message::Save => return self.save(),
+            Message::StartAtSignIn(on) => return Some(Effect::StartAtSignIn(on)),
             message if matches!(self.page, Page::Screen { .. }) => {
                 return self.change_screen(message);
             }
@@ -872,6 +898,13 @@ impl Window {
         if self.is_time_wrong() {
             leave = leave.push(text(WRONG_TIME).color(colours.negative));
         }
+        let start = self.starts_at_sign_in.map(|starts| {
+            let change = Some(Message::StartAtSignIn as fn(bool) -> Message);
+            column![
+                switch("start", "Start odial when I sign in", starts, change),
+                hint("This is only for your own account.", colours),
+            ]
+        });
         column![
             column![
                 heading("Dial on the screen", colours),
@@ -883,6 +916,7 @@ impl Window {
             size.spacing(6),
             leave.spacing(10),
         ]
+        .push(start.map(|start| start.spacing(6)))
         .spacing(20)
         .into()
     }
@@ -1097,6 +1131,8 @@ fn describe_style(style: Style) -> (&'static str, &'static str) {
 /// The programs that can be added.
 pub const SEARCH_LIST: &str = "programs";
 const SAVED: &str = "Saved.";
+const STARTS: &str = "odial starts when you sign in.";
+const STARTS_NOT: &str = "odial does not start when you sign in. It runs until you sign out.";
 const UNSAVED: &str = "There are changes that are not saved.";
 /// Beside a menu that is not saved.
 const MARK: &str = "●";

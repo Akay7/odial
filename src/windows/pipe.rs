@@ -60,6 +60,11 @@ impl fmt::Display for Program {
     }
 }
 
+/// Whether the names are not those of an installed odial.
+pub fn has_own_prefix() -> bool {
+    env::var_os(PREFIX_VARIABLE).is_some()
+}
+
 /// What the names of the pipes consist of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Names {

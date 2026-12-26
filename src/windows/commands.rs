@@ -9,6 +9,7 @@ use tokio::time::{Instant, sleep};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
+use super::autostart::{self, Wish};
 use super::link::{self, Reached};
 use super::pipe::{self, Names, Program};
 use super::requests::{Client, Request};
@@ -32,6 +33,10 @@ pub struct Commands {
     /// Run odial and its display, and start them again after a failure
     #[arg(long, exclusive = true)]
     session: bool,
+    /// What Windows starts when you sign in: the same as --session, unless you have switched it
+    /// off. `off` and `on` change that for your account
+    #[arg(long, value_name = "on|off", exclusive = true)]
+    autostart: Option<Option<Wish>>,
     /// Print the volume or the brightness in percent and exit
     #[arg(long, value_name = "NAME", exclusive = true)]
     value: Option<Quantity>,
@@ -46,6 +51,8 @@ impl Commands {
             run(async |names| stop(names, STOP_LIMIT).await)
         } else if self.session {
             return Some(supervisor::session());
+        } else if let Some(wish) = self.autostart {
+            return Some(autostart::run(wish));
         } else {
             print(self.value?)
         };
