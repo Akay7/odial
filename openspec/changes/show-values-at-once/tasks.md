@@ -8,5 +8,5 @@
 
 ## 2. Checks and review
 
-- [ ] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on GitHub
+- [x] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` pass on both systems, and `tests/vm/run.sh` on GitHub
 - [ ] 2.2 Independent review done and findings resolved
