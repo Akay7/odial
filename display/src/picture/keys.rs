@@ -9,8 +9,10 @@ use crate::look::Look;
 const WORDS: f64 = 11.0;
 /// Titles in the list, which get smaller to have room.
 const TITLE: f64 = 13.0;
-/// About that of the other texts, but "Undo and redo" fits into the compact size.
+/// About that of the other texts, but "Undo and redo" fits. In the compact size, that would be too
+/// small on the screen, so there it is this in points.
 const SMALLEST_TITLE: f64 = 8.8;
+const SMALLEST_TITLE_IN_POINTS: f64 = 6.75;
 /// Width and height of a key, and how round its corners are.
 const KEY: (f64, f64) = (36.0, 17.0);
 const ROUND: f64 = 4.0;
@@ -59,7 +61,9 @@ impl<'l> Keys<'l> {
     ) -> (f64, f64) {
         let keys = &keys[..keys.len().min(MOST)];
         let lines = LINE * keys.len().saturating_sub(1) as f64;
-        let scale = (SMALLEST_WORDS * SIZE / WORDS / f64::from(self.look.size)).max(1.0);
+        let in_points = |size: f64| size * SIZE / f64::from(self.look.size);
+        let scale = (in_points(SMALLEST_WORDS) / WORDS).max(1.0);
+        let smallest = SMALLEST_TITLE.max(in_points(SMALLEST_TITLE_IN_POINTS));
         let list = Self { look: self.look, scale };
         // From the middle of the first key to the top.
         let with_heading = HEADING + WORDS / 2.0;
@@ -75,8 +79,7 @@ impl<'l> Keys<'l> {
         // Where the last line ends, the centre is as narrow as at the top.
         let widest = 2.0 * (FURTHEST * FURTHEST - half * half).sqrt();
         let beside = (KEY.0 + SPACE) * scale;
-        let titles =
-            Titles::fit(&list, keys, widest - beside, SMALLEST_TITLE * self.scale, text_width);
+        let titles = Titles::fit(&list, keys, widest - beside, smallest, text_width);
         let left = MIDDLE - (beside + titles.width) / 2.0;
         for (index, ((key, _), title)) in keys.iter().zip(&titles.texts).enumerate() {
             let y = first + LINE * scale * index as f64;
@@ -345,6 +348,15 @@ mod tests {
         };
         assert!((size("Volume") - TITLE).abs() < 0.1);
         assert!((SMALLEST_TITLE..TITLE - 1.0).contains(&size("Vertical scroll")));
+    }
+
+    #[test]
+    fn a_title_is_as_long_in_one_style_as_in_the_others() {
+        let all = menu(r#"[["Shift","Volume"],["Ctrl","Undo and redo"],["Alt","Tabs"]]"#);
+        for (look, svg) in all {
+            let texts = texts(&svg);
+            assert!(words(&texts).contains(&"Undo and redo"), "{}: {texts:?}", look.size);
+        }
     }
 
     #[test]
