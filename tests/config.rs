@@ -2,7 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use odial::config::{
-    Action, Active, Config, Display, Function, Key, Layout, Menu, Position, Size, Style, Window,
+    Action, Active, Config, Display, Function, Key, Layout, Menu, Modifier, Position, Profile,
+    Size, Style, Window,
 };
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
@@ -307,6 +308,7 @@ fn every_part_of_a_function_is_kept() {
         press = { command = "true" }
         value = "echo 5"
         unit = "%"
+        modifier = "ctrl"
         "#,
     );
     let expected = Function {
@@ -318,6 +320,7 @@ fn every_part_of_a_function_is_kept() {
         press: Some(Action::Command("true".into())),
         value: Some("echo 5".into()),
         unit: Some("%".into()),
+        modifier: Some(Modifier::Ctrl),
         functions: None,
     };
     assert_eq!(config.default.functions, [expected]);
@@ -598,6 +601,7 @@ fn groups_that_cannot_work_are_rejected() {
         "threshold = 30",
         "value = \"echo 1\"",
         "unit = \"%\"",
+        "modifier = \"shift\"",
     ] {
         let error = message("icon = \"/icon.svg\"", extra);
         assert!(error.contains("Programs") && error.contains("group"), "{extra}: {error}");
@@ -620,6 +624,89 @@ fn groups_that_cannot_work_are_rejected() {
     let empty = "[[default.function]]\ntitle = \"Empty\"\nfunction = []\n";
     let error = Config::parse(empty).unwrap_err().to_string();
     assert!(error.contains("Empty"), "{error}");
+}
+
+// Functions for a held key
+
+/// A menu with a group. The words are the keys of its functions that can be turned; an empty one
+/// stands for no key.
+fn with_keys(owner: &str, [scroll, zoom, tabs]: [&str; 3]) -> String {
+    let turning = |list: &str, title: &str, word: &str| {
+        let key = if word.is_empty() { "".into() } else { format!("modifier = \"{word}\"\n") };
+        format!("[[{owner}.{list}]]\ntitle = \"{title}\"\nclockwise = {{ scroll = 1 }}\n{key}")
+    };
+    let group = format!("[[{owner}.function]]\ntitle = \"More\"\n");
+    let (scroll, zoom) = (turning("function", "Scroll", scroll), turning("function", "Zoom", zoom));
+    [scroll, zoom, group, turning("function.function", "Tabs", tabs)].concat()
+}
+
+const KATE: &str = "[[app]]\nmatch = [\"kate\"]\n";
+
+fn quick(profile: &Profile) -> Vec<(&str, Modifier)> {
+    let entry = |function: &'_ Function| function.modifier.expect("it is there for its key");
+    profile.quick.iter().map(|function| (function.title.as_str(), entry(function))).collect()
+}
+
+#[test]
+fn a_function_can_have_a_key() {
+    let config = parse(&with_keys("default", ["shift", "ctrl", "alt"]));
+    let [scroll, zoom, more] = &config.default.functions[..] else { panic!() };
+    assert_eq!((scroll.modifier, zoom.modifier), (Some(Modifier::Shift), Some(Modifier::Ctrl)));
+    assert_eq!(more.functions.as_ref().unwrap()[0].modifier, Some(Modifier::Alt));
+    let expected = [("Scroll", Modifier::Shift), ("Zoom", Modifier::Ctrl), ("Tabs", Modifier::Alt)];
+    assert_eq!(quick(&config.default), expected);
+    assert_eq!(config.default.quick[0], *scroll, "with everything that it has");
+    for modifier in Modifier::ALL {
+        let config = parse(&with_keys("default", ["", modifier.name(), ""]));
+        assert_eq!(quick(&config.default), [("Zoom", modifier)]);
+    }
+}
+
+#[test]
+fn no_built_in_function_has_a_key() {
+    for file in ["", FOR_LINUX, FOR_WINDOWS] {
+        assert_eq!(quick(&parse(file).default), []);
+    }
+}
+
+#[test]
+fn an_app_also_has_the_keys_of_all_others() {
+    let config = |keys| {
+        let app = with_keys("app", keys);
+        parse(&format!("{}{KATE}{app}", with_keys("default", ["shift", "ctrl", ""])))
+    };
+    let from_others = [("Scroll", Modifier::Shift), ("Zoom", Modifier::Ctrl)];
+    let without = config(["", "", ""]);
+    assert_eq!(quick(&without.apps[0].profile), from_others);
+    // Its own come first, also those of a group.
+    let with = config(["alt", "", "shift"]);
+    let expected = [("Scroll", Modifier::Alt), ("Tabs", Modifier::Shift), ("Zoom", Modifier::Ctrl)];
+    assert_eq!(quick(&with.apps[0].profile), expected);
+    assert_eq!(quick(&with.default), from_others);
+    assert_eq!(with.apps[0].profile.functions.len(), 3, "the menu stays as it is");
+}
+
+#[test]
+fn keys_that_cannot_work_are_rejected() {
+    // Twice in one menu, also in its group
+    for (keys, titles) in
+        [(["ctrl", "ctrl", ""], ["Scroll", "Zoom"]), (["", "ctrl", "ctrl"], ["Zoom", "Tabs"])]
+    {
+        for (start, owner) in [("", "default"), (KATE, "app")] {
+            let error = rejection(&format!("{start}{}", with_keys(owner, keys)));
+            for part in ["ctrl", titles[0], titles[1]] {
+                assert!(error.contains(&format!("`{part}`")), "{part}: {error}");
+            }
+        }
+    }
+    // Without a rotation, in a menu and alone
+    let run = "[[default.function]]\ntitle = \"Run\"\npress = { scroll = 1 }\nmodifier = \"alt\"\n";
+    for menu in ["".into(), with_keys("default", ["", "", ""])] {
+        let error = rejection(&format!("{menu}{run}"));
+        assert!(error.contains("Run") && error.contains("modifier"), "{error}");
+    }
+    let number = with_keys("default", ["alt", "", ""]).replace("\"alt\"", "1");
+    assert!(rejection(&number).contains("modifier"));
 }
 
 // Where the user works

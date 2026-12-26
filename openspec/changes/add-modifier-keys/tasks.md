@@ -4,9 +4,9 @@ Each group begins with tests that fail.
 
 ## 1. Configuration
 
-- [ ] 1.1 Tests in `tests/config.rs`: `modifier` with its three words, in a group, refused at a group, without rotation, twice in one menu and its groups, accepted in two menus; no built-in function has one; `quick` of an application with and without the key
-- [ ] 1.2 Tests in `tests/versions.rs`: an unknown word is skipped and named, and the function stays. `tests/configs/current.toml` has the setting, the files of earlier versions stay as they are
-- [ ] 1.3 `Modifier`, `Function::modifier` and `Profile::quick` in `src/config.rs`, and the word in `src/skip.rs`
+- [x] 1.1 Tests in `tests/config.rs`: `modifier` with its three words, in a group, refused at a group, without rotation, twice in one menu and its groups, accepted in two menus; no built-in function has one; `quick` of an application with and without the key
+- [x] 1.2 Tests in `tests/versions.rs`: an unknown word is skipped and named, and the function stays. `tests/configs/current.toml` has the setting, the files of earlier versions stay as they are
+- [x] 1.3 `Modifier`, `Function::modifier` and `Profile::quick` in `src/config.rs`, and the word in `src/skip.rs`
 
 ## 2. The dial
 
