@@ -26,19 +26,23 @@ Nothing was changed for this. The screen was locked by its owner.
 | Processor time of `windows_desktop watch`, locked | 16 ms in a minute, after 60 ms for the start |
 | `explorer.exe` | Has the desktop (`Progman`), the taskbars (`Shell_TrayWnd`, `Shell_SecondaryTrayWnd`) and the windows of the File Explorer (`CabinetWClass`) |
 
-### Not known yet
+### Answers, and what is still open
 
-| Question | What it decides | Answer, or who finds it |
+"Open" is in docs/windows-trials.md, apart from the two about taps.
+
+| Question | What it decides | Answer |
 |---|---|---|
-| Does a mouse hook stop movement, taps and presses of the touchpad? | Decision 1 | Yes for movements and presses. Taps were hidden by the driver of ASUS, see task 1.1 |
+| Does a mouse hook stop movement, taps and presses of the touchpad? | Decision 1 | Yes for movements and presses. Taps were hidden by the driver of ASUS |
 | Do touches and the hook work while a program of the administrator is active? | Whether the end of a touch can get lost, see decision 2 | No, neither. So the end can get lost |
-| Does `AsusDial.exe` still react to touches when both services are stopped? | Whether that program counts as the ASUS dial too, decision 6 | Nothing was seen. Task 6.4 looks again |
+| Does `AsusDial.exe` still react to touches when both services are stopped? | Whether that program counts as the ASUS dial too, decision 6 | Nothing was seen. Open: a look on purpose |
 | Do mouse events from the touchpad carry the flag for injected events? | How the hook recognises clicks of odial, decision 1 | No, neither movements nor presses |
-| How long after the finger has left does the click of a tap come? | `TAP_TIME`, decision 1 | Task 1.1 |
-| How far does the pointer move before the hook is there? | Whether the hook is set for each touch or while the dial is on, decision 1 | Task 1.1 |
-| When does `SessionFlags` change: with the picture of the lock screen, or only with the password field? | Whether decision 5 is enough | It said locked while the picture was the active window and the desktop was not covered, so it does not need the password field. Task 5.4 looks at the moment itself |
+| How long after the finger has left does the click of a tap come? | `TAP_TIME`, decision 1 | Not measured, and not needed here: while the driver of ASUS switches the dial, it hides taps itself |
+| How far does the pointer move before the hook is there? | Whether the hook is set for each touch or while the dial is on, decision 1 | Not measured. Here the driver hides movements on the dial, too |
+| When does `SessionFlags` change: with the picture of the lock screen, or only with the password field? | Whether decision 5 is enough | It said locked while the picture was the active window and the desktop was not covered, so it does not need the password field. Open: the moment itself |
+| Does a pause end by itself? | Decisions 5 and 6 | Yes. In the owner's use, Windows once covered the desktop for two seconds. The dial went off, and was on again right after, as the driver's |
+| Does odial agree with the driver after each swipe? | Decision 6 | Yes, in the owner's use on 26 December. Open: after a restart and a long sleep |
 
-Task 1.1 writes its answers into this table, with `examples/windows_touchpad.rs taps`.
+Whoever has the driver of Windows on such a touchpad can measure taps with `examples/windows_touchpad.rs taps`.
 
 ## Goals / Non-Goals
 
@@ -62,7 +66,7 @@ What to let through is decided by a pure `Gate`, which gets the kind of event, w
 | Wheel | passes | passes | passes |
 | Anything that a program injected | passes | passes | passes |
 
-- **After the release**, because Windows makes the click of a tap only when the finger has left. By then odial has already let the pointer go. A real click in that short time is lost, which is the price. `TAP_TIME` is 300 ms until task 1.1 has measured it. If more than 500 ms are needed, ask the owner. While the driver of ASUS switches the dial it is 0, because that driver hides taps, so no click is lost there.
+- **After the release**, because Windows makes the click of a tap only when the finger has left. By then odial has already let the pointer go. A real click in that short time is lost, which is the price. `TAP_TIME` is 300 ms, which is not measured. While the driver of ASUS switches the dial it is 0, because that driver hides taps, so no click is lost there. So on the PX13 the 300 ms never count.
 - **Releases pass** unless their press was swallowed. The press may have been before the hook, and a button must not stay down.
 - **What was swallowed is forgotten** when the next touch begins and three seconds after a touch (`MEMORY`). The hook does not see everything: Windows can drop it, and does not call it for a prompt or a program of the administrator. If the release came there, a later one belongs to another press, and swallowing it would leave that button down. The other mistake, a release without a press, does no harm.
 - **The wheel passes**: one finger on the touchpad does not scroll, and scrolling is a function of the dial.
@@ -72,7 +76,7 @@ The thread is a `MessageThread`, and Windows calls the hook while it waits for m
 
 - **A tap that is over at once.** Both ends of a fast tap can arrive before `follow` runs, and the channel only keeps the last wish. It still tells that there was a new one. So another wish to let go, while nothing is held, means a whole touch, and gets its hook and its `TAP_TIME`. The channel stays the same on both systems. A touch that began during a pause is treated like that too, which only costs a click in the 300 ms after it.
 - **odial hangs.** The hook is on a thread of its own, which would go on and keep every mouse still. So a wish does not hold for ever: while it lasts, `follow` renews it every 500 ms (`RENEWAL`), and without that the `Gate` opens after two seconds (`HOLD_LIMIT`). `follow` runs on the thread that handles the touches, so it stops together with them. If odial goes on and the finger is still there, the next renewal holds the pointer again, with a new hook.
-- **A resting palm or thumb** on the dial holds the pointer as long as it rests, also that of another mouse. There is no limit for that. A finger that rests while the user reads the menu looks the same, and letting go then would move the pointer, or click, with the next small movement. Unlike with a hanging odial, the user can end it by lifting the hand. The touchpad's own mark for touches that are not meant cannot help, because the PX13 also gives it to touches on the corner icon. Task 7.1 tries it. If it disturbs, the rule belongs into `Dial`, which sees the movements.
+- **A resting palm or thumb** on the dial holds the pointer as long as it rests, also that of another mouse. There is no limit for that. A finger that rests while the user reads the menu looks the same, and letting go then would move the pointer, or click, with the next small movement. Unlike with a hanging odial, the user can end it by lifting the hand. The touchpad's own mark for touches that are not meant cannot help, because the PX13 also gives it to touches on the corner icon. Whether it disturbs is still to be tried. If so, the rule belongs into `Dial`, which sees the movements.
 
 `pointer::start` gets the function that sets the hook. So the tests can watch when there would be one and what it would stop, without setting a real one.
 
@@ -84,7 +88,7 @@ Alternatives: `ClipCursor` lets clicks through. `BlockInput` and switching the d
 
 Windows refuses keys from an ordinary program there, which is documented for `SendInput`. Its hook is not called there either, and no reports of the touchpad arrive, as `prepare-for-windows` has shown. This is not worked around: no `uiAccess`, no elevated helper.
 
-So the end of a touch can get lost, and the pointer would stay held until the next touch. The remedy belongs to the touches, because only they see that the reports stop. A touchpad sends reports all the time while a finger rests. `read-windows-touchpad` owns that reader, and its design cancels a touch after 250 ms without a report. Task 7.2 tries the case.
+So the end of a touch can get lost, and the pointer would stay held until the next touch. The remedy belongs to the touches, because only they see that the reports stop. A touchpad sends reports all the time while a finger rests. `read-windows-touchpad` owns that reader, and cancels a touch after 250 ms without a report. The case itself is still to be tried.
 
 ### 3. One helper for threads with messages
 
@@ -164,7 +168,7 @@ A thread waits with `RegNotifyChangeKeyValue` for the key `Parameters` with all 
 
 With `Some`, the light is left alone: in `arrive`, for `Effect::Switch` and at the end. That is a rule of its own, `light::Lamp`, so that it can be tested without `main`.
 
-So `activation_time`, `swipe` and `idle_timeout` have no effect there. The README says so.
+So `activation_time`, `swipe` and `idle_timeout` have no effect there. The README says so. (`switch-by-swipe` has removed the first two since then, on both systems.)
 
 #### Pausing for the service
 
@@ -191,7 +195,7 @@ fn check(&mut self) -> impl Future<Output = io::Result<Standing>>;
 
 `asus::in_the_way()` gives the reason, if there is one. It is public in the library, because the settings window needs the same answer later.
 
-`AsusDialAgent.exe` ends with the service. `AsusDial.exe` can go on alone; nothing was seen to react then, and task 6.4 looks again.
+`AsusDialAgent.exe` ends with the service. `AsusDial.exe` can go on alone; nothing was seen to react then.
 
 ### 7. The light during a pause
 

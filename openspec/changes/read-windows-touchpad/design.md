@@ -25,14 +25,25 @@ This adds to the table in `prepare-for-windows`. Only reading was tried.
 
 ### Answers of stage 1 that decide something here
 
-They are in the table "Tried on the PX13" of `prepare-for-windows`. Read it again before starting, because some answers may come later.
+They are in the table "Tried on the PX13" of `prepare-for-windows`.
 
 | Question | Answer |
 |---|---|
 | Positions compared with the layout | The same. Nothing to convert |
 | Length of the light report | 5 and 257 both work; 257 is used, see decision 4 |
-| The driver of ASUS without the services | It passes on all reports, also while its own dial is on. It can hide touches from the pointer, which concerns stage 3. The recordings of task 2.7 are made with that dial off |
+| The driver of ASUS without the services | It passes on all reports, also while its own dial is on. It can hide touches from the pointer, which concerns stage 3 |
 | Touches while a program of the administrator is active | None, not even the lift. Decision 3 ends the touch |
+
+### Seen in the owner's use (2026-12-26)
+
+With the finished programs, not with the example.
+
+| Question | Answer |
+|---|---|
+| Does Windows remove the touchpad during sleep? | No, not in "Modern Standby", which this laptop has. It slept four times while odial ran, for up to four minutes, and touches came again each time without a new start of odial. Hours were not tried |
+| Are real reports read right? | Swipes, turns, taps and a finger that rests for two seconds were each one touch, with the right function on the dial |
+| Does changing the brightness work with the rights of the user? | Yes, about 290 steps, from 0 to 100 |
+| Does the touchpad send anything while it is switched off in Windows? | Not tried, see docs/windows-trials.md |
 
 ## Goals / Non-Goals
 
@@ -65,7 +76,7 @@ As on Linux, an ASUS touchpad that odial does not know is found too, and then ne
 - A message is outdated if it is more than a second older than now, as `MAX_AGE` on Linux. `GetMessageTime` and `GetTickCount` start again at zero after 49.7 days, so the difference is taken with `wrapping_sub`.
 - The age is asked twice. The thread asks when it reads a message, because reports may be missing if it did not run. `next` asks when the dial takes the touches, because the dial has a thread of its own that can be busy: `Backlog` then ends the touch and leaves out the rest until the next one starts, as on Linux.
 - After registering, the reader looks whether the touchpad is still there. Windows does not tell of a removal before that.
-- If Windows reports the removal of the touchpad (`WM_INPUT_DEVICE_CHANGE`), `next` returns an error, and odial ends as on Linux. In `connect-windows-programs`, `odial --session` then starts it again. If the touchpad stays registered during sleep, which is expected, reading just goes on. Task 2.5 finds out which it is.
+- If Windows reports the removal of the touchpad (`WM_INPUT_DEVICE_CHANGE`), `next` returns an error, and odial ends as on Linux. In `connect-windows-programs`, `odial --session` then starts it again. During sleep the touchpad stays registered, so reading just goes on.
 
 Alternatives: Windows refuses to open the collection for reading. Pointer messages (`WM_POINTER`) only go to the active window. A driver would need a signature.
 
@@ -134,7 +145,7 @@ PowerShell was the alternative for all commands. It takes longer to start than a
 
 ### 7. Brightness and `odial --value`
 
-The brightness uses WMI (`root\WMI`): `WmiMonitorBrightness` for reading and `WmiSetBrightness` for changing. An ordinary user may read it, which was tried; changing is known to work and is tried in task 5.3. WMI wants to act with the rights of the user (`CoSetProxyBlanket` with `RPC_C_IMP_LEVEL_IMPERSONATE`) for each of its objects, or says that access is denied. If several screens are built in, the first one that is on counts. The change has no `Timeout`, because the next step may already wait. A thread that starts with the first step keeps the connection. It takes all steps that wait, applies them one after another within 0 to 100, and sets only the result. During a rotation it goes on from its own value, because the screen can lag behind. After a second without steps it asks for the real one again. Without a built-in screen, WMI has no active instance, or says that it does not support this; that is logged. An answer that takes too long is no error for WMI, so odial makes one of it. Windows has no texts for the errors of WMI, so odial has its own for the likely ones.
+The brightness uses WMI (`root\WMI`): `WmiMonitorBrightness` for reading and `WmiSetBrightness` for changing. An ordinary user may read and change it. WMI wants to act with the rights of the user (`CoSetProxyBlanket` with `RPC_C_IMP_LEVEL_IMPERSONATE`) for each of its objects, or says that access is denied. If several screens are built in, the first one that is on counts. The change has no `Timeout`, because the next step may already wait. A thread that starts with the first step keeps the connection. It takes all steps that wait, applies them one after another within 0 to 100, and sets only the result. During a rotation it goes on from its own value, because the screen can lag behind. After a second without steps it asks for the real one again. Without a built-in screen, WMI has no active instance, or says that it does not support this; that is logged. An answer that takes too long is no error for WMI, so odial makes one of it. Windows has no texts for the errors of WMI, so odial has its own for the likely ones.
 
 `odial --value volume|brightness` exists only on Windows, and not together with other options. It prints a whole number and ends with status 0, or explains on the error output and ends with status 1. It runs before any device or configuration is opened. The volume comes from Core Audio: `GetDefaultAudioEndpoint` and `GetMasterVolumeLevelScalar`. As on Linux, it does not say whether the sound is muted.
 
@@ -157,9 +168,9 @@ Every program of a user can use Raw Input, so odial cannot keep the touchpad to 
 - [Another touchpad sends nothing while a finger rests, so holding the icon fails] → The PX13 does send. For another one, the time would have to be longer.
 - [A palm on the dial counts as a finger] → The same as on Linux. The dial has to be on for it to do anything.
 - [A finger comes from the window of an administrator to the dial without lifting, and is taken for a new touch] → Accepted. It needs the dial to be on and the finger to be there at that moment.
-- [The user holds Ctrl, and a function of the dial also presses and releases it] → Not tried. Windows has one state for all keyboards, so Ctrl should then be up for programs until the keyboard repeats it or the user presses it again. On Linux the virtual device has a state of its own. Task 3.7 looks at it.
+- [The user holds Ctrl, and a function of the dial also presses and releases it] → Not tried. Windows has one state for all keyboards, so Ctrl should then be up for programs until the keyboard repeats it or the user presses it again. On Linux the virtual device has a state of its own. `add-modifier-keys` leaves out the keys that are held, and has the trial.
 - [Programs that a command starts inherit `NoDefaultCurrentDirectoryInExePath`, so a script of the user no longer finds programs in its own folder without `.\`] → Accepted. Only what the dial starts has it, and the default configuration says it.
-- [Windows opens a program that the dial starts behind the others, because odial is not the active program] → Task 4.3 looks at it. An empty mouse event with `SendInput` before the start is the known remedy.
-- [The reports in the tests are made by hand from the real description, because nobody was there to touch the touchpad] → Their order, marks and times are those seen in stage 1. Task 2.7 records real ones.
+- [Windows opens a program that the dial starts behind the others, because odial is not the active program] → Not tried, see docs/windows-trials.md. An empty mouse event with `SendInput` before the start is the remedy. It works for the settings window, see `settings-by-holding-on-windows`.
+- [The reports in the tests are made by hand from the real description, because nobody was there to touch the touchpad] → Their order, marks and times are those seen in stage 1. No real ones were recorded, but the finished odial has read them right, see "Seen in the owner's use".
 - [The description of the reports in the tests is a format that Windows does not document] → It has been stable for many versions. If another version on GitHub refuses it, that test runs on the laptop only.
-- [The touchpad is switched off in Windows, also automatically while a mouse is connected] → It should send nothing then, so the dial does not work; task 2.5 checks that. The README has to say so; `install-on-windows` writes that part.
+- [The touchpad is switched off in Windows, also automatically while a mouse is connected] → It should send nothing then, so the dial does not work. The README says so. Not tried, see docs/windows-trials.md.

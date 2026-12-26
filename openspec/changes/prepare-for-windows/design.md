@@ -19,7 +19,7 @@ The decisions are already pure: `config`, `dial`, `daemon::operate`, `setup`, an
 
 ### Tried on the PX13 (2026-12-26)
 
-With `examples/windows_touchpad.rs` and the owner's fingers. The services of ASUS were stopped for it and started again.
+With the first version of `examples/windows_touchpad.rs` and the owner's fingers. The services of ASUS were stopped for it and started again.
 
 | Question | Answer |
 |---|---|
@@ -28,7 +28,7 @@ With `examples/windows_touchpad.rs` and the owner's fingers. The services of ASU
 | Without the services, does the driver of ASUS still act? | **Yes: it goes on hiding the dial from Windows.** In the second test, movements and taps on the dial never reached the pointer, although nothing held them; touches beside the dial did. In the first test all movements came through. So the driver has its own dial that is on or off, see below. It stayed on when the services stopped |
 | How does the dial of ASUS go on and off? | By the swipe from the corner icon, once per swipe, together with the light. Seen five times, also after the owner had ended `ASUSDialService` and the apps of ASUS, with only `AsusDialPadService` running. **Not tried with certainty** with both services stopped |
 | Does a low-level mouse hook stop the touchpad? | Yes. All 869 movements of two circles were stopped, and the pointer stood still. The events are not marked as injected |
-| When does a click come? | Pressing the touchpad down gives its click at once, and the hook stops both parts of it. **Open** for a tap, because the driver of ASUS hid all taps |
+| When does a click come? | Pressing the touchpad down gives its click at once, and the hook stops both parts of it. **Still open** for a tap, because the driver of ASUS hid all taps. It does not matter while that driver switches the dial, see decision 1 of `follow-windows-desktop` |
 | Without the services, does `AsusDial.exe` still run and react? | It keeps running. No reaction was seen |
 | While a program of the administrator is active | No reports arrive, not even the end of a touch, and the hook sees nothing |
 | Does a resting finger keep sending? | Yes, about every 4 ms, also at the same position |
@@ -126,4 +126,5 @@ Git on this laptop turns line ends into CRLF. That breaks the scripts, `default.
 
 - [An update of the driver of ASUS no longer has that state, or in another place] → odial then switches its dial by its own gestures, as on Linux. If the driver goes on switching the light too, both have to be off at the start to agree. The list for the laptop before a release would show it.
 - [Moving files breaks something on Linux] → A step without changes in behaviour, and `tests/vm/run.sh` passes on Linux before it is merged.
-- [The stand-ins stay unnoticed] → `install-on-windows` has a task that none is left.
+- [The stand-ins stay unnoticed] → `install-on-windows` has a task that none is left. Since then, `tests/stand_ins.rs` looks for them.
+- [GitHub does not check the programs on Windows yet] → Its job is written, but needs a permission to push it. It belongs to task 5.1 of `install-on-windows` now. Until then, the checks run on the laptop.

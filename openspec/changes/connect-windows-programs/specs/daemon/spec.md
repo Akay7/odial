@@ -33,8 +33,8 @@ On Windows, `odial --reload` SHALL make a running odial and its display read the
 On Windows, the system SHALL also release the pointer and switch the dial off when the user signs out, the computer shuts down, or the terminal that odial runs in is closed.
 
 #### Scenario: Signing out
-- **WHEN** the user signs out while the dial is on
-- **THEN** the light on the touchpad is off afterwards
+- **WHEN** the user signs out while a finger is on the dial
+- **THEN** the pointer is free, the dial is off, and so is its light, unless the touchpad driver of ASUS switches that, as `asus-dial` describes
 
 #### Scenario: Another program keeps the user signed in
 - **WHEN** the user begins to sign out, but another program prevents it

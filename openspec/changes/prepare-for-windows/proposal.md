@@ -22,7 +22,7 @@ This one:
 
 - tries the risky parts on the laptop with a small example, and writes down what it finds.
 - separates what belongs to Linux from what both systems share. Nothing changes for users.
-- makes the three programs compile on Windows, where `odial --check` already works, and lets GitHub check that.
+- makes the three programs compile on Windows, where `odial --check` already works. The job on GitHub that checks this comes with `install-on-windows`.
 
 The Python driver only supports Linux.
 
@@ -36,4 +36,4 @@ None: the behaviour on Linux stays as it is, and there is nothing to use on Wind
 
 ## Impact
 
-The module structure of all three crates, their dependencies and tests, a Windows job in `ci.yml`, `.gitattributes` and AGENTS.md.
+The module structure of all three crates, their dependencies and tests, `.gitattributes` and AGENTS.md.
