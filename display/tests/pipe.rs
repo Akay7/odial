@@ -125,7 +125,10 @@ async fn whoever_waits_is_woken() {
     receiver.wake_with(move || wake.send(()).unwrap());
     woken.try_recv().expect("something has arrived already");
     assert!(receiver.take().reload);
-    assert!(woken.try_recv().is_err());
+    // odial gets its answer first, so the receiver may only now wake whoever waits for this.
+    sleep(Duration::from_millis(100)).await;
+    while woken.try_recv().is_ok() {}
+    assert_eq!(receiver.take(), Arrived::default());
     odial.send(pressed("a")).await;
     // The receiver has a thread of its own.
     woken.recv_timeout(LIMIT).unwrap();
