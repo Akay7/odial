@@ -8,7 +8,7 @@ Shared code that matters here: `daemon::operate` asks `Presence::check` before e
 
 ### Seen on the PX13 as an ordinary user (2026-12-26)
 
-Nothing was changed for this, so what a locked screen, a stopped service or a hook does is not among it.
+Nothing was changed for this. The screen was locked by its owner.
 
 | What | Result |
 |---|---|
@@ -19,6 +19,11 @@ Nothing was changed for this, so what a locked screen, a stopped service or a ho
 | Programs that run as administrator | An ordinary program can read their path and their integrity level |
 | Settings, Xbox | The window is an `ApplicationFrameWindow` of `ApplicationFrameHost.exe`, and has the id of the app itself. The app's own window, `Windows.UI.Core.CoreWindow`, is not always inside it |
 | Firefox, Steam | The window has an application id. Visual Studio Code has none |
+| Start menu, search and the picture of the lock screen | Programs of their own, in `C:\Windows\SystemApps` |
+| Locked, with the desktop still named `Default` | `SessionFlags` is 0, which means locked, and `OpenInputDesktop` works and says `Default`. The program of the lock screen's picture was the active window |
+| All questions of `check` together | 0.4 to 1 ms, the first time and later |
+| `CM_Get_Device_ID_ListW` for the service `AsusDialPadDrv` | Has the touchpad. The first call takes about 25 ms |
+| Processor time of `windows_desktop watch`, locked | 16 ms in a minute, after 60 ms for the start |
 | `explorer.exe` | Has the desktop (`Progman`), the taskbars (`Shell_TrayWnd`, `Shell_SecondaryTrayWnd`) and the windows of the File Explorer (`CabinetWClass`) |
 
 ### Not known yet
@@ -27,13 +32,13 @@ Nothing was changed for this, so what a locked screen, a stopped service or a ho
 |---|---|---|
 | Does a mouse hook stop movement, taps and presses of the touchpad? | Decision 1 | Yes for movements and presses. Taps were hidden by the driver of ASUS, see task 1.1 |
 | Do touches and the hook work while a program of the administrator is active? | Whether the end of a touch can get lost, see decision 2 | No, neither. So the end can get lost |
-| Does `AsusDial.exe` still react to touches when both services are stopped? | Whether that program counts as the ASUS dial too, decision 6 | Nothing was seen. Task 6.3 looks again |
+| Does `AsusDial.exe` still react to touches when both services are stopped? | Whether that program counts as the ASUS dial too, decision 6 | Nothing was seen. Task 6.4 looks again |
 | Do mouse events from the touchpad carry the flag for injected events? | How the hook recognises clicks of odial, decision 1 | No, neither movements nor presses |
 | How long after the finger has left does the click of a tap come? | `TAP_TIME`, decision 1 | Task 1.1 |
 | How far does the pointer move before the hook is there? | Whether the hook is set for each touch or while the dial is on, decision 1 | Task 1.1 |
-| When does `SessionFlags` change: with the picture of the lock screen, or only with the password field? | Whether decision 5 is enough | Task 5.3 |
+| When does `SessionFlags` change: with the picture of the lock screen, or only with the password field? | Whether decision 5 is enough | It said locked while the picture was the active window and the desktop was not covered, so it does not need the password field. Task 5.4 looks at the moment itself |
 
-Task 1.1 writes its answers into this table.
+Task 1.1 writes its answers into this table, with `examples/windows_touchpad.rs taps`.
 
 ## Goals / Non-Goals
 
@@ -45,7 +50,7 @@ Task 1.1 writes its answers into this table.
 
 ### 1. The pointer: a low-level mouse hook for each touch
 
-`SetWindowsHookExW(WH_MOUSE_LL)` on a thread of its own, set when a dial touch starts and removed after it. So nothing delays the mouse at other times, and a hook that Windows removed because it was too slow is replaced with the next touch. Windows does not tell when it removes one.
+`SetWindowsHookExW(WH_MOUSE_LL)` on a thread of its own, set when a dial touch starts and removed after it. So nothing delays the mouse at other times, and a hook that Windows removed because it was too slow is replaced with the next touch, also if the last one is still there. Windows does not tell when it removes one.
 
 What to let through is decided by a pure `Gate`, which gets the kind of event, whether it was injected, and the time:
 
@@ -53,16 +58,18 @@ What to let through is decided by a pure `Gate`, which gets the kind of event, w
 |---|---|---|---|
 | Movement | swallowed | passes | passes |
 | Button pressed | swallowed | swallowed | passes |
-| Button released | passes, unless its press was swallowed | the same | the same |
+| Button released | passes, unless its press was swallowed | the same | the same, so the hook stays until then |
 | Wheel | passes | passes | passes |
 | Anything that a program injected | passes | passes | passes |
 
-- **After the release**, because Windows makes the click of a tap only when the finger has left. By then odial has already let the pointer go. A real click in that short time is lost, which is the price. `TAP_TIME` starts at 300 ms, and the measurement sets it. If more than 500 ms are needed, ask the owner. While the driver of ASUS switches the dial it is 0, because that driver hides taps, so no click is lost there.
+- **After the release**, because Windows makes the click of a tap only when the finger has left. By then odial has already let the pointer go. A real click in that short time is lost, which is the price. `TAP_TIME` is 300 ms until task 1.1 has measured it. If more than 500 ms are needed, ask the owner. While the driver of ASUS switches the dial it is 0, because that driver hides taps, so no click is lost there.
 - **Releases pass** unless their press was swallowed. The press may have been before the hook, and a button must not stay down.
 - **The wheel passes**: one finger on the touchpad does not scroll, and scrolling is a function of the dial.
-- **Injected events** (`LLMHF_INJECTED`) pass, because a function can send `BTN_LEFT` and others. So this change does not depend on how `read-windows-touchpad` sends them. If the touchpad's own events carry the flag, odial marks its events in `dwExtraInfo` instead, with one constant for `output` and the hook.
+- **Injected events** (`LLMHF_INJECTED`) pass, because a function can send `BTN_LEFT` and others. The events of the touchpad do not carry the flag. Events with `output::MARK` pass too, so this change does not depend on how `read-windows-touchpad` sends them.
 
-The thread waits in `GetMessageW`; Windows calls the hook there. The wish arrives by `PostThreadMessageW`. If `main` has a `watch::Sender<bool>` for it, as on Linux, a task in the runtime passes it on, always with the latest value. A timer (`SetTimer`) removes the hook when `TAP_TIME` is over. The state is in a thread-local `Cell`, because a hook gets no context. The hook does nothing but ask the `Gate`: no log, no lock, no allocation. For what passes it returns `CallNextHookEx`.
+The thread is a `MessageThread`, and Windows calls the hook while it waits for messages. `main` has a `watch::Sender<bool>` for the wish, as on Linux. A task in the runtime (`pointer::follow`) passes the latest value on with `MessageThread::post`, and tries again if the queue is full. `PostThreadMessageW` would not reach the thread's function. With the wish to let go comes the `TAP_TIME` that counts at that moment. A timer (`SetTimer`) removes the hook when the `Gate` no longer needs it. The state is in a thread-local `Cell`, because a hook gets no context. The hook does nothing but ask the `Gate`: no log, no lock, no allocation. For what passes it returns `CallNextHookEx`.
+
+`pointer::start` gets the function that sets the hook. So the tests can watch when there would be one, without setting a real one.
 
 Windows removes the hook with the process, so there is no marker file and no recovery. `Desktop::close` ends the thread, which removes the hook.
 
@@ -70,13 +77,15 @@ Alternatives: `ClipCursor` lets clicks through. `BlockInput` and switching the d
 
 ### 2. Programs of the administrator
 
-Windows refuses keys from an ordinary program there, which is documented for `SendInput`. Its hook is probably not called there either; `prepare-for-windows` tells. This is not worked around: no `uiAccess`, no elevated helper.
+Windows refuses keys from an ordinary program there, which is documented for `SendInput`. Its hook is not called there either, and no reports of the touchpad arrive, as `prepare-for-windows` has shown. This is not worked around: no `uiAccess`, no elevated helper.
 
-If touches do not arrive there either, the end of a touch can get lost, and the pointer would stay held until the next touch. The remedy belongs to the touches, because only they see that the reports stop: no report for a moment while a finger was down is a `Touch::Cancel`. A touchpad sends reports all the time while a finger rests. `read-windows-touchpad` owns that reader. Task 7.2 tries the case, and adds the rule there if it is missing.
+So the end of a touch can get lost, and the pointer would stay held until the next touch. The remedy belongs to the touches, because only they see that the reports stop. A touchpad sends reports all the time while a finger rests. `read-windows-touchpad` owns that reader, and its design cancels a touch after 250 ms without a report. Task 7.2 tries the case.
 
 ### 3. One helper for threads with messages
 
-The pointer, the active window and the session each need a thread with a message loop. `windows::message_thread` starts a named thread, runs a setup on it, reports its result, keeps what it made until the end, passes posted messages to a handler, and ends the thread with `WM_QUIT` and `join` when it is dropped. The thread calls `PeekMessageW` before it reports success, because messages posted earlier would be lost. If another change already has such a helper, use that one.
+The pointer, the active window and the session each need a thread with a message loop. `prepare-for-windows` has the helper, `windows::messages::MessageThread`.
+
+News of Windows about windows and desktops (`SetWinEventHook`) come to a function without context, too. `windows::events` has it once: it posts `NEWS` to the window of the thread, and nothing more until the thread has looked. So a program that changes its title all the time cannot fill the queue.
 
 The pointer has its thread for itself. The others share nothing with it, so a slow answer there cannot delay the mouse.
 
@@ -84,7 +93,7 @@ The pointer has its thread for itself. The others share nothing with it, so a sl
 
 `SetWinEventHook` with `WINEVENT_OUTOFCONTEXT` for `EVENT_SYSTEM_FOREGROUND`, for all programs, and for `EVENT_OBJECT_NAMECHANGE`, only for the process and thread of the active window. For all programs, that second event would wake odial for every changed name anywhere on the screen. It is set again for each new window, and only counts for the window itself (`OBJID_WINDOW`, `CHILDID_SELF`).
 
-The callback only posts "look again" to its own thread. Reading a window can run other messages, so doing it in the callback could enter it twice. Looking means `GetForegroundWindow`. If that is null, which happens for a moment while the user changes windows, nothing is reported, because another event follows. The first look is at the start.
+The callback only posts "look again" to its own thread. Reading a window can run other messages, so doing it in the callback could enter it twice. Looking means `GetForegroundWindow`. If that is null, which happens for a moment while the user changes windows, nothing is reported. Normally another event follows; to be sure, it looks again every 100 ms for up to two seconds. The first look is at the start.
 
 A pure `describe` makes a `Window` from what was read:
 
@@ -93,7 +102,7 @@ A pure `describe` makes a `Window` from what was read:
 - **Application id:** the property `System.AppUserModel.ID` of the window (`SHGetPropertyStoreForWindow`, so the thread needs COM), or else `GetApplicationUserModelId` of the process, which only apps in a package have. The first is also there for windows of Chrome that are an app of their own. An id that a program sets only for its process cannot be read.
 - **Class:** `firefox 308046B0AF4A39CB`: file name without `.exe`, a space, the id; or one of them alone. `open-settings-on-windows` builds its `match` entries on this form. The real window classes, such as `MozillaWindowClass`, would match nothing in existing configurations.
 - **Frames:** for the class `ApplicationFrameWindow`, title and id come from the frame, and the executable from the process of the `Windows.UI.Core.CoreWindow` inside it. If that is not there yet, the window is reported without an executable, and read again every 100 ms for up to two seconds.
-- **Windows itself:** a window of `explorer.exe` that is not a `CabinetWClass` counts as no window: an empty `Window`, which gives the menu for all other apps.
+- **Windows itself:** a window of `explorer.exe` that is not a `CabinetWClass` counts as no window: an empty `Window`, which gives the menu for all other apps. The same is true for programs in `\Windows\SystemApps\`, such as the start menu and the search.
 
 The settings window is the program `odial-settings.exe` beside `odial.exe`. Both paths come from `QueryFullProcessImageNameW` and are compared without case. That it keeps the window before is a rule for both systems, so it moves from `ActiveWindow::update` in `kde` to `config::Active`:
 
@@ -120,6 +129,8 @@ The desktop alone is not enough for the lock: there are reports that it stays th
 
 If the session cannot be read, `check` is an error and odial ends, as it does on Linux without the login manager.
 
+The pure function is `presence::why_away`. The lock is looked at before the desktop, because it says more. `presence::Watcher` asks a `Station`, which is `session::Computer` outside of tests.
+
 `changed` returns when there is news or every two seconds. The news are `WM_WTSSESSION_CHANGE` (`WTSRegisterSessionNotification`, a window with the parent `HWND_MESSAGE`) and `EVENT_SYSTEM_DESKTOPSWITCH`. The two seconds are for the services of ASUS, for news that come before the flag has changed, and for a registration that failed; that is logged and not an error. The `tokio::time::Interval` for it is a field: `operate` drops the future of `changed` with every touch, and a new `sleep` would never end while the touchpad is used.
 
 After a pause the dial is off, as on Linux when another user was there. With the driver of ASUS, decision 6 then switches it on again if that one is still on.
@@ -135,14 +146,18 @@ After a pause the dial is off, as on Linux when another user was there. With the
 
 #### Going along with the driver
 
-`windows::asus` has `switch() -> watch::Receiver<Option<bool>>`, and `operate` takes it. On Linux it is always `None`.
+`windows::asus` has `switch() -> watch::Receiver<Option<bool>>`. `main` gets it as `Desktop::switch`, which is always `None` on Linux, and passes it to `operate`. That would have too many arguments, so everything that it follows is in one, `daemon::Inputs`.
 
-- `Some(on)`: the driver decides. That is so if the touchpad of odial uses `AsusDialPadDrv`, `MainParameters\DIAL` is not 0 and `AlgoParameters\DIAL_PARAM_07` exists.
+- `Some(on)`: the driver decides. That is so if a present device has the driver `AsusDialPadDrv`, `MainParameters\DIAL` exists and is not 0, and `AlgoParameters\DIAL_PARAM_07` exists.
 - `None`: odial decides by its own gestures, as on Linux.
 
-A thread waits with `RegNotifyChangeKeyValue` for the two keys, which ordinary users may read, and reads the values again after each change.
+Which driver a device has is asked with `CM_Get_Device_ID_ListW` and the name of the driver. It is not compared with the touchpad that odial has opened: that driver is only for this touchpad, and there is one.
 
-`Dial::follow(Option<bool>)` is new and pure. With `Some`, it switches the dial to that state, a touch that starts on the icon does nothing, and there is no idle time. `operate` calls it at the start, after each change, and after `arrive`, because `shut_down` has switched the dial off for the pause. With `Some`, `main` leaves the light alone: in `arrive`, for `Effect::Switch` and at the end.
+A thread waits with `RegNotifyChangeKeyValue` for the key `Parameters` with all that is in it, which ordinary users may read, and reads the values again after each change. If the key is missing or was removed, it looks for it every five seconds, because an update of the driver can remove it and add it again. The thread ends when all receivers are gone.
+
+`Dial::follow(Option<bool>)` is new and pure. With `Some`, it switches the dial to that state, a touch that starts on the icon does nothing, and there is no idle time. An unused dial still leaves the screen. With `None`, the dial stays as it is. `operate` calls it after `arrive`, which is also the start, and after each change. Changes during a pause wait for its end: `shut_down` has switched the dial off for the pause.
+
+With `Some`, the light is left alone: in `arrive`, for `Effect::Switch` and at the end. That is a rule of its own, `light::Lamp`, so that it can be tested without `main`.
 
 So `activation_time`, `swipe` and `idle_timeout` have no effect there. The README says so.
 
@@ -161,7 +176,7 @@ pub enum Standing {
 fn check(&mut self) -> impl Future<Output = io::Result<Standing>>;
 ```
 
-`operate` logs "{reason}, so the dial pauses" whenever the reason is new, now also at the start. On Linux the reason is always "someone else is at the screen". This changes `session`, the stand-in, `tests/daemon.rs`, `tests/log.rs` and `tests/session.rs`, and nothing that the other stages own. The alternative, a second trait or channel for ASUS, would double the checks in `operate`.
+`operate` logs "{reason}, so the dial pauses" whenever the reason is new, now also at the start. "Runs" covers starting and stopping too, so that this is only one line. On Linux the reason is always "someone else is at the screen". This changes `session`, the stand-in, `tests/daemon.rs`, `tests/log.rs` and `tests/session.rs`, and nothing that the other stages own. The alternative, a second trait or channel for ASUS, would double the checks in `operate`.
 
 `windows::asus` asks the service manager for `ASUSDialService`: `OpenSCManagerW` with `SC_MANAGER_CONNECT`, `OpenServiceW` with `SERVICE_QUERY_STATUS`, `QueryServiceStatusEx`.
 
@@ -169,9 +184,9 @@ fn check(&mut self) -> impl Future<Output = io::Result<Standing>>;
 - **ASUS is asked before the session**, so that locking the screen does not add lines to the log while the ASUS dial runs.
 - **Handles are closed at once.** A service that is deleted while someone has a handle only disappears when that is closed. An update by ASUS that deletes and creates its service would then fail because of odial. `NotifyServiceStatusChange` needs such a handle, and that is why odial asks every two seconds instead.
 
-This function is public in the library, because the settings window needs the same answer later.
+`asus::in_the_way()` gives the reason, if there is one. It is public in the library, because the settings window needs the same answer later.
 
-`AsusDialAgent.exe` ends with the service. `AsusDial.exe` can go on alone; nothing was seen to react then, and task 6.3 looks again.
+`AsusDialAgent.exe` ends with the service. `AsusDial.exe` can go on alone; nothing was seen to react then, and task 6.4 looks again.
 
 ### 7. The light during a pause
 
@@ -193,6 +208,7 @@ In the second case ASUS can be up to two seconds ahead. If the user switches its
 - [Another program with a mouse hook, or a very busy computer, makes Windows drop the hook] → The pointer moves for the rest of that touch. The next one has a new hook.
 - [odial hangs while the pointer is held] → The hook thread goes on by itself and the mouse stays still until odial is ended. The dial has the same weakness on Linux.
 - [A menu closes for a moment while Alt + Tab is shown, because that belongs to `explorer.exe`] → Accepted: the next window would change the menu anyway.
-- [Asking every two seconds costs power] → Two short calls. The task for it measures the processor time of an idle odial.
+- [Asking every two seconds costs power] → A few short calls, below a millisecond together. An idle example took 16 ms of processor time in a minute.
+- [Any program of the user can post the wish to hold the pointer to odial's window] → It could just as well set such a hook itself.
 - [The laptop has the Home edition, which cannot be reached by remote desktop] → That scenario is only tested with the simulated station.
 - [This change and the others add features of the crate `windows` in the same lines of `Cargo.toml`] → One feature per line, so that conflicts are easy to solve.

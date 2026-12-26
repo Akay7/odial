@@ -29,9 +29,23 @@ zbus = { version = "6", default-features = false, features = ["proxy", "service"
 # One feature in a line, so that changes made at the same time can be merged.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -42,12 +56,12 @@ tokio = { version = "1", features = ["test-util"] }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { version = "6", default-features = false, features = ["p2p"] }
 
-# For the example
+# For the examples
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows = { version = "0.62", features = [
     "Win32_Devices_HumanInterfaceDevice",
-    "Win32_System_Registry",
     "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 # Enough for file and line in errors. With all of it, a build is more than twice as large.

@@ -89,6 +89,8 @@ pub struct Dial {
     far_corner: Point,
     profile: Arc<Profile>,
     on: bool,
+    /// See `follow`.
+    is_switched_elsewhere: bool,
     contact: Contact,
     pointer_held: bool,
     last_touch: Option<Instant>,
@@ -121,6 +123,7 @@ impl Dial {
             far_corner,
             profile,
             on: false,
+            is_switched_elsewhere: false,
             contact: Contact::None,
             pointer_held: false,
             last_touch: None,
@@ -183,6 +186,9 @@ impl Dial {
     }
 
     fn switch_deadline(&self) -> Option<Instant> {
+        if self.is_switched_elsewhere {
+            return None;
+        }
         match self.contact {
             Contact::Icon { since, .. } => Some(since + self.settings.activation_time),
             Contact::None if self.on => Some(self.last_touch? + self.settings.idle_timeout?),
@@ -221,6 +227,26 @@ impl Dial {
             self.layout = layout;
             // The finger is somewhere else on the new dial.
             self.abandon_press(&mut effects);
+            if self.contact != Contact::None {
+                self.contact = Contact::Ignored;
+            }
+        }
+        effects
+    }
+
+    /// With a state, someone else switches the dial, such as the driver of the touchpad. The
+    /// dial is then as they say, and neither the icon nor time switches it. Without one, it
+    /// stays as it is and has its own gestures.
+    pub fn follow(&mut self, switch: Option<bool>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.is_switched_elsewhere = switch.is_some();
+        let Some(on) = switch else { return effects };
+        if let Contact::Icon { .. } | Contact::Swipe { .. } = self.contact {
+            self.contact = Contact::Ignored;
+        }
+        if self.on != on {
+            self.abandon_press(&mut effects);
+            self.switch(&mut effects);
             if self.contact != Contact::None {
                 self.contact = Contact::Ignored;
             }
@@ -307,7 +333,11 @@ impl Dial {
         self.selected_before = self.selected;
         self.shown_before = self.shown;
         self.contact = if self.on_icon(point) {
-            Contact::Icon { since: now, start: point }
+            if self.is_switched_elsewhere {
+                Contact::Ignored
+            } else {
+                Contact::Icon { since: now, start: point }
+            }
         } else if self.on && self.radius(point) <= self.layout.diameter / 2.0 {
             self.pointer_held = true;
             effects.push(Effect::HoldPointer(true));

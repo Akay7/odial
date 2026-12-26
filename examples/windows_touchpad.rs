@@ -6,6 +6,9 @@
 //! - `watch` prints touches, and what a mouse hook sees meanwhile.
 //! - `hold` does the same, and the pointer stands still while a finger from the dial is down.
 //! - `record` is like `watch`, and also prints when the driver of ASUS switches its own dial.
+//! - `taps` is for how long the click of a tap takes, and whether a hook is there in time: it
+//!   sets a new one when the first finger lands. It prints all presses and the first movement,
+//!   how far the pointer had moved by then, and the time since the finger landed and left.
 //!
 //! Without a number, they end after 20 seconds.
 
@@ -25,7 +28,8 @@ mod on_windows {
     use std::ffi::c_void;
     use std::fs::OpenOptions;
     use std::os::windows::io::AsRawHandle;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
     use std::thread::sleep;
     use std::time::{Duration, Instant};
     use std::{io, slice};
@@ -38,7 +42,7 @@ mod on_windows {
         HIDP_CAPS, HIDP_VALUE_CAPS, HidD_SetFeature, HidP_GetCaps, HidP_GetUsageValue,
         HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
     };
-    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
     use windows::Win32::UI::Input::{
@@ -48,8 +52,8 @@ mod on_windows {
         RegisterRawInputDevices,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
-        WH_MOUSE_LL, WM_INPUT, WM_MOUSEMOVE,
+        CallNextHookEx, GetCursorPos, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW,
+        UnhookWindowsHookEx, WH_MOUSE_LL, WM_INPUT, WM_MOUSEMOVE,
     };
     use windows::core::h;
 
@@ -68,6 +72,13 @@ mod on_windows {
     static HOLD: AtomicBool = AtomicBool::new(false);
     static MOVES: AtomicU32 = AtomicU32::new(0);
     static STOPPED: AtomicU32 = AtomicU32::new(0);
+    /// For `taps`: when a finger landed first and left last, in milliseconds since the start,
+    /// and where the pointer was when it landed.
+    static TAPS: AtomicBool = AtomicBool::new(false);
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    static LANDED: AtomicU32 = AtomicU32::new(0);
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static POINTER: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
 
     pub fn main() -> anyhow::Result<()> {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -90,7 +101,11 @@ mod on_windows {
                     }
                 })?;
             }
-            _ => bail!("which mode? light, watch, hold or record"),
+            Some("taps") => {
+                TAPS.store(true, Relaxed);
+                watch(touchpad, false, end, || {})?;
+            }
+            _ => bail!("which mode? light, watch, hold, record or taps"),
         }
         Ok(())
     }
@@ -104,7 +119,7 @@ mod on_windows {
     ) -> anyhow::Result<()> {
         let setup = move |window| {
             touchpad.listen(window)?;
-            Ok(Fingers { touchpad, may_hold, down: BTreeMap::new(), _hook: Hook::new()? })
+            Ok(Fingers { touchpad, may_hold, down: BTreeMap::new(), hook: Hook::new()? })
         };
         let handle = |fingers: &mut Fingers, message: Message| {
             if message.id == WM_INPUT {
@@ -313,7 +328,7 @@ mod on_windows {
         may_hold: bool,
         /// All positions of each finger that is down.
         down: BTreeMap<u32, Vec<(u32, u32)>>,
-        _hook: Hook,
+        hook: Hook,
     }
 
     impl Fingers {
@@ -360,6 +375,16 @@ mod on_windows {
                     HOLD.store(self.may_hold && on_dial, Relaxed);
                     MOVES.store(0, Relaxed);
                     STOPPED.store(0, Relaxed);
+                    if TAPS.load(Relaxed) {
+                        let at = pointer();
+                        POINTER[0].store(at.x, Relaxed);
+                        POINTER[1].store(at.y, Relaxed);
+                        LANDED.store(now(), Relaxed);
+                        match Hook::new() {
+                            Ok(hook) => self.hook = hook,
+                            Err(error) => println!("no new hook: {error}"),
+                        }
+                    }
                     println!("the first finger, on the dial: {on_dial}");
                 }
                 let positions = self.down.entry(*id).or_default();
@@ -386,6 +411,7 @@ mod on_windows {
             });
             if self.down.is_empty() {
                 HOLD.store(false, Relaxed);
+                LEFT.store(now(), Relaxed);
             }
         }
     }
@@ -412,14 +438,38 @@ mod on_windows {
         }
     }
 
+    /// Milliseconds since the start.
+    fn now() -> u32 {
+        START.elapsed().as_millis() as u32
+    }
+
+    fn pointer() -> POINT {
+        let mut at = POINT::default();
+        // SAFETY: only the position is written. Without one, it stays 0.
+        let _ = unsafe { GetCursorPos(&mut at) };
+        at
+    }
+
     extern "system" fn on_mouse(code: i32, kind: WPARAM, event: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
-            if kind.0 == WM_MOUSEMOVE as usize {
-                MOVES.fetch_add(1, Relaxed);
-            } else {
+            let is_move = kind.0 == WM_MOUSEMOVE as usize;
+            let is_first = is_move && MOVES.fetch_add(1, Relaxed) == 0;
+            if !is_move || is_first && TAPS.load(Relaxed) {
                 // SAFETY: with this code, Windows passes such an event.
                 let event = unsafe { &*(event.0 as *const MSLLHOOKSTRUCT) };
                 println!("mouse event {:#x}, flags {:#x}", kind.0, event.flags);
+            }
+            if TAPS.load(Relaxed) && (!is_move || is_first) {
+                let since = |time: &AtomicU32| now().saturating_sub(time.load(Relaxed));
+                let at = pointer();
+                println!(
+                    "  {} ms after a finger landed and {} ms after the last one left; the pointer \
+                     had moved by {},{}",
+                    since(&LANDED),
+                    since(&LEFT),
+                    at.x - POINTER[0].load(Relaxed),
+                    at.y - POINTER[1].load(Relaxed),
+                );
             }
             if HOLD.load(Relaxed) {
                 STOPPED.fetch_add(1, Relaxed);

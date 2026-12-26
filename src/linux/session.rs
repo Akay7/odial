@@ -9,7 +9,7 @@ use zbus::connection::Builder;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, fdo, message, proxy};
 
-use crate::daemon::Presence;
+use crate::daemon::{Presence, Standing};
 
 /// Not from the environment: there, a user could put a bus of their own that says what they like.
 const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
@@ -97,8 +97,10 @@ impl Presence for ActiveUser {
         }
     }
 
-    async fn check(&mut self) -> io::Result<bool> {
-        self.ask().await.map_err(unknown)
+    async fn check(&mut self) -> io::Result<Standing> {
+        let is_here = self.ask().await.map_err(unknown)?;
+        let someone_else = || Standing::Away("someone else is at the screen".into());
+        Ok(if is_here { Standing::Here } else { someone_else() })
     }
 }
 

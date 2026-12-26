@@ -1,0 +1,339 @@
+//! Whether odial may act on Windows, with a pretended computer.
+
+#![cfg(target_os = "windows")]
+
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use odial::config::{Active, Config, Layout, Profile};
+use odial::daemon::{self, Inputs, Machine, Presence, Standing, Touches};
+use odial::dial::{Dial, Effect};
+use odial::light::Lamp;
+use odial::setup::Setup;
+use odial::touch::{Point, Touch};
+use odial::windows::asus::{self, ServiceState};
+use odial::windows::presence::{Facts, NOBODY, Station, Watcher, why_away};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::{Instant, timeout};
+
+const LOCKED: &str = "the screen is locked";
+const COVERED: &str = "Windows covers the desktop";
+const ELSEWHERE: &str = "another session is at the computer's screen";
+
+fn at_the_screen() -> Facts {
+    Facts {
+        session: 1,
+        at_the_screen: 1,
+        is_unlocked: true,
+        desktop: "Default".into(),
+        input_desktop: Some("Default".into()),
+    }
+}
+
+#[test]
+fn only_an_open_session_at_the_screen_may_act() {
+    assert_eq!(why_away(&at_the_screen()), None);
+    // Another user, and a remote session, whose number is never that of the screen.
+    assert_eq!(why_away(&Facts { at_the_screen: 2, ..at_the_screen() }), Some(ELSEWHERE));
+    // While Windows changes from one to the other. No session has this number.
+    let nobody = Facts { at_the_screen: NOBODY, ..at_the_screen() };
+    assert_eq!(why_away(&nobody), Some("nobody is at the screen"));
+    assert_eq!(why_away(&Facts { session: NOBODY, ..nobody }), Some("nobody is at the screen"));
+    // Also if Windows does not know.
+    assert_eq!(why_away(&Facts { is_unlocked: false, ..at_the_screen() }), Some(LOCKED));
+}
+
+#[test]
+fn a_covered_desktop_belongs_to_windows() {
+    for input in [Some("Winlogon"), Some("Screen-saver"), Some(""), None] {
+        let facts = Facts { input_desktop: input.map(Into::into), ..at_the_screen() };
+        assert_eq!(why_away(&facts), Some(COVERED), "{input:?}");
+    }
+    // Windows does not care about case in these names.
+    let facts = Facts { input_desktop: Some("default".into()), ..at_the_screen() };
+    assert_eq!(why_away(&facts), None);
+    // A locked screen has another desktop too, but the lock says more.
+    let facts = Facts { is_unlocked: false, input_desktop: None, ..at_the_screen() };
+    assert_eq!(why_away(&facts), Some(LOCKED));
+}
+
+/// What the computer says, which a test can change.
+struct Computer {
+    asus: ServiceState,
+    facts: Option<Facts>,
+    times_asked: usize,
+}
+
+#[derive(Clone)]
+struct Pretended(Arc<Mutex<Computer>>);
+
+impl Station for Pretended {
+    fn dial_of_asus(&mut self) -> io::Result<ServiceState> {
+        Ok(self.0.lock().unwrap().asus)
+    }
+
+    fn facts(&mut self) -> io::Result<Facts> {
+        let mut computer = self.0.lock().unwrap();
+        computer.times_asked += 1;
+        computer.facts.clone().ok_or_else(|| io::Error::other("no answer"))
+    }
+}
+
+fn pretend() -> (Pretended, Arc<Notify>, Watcher<Pretended>) {
+    let computer =
+        Computer { asus: ServiceState::Stopped, facts: Some(at_the_screen()), times_asked: 0 };
+    let computer = Pretended(Arc::new(Mutex::new(computer)));
+    let news = Arc::new(Notify::new());
+    (computer.clone(), news.clone(), Watcher::new(computer, news))
+}
+
+fn away(reason: &str) -> Standing {
+    Standing::Away(reason.into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn news_are_noticed_at_once() {
+    let (computer, news, mut watcher) = pretend();
+    assert_eq!(watcher.check().await.unwrap(), Standing::Here);
+    computer.0.lock().unwrap().facts = Some(Facts { is_unlocked: false, ..at_the_screen() });
+    // Also if they come while nobody waits.
+    news.notify_one();
+    let start = Instant::now();
+    watcher.changed().await.unwrap();
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    assert_eq!(watcher.check().await.unwrap(), away(LOCKED));
+}
+
+/// Nobody waits for long while the touchpad is used: every touch ends the waiting.
+#[tokio::test(start_paused = true)]
+async fn without_news_it_is_time_to_ask_after_two_seconds() {
+    let (_computer, _news, mut watcher) = pretend();
+    for _ in 0..3 {
+        let start = Instant::now();
+        while timeout(Duration::from_millis(10), watcher.changed()).await.is_err() {
+            assert!(start.elapsed() < Duration::from_secs(60), "never");
+        }
+        let time = start.elapsed().as_millis();
+        assert!((1950..=2050).contains(&time), "after {time} ms");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_does_not_answer_is_an_error() {
+    let (computer, _news, mut watcher) = pretend();
+    computer.0.lock().unwrap().facts = None;
+    let error = watcher.check().await.unwrap_err().to_string();
+    assert!(error.contains("who is at the screen") && error.contains("no answer"), "{error}");
+}
+
+/// So locking the screen does not add lines to the log while the dial of ASUS runs.
+#[tokio::test(start_paused = true)]
+async fn the_dial_of_asus_is_asked_about_first() {
+    let (computer, _news, mut watcher) = pretend();
+    computer.0.lock().unwrap().asus = ServiceState::Active;
+    computer.0.lock().unwrap().facts = None;
+    let reason = asus::why_in_the_way(Ok(ServiceState::Active)).unwrap();
+    assert_eq!(watcher.check().await.unwrap(), away(&reason));
+    assert_eq!(computer.0.lock().unwrap().times_asked, 0);
+    computer.0.lock().unwrap().asus = ServiceState::Missing;
+    computer.0.lock().unwrap().facts = Some(at_the_screen());
+    assert_eq!(watcher.check().await.unwrap(), Standing::Here);
+}
+
+/// Wherever the tests run. Only that there is an answer counts.
+#[tokio::test]
+async fn windows_itself_can_be_asked() {
+    let mut watcher = odial::windows::presence::connect().await.unwrap();
+    watcher.check().await.unwrap();
+}
+
+// The dial with all of this
+
+const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
+const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
+/// 45 degrees clockwise from `TOP`.
+const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
+
+struct Script(mpsc::UnboundedReceiver<Touch>);
+
+impl Touches for Script {
+    async fn next(&mut self) -> io::Result<Vec<Touch>> {
+        self.0.recv().await.map(|touch| vec![touch]).ok_or_else(|| io::Error::other("the end"))
+    }
+}
+
+type Log = Arc<Mutex<Vec<String>>>;
+type SetLight = Box<dyn FnMut(bool) -> io::Result<()> + Send>;
+
+/// Writes down what it should do.
+struct Recorder(Log, Lamp<SetLight>);
+
+impl Recorder {
+    fn note(&self, line: &str) {
+        self.0.lock().unwrap().push(line.into());
+    }
+}
+
+impl Machine for Recorder {
+    fn use_profile(&mut self, _: &Arc<Profile>) {}
+
+    fn arrive(&mut self) -> io::Result<()> {
+        self.note("arrive");
+        self.1.switch(false);
+        Ok(())
+    }
+
+    fn use_config(&mut self, _: &Config) {}
+
+    fn renew(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn perform(&mut self, effect: Effect) -> io::Result<()> {
+        match effect {
+            Effect::Switch(on) => {
+                self.1.switch(on);
+                self.note(if on { "on" } else { "off" });
+            }
+            Effect::HoldPointer(hold) => self.note(if hold { "hold" } else { "release" }),
+            Effect::Run(_) => self.note("run"),
+            Effect::Feedback(_) => {}
+        }
+        Ok(())
+    }
+
+    fn is_settings_open(&mut self) -> bool {
+        false
+    }
+}
+
+struct Rig {
+    computer: Pretended,
+    touches: mpsc::UnboundedSender<Touch>,
+    log: Log,
+}
+
+impl Rig {
+    /// `switch` is the dial in the driver of the touchpad, if that has one.
+    fn start(asus: ServiceState, switch: Option<bool>) -> Self {
+        let (computer, _, mut watcher) = pretend();
+        computer.0.lock().unwrap().asus = asus;
+        let config =
+            "[[default.function]]\ntitle = \"One\"\nthreshold = 30\nclockwise = { scroll = 1 }\n";
+        let config = Config::parse(config).unwrap();
+        let layout = Layout {
+            icon_width: 250.0,
+            icon_height: 250.0,
+            center_x: 500.0,
+            center_y: 500.0,
+            diameter: 900.0,
+            button_diameter: 300.0,
+        };
+        let far_corner = Point { x: 4000.0, y: 2400.0 };
+        let profile = Arc::new(config.default.clone());
+        let dial = Dial::new(config.settings.clone(), layout, far_corner, profile);
+        let switch = watch::channel(switch).1;
+        let inputs = Inputs {
+            setups: watch::channel(Arc::new(Setup { config, layout, chosen: None })).1,
+            windows: watch::channel(Active::default()).1,
+            switch: switch.clone(),
+        };
+        let (touches, script) = mpsc::unbounded_channel();
+        let log = Log::default();
+        let light = {
+            let log = log.clone();
+            move |on| {
+                log.lock().unwrap().push(format!("light {on}"));
+                Ok(())
+            }
+        };
+        let mut machine = Recorder(log.clone(), Lamp::new(Some(Box::new(light)), switch));
+        tokio::spawn(async move {
+            let mut touches = Script(script);
+            let never = std::future::pending();
+            daemon::operate(inputs, dial, &mut touches, &mut watcher, &mut machine, never).await
+        });
+        Self { computer, touches, log }
+    }
+
+    /// The service starts or stops, which nobody tells.
+    fn asus(&self, state: ServiceState) {
+        self.computer.0.lock().unwrap().asus = state;
+    }
+
+    /// Touches, and waits for so many seconds.
+    async fn touch(&self, touch: Touch, seconds: f64) -> Vec<String> {
+        self.touches.send(touch).unwrap();
+        self.wait(seconds).await
+    }
+
+    /// What happened until then.
+    async fn wait(&self, seconds: f64) -> Vec<String> {
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        std::mem::take(&mut self.log.lock().unwrap())
+    }
+
+    async fn switch_on(&self) {
+        assert_eq!(self.touch(ICON, 1.1).await, ["light true", "on"]);
+        self.touch(Touch::Up, 0.01).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_happens_if_the_dial_of_asus_runs_from_the_start() {
+    for switch in [None, Some(true)] {
+        let rig = Rig::start(ServiceState::Active, switch);
+        for touch in [ICON, Touch::Up, TOP, TURN, Touch::Up] {
+            assert_eq!(rig.touch(touch, 5.0).await, [""; 0]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_goes_when_that_of_asus_comes() {
+    let rig = Rig::start(ServiceState::Stopped, None);
+    assert_eq!(rig.wait(0.01).await, ["arrive", "light false"]);
+    rig.switch_on().await;
+    rig.asus(ServiceState::Active);
+    assert_eq!(rig.wait(2.1).await, ["light false", "off"]);
+    assert_eq!(rig.touch(TOP, 60.0).await, [""; 0]);
+
+    // The driver switches the light, so it is not for odial.
+    let rig = Rig::start(ServiceState::Missing, Some(true));
+    assert_eq!(rig.wait(0.01).await, ["arrive", "on"]);
+    rig.asus(ServiceState::Active);
+    assert_eq!(rig.wait(2.1).await, ["off"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_touch_before_the_service_was_noticed_does_nothing() {
+    let rig = Rig::start(ServiceState::Stopped, None);
+    rig.wait(0.01).await;
+    rig.switch_on().await;
+    rig.asus(ServiceState::Active);
+    // Letting go of what was not held is harmless.
+    assert_eq!(rig.touch(TOP, 0.01).await, ["release", "light false", "off"]);
+    assert_eq!(rig.touch(TURN, 0.01).await, [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dial_works_once_that_of_asus_has_stopped() {
+    let rig = Rig::start(ServiceState::Active, None);
+    rig.wait(10.0).await;
+    rig.asus(ServiceState::Stopped);
+    assert_eq!(rig.wait(2.1).await, ["arrive", "light false"]);
+    // A swipe towards the centre of the touchpad.
+    assert_eq!(rig.touch(ICON, 0.1).await, [""; 0]);
+    let to = Touch::Move(Point { x: 3000.0, y: 620.0 });
+    assert_eq!(rig.touch(to, 0.1).await, ["light true", "on"]);
+    rig.touch(Touch::Up, 0.01).await;
+    assert_eq!(rig.touch(TOP, 0.01).await, ["hold"]);
+    assert_eq!(rig.touch(TURN, 0.01).await, ["run"]);
+
+    // With a driver that has a dial, odial has it at once.
+    let rig = Rig::start(ServiceState::Active, Some(true));
+    rig.wait(10.0).await;
+    rig.asus(ServiceState::Stopped);
+    assert_eq!(rig.wait(2.1).await, ["arrive", "on"]);
+}

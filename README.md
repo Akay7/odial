@@ -202,6 +202,30 @@ sudo groupdel odial
 
 Then reboot. That gives the devices their usual owners back and ends the odial of other accounts that are still logged in. Your configuration stays in `~/.config/odial`; odial's own state is in `~/.local/state/odial`.
 
+## Windows (in development)
+
+A version for Windows 11 on the ProArt PX13 is being built; [docs/features.md](docs/features.md) shows how far it is. There is no installer yet, so you would have to build it yourself. This is how it is meant to work beside the desktop and the dial of ASUS. It has not been tried with a finger on the dial yet.
+
+- **Switching the dial on:** the touchpad driver of ASUS has a dial of its own, which a swipe from the corner icon switches together with the light. odial goes along with it: its dial is on while the light is. So the settings `activation_time`, `swipe` and `idle_timeout` have no effect. If the touchpad has another driver, odial switches the dial and the light itself, as on Linux.
+- **The dial of ASUS on the screen** comes from the service `ASUSDialService`. odial pauses while that runs, and its log says so. To stop it, open PowerShell as administrator:
+
+  ```powershell
+  Set-Service ASUSDialService -StartupType Disabled
+  Stop-Service ASUSDialService
+  ```
+
+  To have it back:
+
+  ```powershell
+  Set-Service ASUSDialService -StartupType Automatic
+  Start-Service ASUSDialService
+  ```
+
+  Leave the service `AsusDialPadService` on. It belongs to the touchpad driver, which switches the dial and the light.
+- **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
+- **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
+- **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked and while Windows asks for an administrator. Afterwards it is on again if the light is.
+
 ## Development
 
 [AGENTS.md](AGENTS.md) describes the workflow and the checks, [docs/releasing.md](docs/releasing.md) how versions and the openSUSE package are published.
