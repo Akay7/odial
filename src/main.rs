@@ -18,6 +18,7 @@ use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
 use odial::platform::files::CONFIG_HELP;
 use odial::platform::link::{Link, ToDisplay};
+use odial::platform::modifiers::Modifiers;
 use odial::platform::output::Output;
 use odial::platform::privilege::with_granted_group;
 use odial::platform::{log, presence};
@@ -156,9 +157,11 @@ async fn run(
         };
         info!("ready; {switching}");
         let inputs = Inputs { setups, windows, switch };
+        let mut keys = Modifiers::new();
         let result = tokio::select! {
             result = daemon::operate(
-                inputs, dial, &mut touches, &mut presence, &mut hardware, stop.notified(),
+                inputs, dial, &mut touches, &mut keys, &mut presence, &mut hardware,
+                stop.notified(),
             ) => result,
             never = updating => never,
         };

@@ -494,6 +494,12 @@ impl Config {
         Self { apps: other.apps.clone(), default: other.default.clone(), ..self.clone() }
     }
 
+    /// Whether a function in any of the menus is for a held key.
+    pub fn uses_keys(&self) -> bool {
+        let profiles = self.apps.iter().map(|app| &app.profile).chain([&self.default]);
+        profiles.into_iter().any(|profile| !profile.quick.is_empty())
+    }
+
     /// The configured layout or the one known for this touchpad. If there are both, the known
     /// one is only used if `known_first` is set.
     pub fn layout_for(&self, vendor: u16, product: u16, known_first: bool) -> Option<Layout> {

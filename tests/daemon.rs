@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use odial::config::{Action, Active, Config, Layout, Menu, Profile, Window};
-use odial::daemon::{self, Inputs, Machine, Presence, Standing, Touches};
+use odial::config::{Action, Active, Config, Layout, Menu, Modifier, Profile, Window};
+use odial::daemon::{self, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect, Feedback};
 use odial::light::Lamp;
 use odial::setup::Setup;
@@ -89,6 +89,44 @@ impl Presence for Seat {
     }
 }
 
+/// A keyboard, as far as odial may ask about it.
+#[derive(Default)]
+struct Keyboard {
+    held: Option<Modifier>,
+    /// How often odial has asked.
+    asked: usize,
+    /// How often odial has begun to wait for news.
+    waited: usize,
+    /// What odial has said about its need for keys.
+    needs: Vec<bool>,
+}
+
+struct Keys {
+    keyboard: Arc<Mutex<Keyboard>>,
+    news: mpsc::UnboundedReceiver<()>,
+}
+
+impl HeldKeys for Keys {
+    fn need(&mut self, needed: bool) {
+        self.keyboard.lock().unwrap().needs.push(needed);
+    }
+
+    fn held(&mut self) -> Option<Modifier> {
+        let mut keyboard = self.keyboard.lock().unwrap();
+        assert_eq!(keyboard.needs.last(), Some(&true), "no function has a key");
+        keyboard.asked += 1;
+        keyboard.held
+    }
+
+    async fn changed(&mut self) {
+        self.keyboard.lock().unwrap().waited += 1;
+        match self.news.recv().await {
+            Some(()) => {}
+            None => std::future::pending().await,
+        }
+    }
+}
+
 type SetLight = Box<dyn FnMut(bool) -> io::Result<()> + Send>;
 
 #[derive(Default)]
@@ -137,6 +175,7 @@ impl Machine for Recorder {
             Effect::Run(Action::Scroll(_)) if self.broken => return Err(io::Error::other("gone")),
             Effect::Run(Action::Scroll(steps)) => log.push(format!("scroll {steps}")),
             Effect::Feedback(Feedback::Closed) => log.push("closed".into()),
+            Effect::Feedback(Feedback::Quick(index)) => log.push(format!("quick {index}")),
             Effect::Feedback(Feedback::View { selected: None, .. }) if self.tells_opening => {
                 log.push("opened".into());
             }
@@ -171,6 +210,8 @@ struct Rig {
     switch: watch::Sender<Option<bool>>,
     standing: Arc<Mutex<Standing>>,
     news: mpsc::UnboundedSender<()>,
+    keyboard: Arc<Mutex<Keyboard>>,
+    key_news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
     fronts: Arc<Mutex<Vec<bool>>>,
@@ -220,6 +261,9 @@ impl Rig {
         let standing = Arc::new(Mutex::new(standing));
         let (news, receiver) = mpsc::unbounded_channel();
         let mut seat = Seat { standing: standing.clone(), news: receiver };
+        let (key_news, receiver) = mpsc::unbounded_channel();
+        let keyboard = Arc::<Mutex<Keyboard>>::default();
+        let mut keys = Keys { keyboard: keyboard.clone(), news: receiver };
         let (stop, stopped) = oneshot::channel::<()>();
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let settings_open = machine.settings_open.clone();
@@ -230,7 +274,9 @@ impl Rig {
                 Dial::new(config.settings.clone(), LAYOUT, Point { x: 4000.0, y: 2400.0 }, profile);
             let stop = async { drop(stopped.await) };
             let inputs = Inputs { setups: setup, windows: active, switch: switched };
-            daemon::operate(inputs, dial, &mut Script(script), &mut seat, &mut machine, stop).await
+            let mut touches = Script(script);
+            daemon::operate(inputs, dial, &mut touches, &mut keys, &mut seat, &mut machine, stop)
+                .await
         });
         Self {
             touches,
@@ -239,6 +285,8 @@ impl Rig {
             switch,
             standing,
             news,
+            keyboard,
+            key_news,
             arrivals,
             settings_open,
             fronts,
@@ -261,6 +309,31 @@ impl Rig {
     async fn driver(&self, switch: Option<bool>) {
         self.switch.send_replace(switch);
         self.wait(0.01).await;
+    }
+
+    /// Holds or releases a key. Nobody tells odial.
+    fn hold(&self, key: Option<Modifier>) {
+        self.keyboard.lock().unwrap().held = key;
+    }
+
+    /// The same, and somebody does.
+    async fn hold_with_news(&self, key: Option<Modifier>) {
+        self.hold(key);
+        self.key_news.send(()).unwrap();
+        self.wait(0.01).await;
+    }
+
+    fn asked(&self) -> usize {
+        self.keyboard.lock().unwrap().asked
+    }
+
+    /// The dial is on and closed, and has a function for Shift.
+    async fn with_key() -> Self {
+        let rig = Self::start(false);
+        rig.switch_on().await;
+        rig.reload(&with_key("default")).await;
+        rig.take_log();
+        rig
     }
 
     async fn announce(&self) {
@@ -971,4 +1044,108 @@ fn check_rejects_a_missing_named_file() {
     let output = odial(home.path(), &["--check", "--config", "/nonexistent/my.toml"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("/nonexistent/my.toml"));
+}
+
+// Held keys
+
+const SHIFT: Option<Modifier> = Some(Modifier::Shift);
+
+/// `CONFIG` with a function for Shift in the menu for all others or in that of the application.
+fn with_key(owner: &str) -> String {
+    let volume =
+        "title = \"Volume\"\nthreshold = 20\nmodifier = \"shift\"\nclockwise = { scroll = 7 }";
+    format!("{CONFIG}\n[[{owner}.function]]\n{volume}\n")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_keys_are_asked_for_before_each_group_of_touches() {
+    let rig = Rig::with_key().await;
+    rig.hold(SHIFT);
+    rig.touch(&[TOP, TURN]).await;
+    assert_eq!(rig.take_log(), ["hold true", "quick 0", "scroll 7", "scroll 7"]);
+    assert_eq!(rig.asked(), 1);
+    rig.hold(None);
+    rig.touch(&[Touch::Move(Point { x: 800.0, y: 500.0 }), Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["closed", "hold false"], "it was released before");
+    assert_eq!(rig.asked(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_released_without_a_touch_brings_back_what_was_there() {
+    for finger_stays in [true, false] {
+        let rig = Rig::with_key().await;
+        rig.hold(SHIFT);
+        rig.touch(if finger_stays { &[TOP] } else { &[TOP, Touch::Up] }).await;
+        assert_eq!(rig.take_log()[..2], ["hold true", "quick 0"]);
+        rig.hold_with_news(None).await;
+        assert_eq!(rig.take_log(), ["closed"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_pressed_with_a_resting_finger_is_noticed() {
+    let rig = Rig::with_key().await;
+    rig.touch(&[TOP]).await;
+    assert_eq!(rig.take_log(), ["hold true"]);
+    rig.hold_with_news(SHIFT).await;
+    assert_eq!(rig.take_log(), ["quick 0"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn typing_with_shift_does_nothing() {
+    let rig = Rig::with_key().await;
+    // What was reported last is there for whoever waits next.
+    for key in [SHIFT, None, SHIFT, None] {
+        rig.hold_with_news(key).await;
+    }
+    let keyboard = rig.keyboard.lock().unwrap();
+    assert_eq!((keyboard.asked, keyboard.waited), (0, 0));
+    drop(keyboard);
+    assert!(rig.take_log().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_asks_for_keys_without_a_function_for_them() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.hold(SHIFT);
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold true", "scroll 1", "hold false"]);
+    let use_of = |rig: &Rig| {
+        let keyboard = rig.keyboard.lock().unwrap();
+        (keyboard.asked, keyboard.waited, keyboard.needs.clone())
+    };
+    assert_eq!(use_of(&rig), (0, 0, vec![false]));
+
+    // Only another application has one.
+    rig.reload(&with_key("app")).await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(use_of(&rig), (0, 0, vec![false, true]));
+    rig.windows.send_replace(window("kate", false));
+    rig.wait(0.01).await;
+    rig.take_log();
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    let expected = ["hold true", "quick 0", "scroll 7", "scroll 7", "hold false"];
+    assert_eq!(rig.take_log(), expected);
+
+    // And none again.
+    let (asked, waited, _) = use_of(&rig);
+    rig.reload(CONFIG).await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(use_of(&rig), (asked, waited, vec![false, true, false]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_asks_for_keys_while_the_dial_is_off_or_the_user_away() {
+    let rig = Rig::with_key().await;
+    rig.touch(&SWIPE).await;
+    assert_eq!(rig.take_log(), ["switch false"]);
+    let asked = rig.asked();
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    rig.touch(&SWIPE).await;
+    assert_eq!(rig.take_log(), ["switch true"]);
+    rig.at_the_screen(false);
+    rig.announce().await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.asked(), asked);
 }

@@ -4,8 +4,8 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use odial::config::{Active, Config, Profile};
-use odial::daemon::{self, Inputs, Machine, Presence, Standing, Touches};
+use odial::config::{Active, Config, Modifier, Profile};
+use odial::daemon::{self, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
 use odial::dial::{Dial, Effect};
 use odial::log;
 use odial::setup::Setup;
@@ -18,6 +18,21 @@ struct OneTouch(Option<Vec<Touch>>);
 impl Touches for OneTouch {
     async fn next(&mut self) -> io::Result<Vec<Touch>> {
         self.0.take().ok_or_else(|| io::Error::other("gone"))
+    }
+}
+
+/// No function here has a key.
+struct NoKeys;
+
+impl HeldKeys for NoKeys {
+    fn need(&mut self, _: bool) {}
+
+    fn held(&mut self) -> Option<Modifier> {
+        None
+    }
+
+    async fn changed(&mut self) {
+        std::future::pending().await
     }
 }
 
@@ -129,7 +144,9 @@ async fn log_of(
     let stop = std::future::pending();
     let (_setups, setups) = watch::channel(Arc::new(Setup { config, layout, chosen: None }));
     let inputs = Inputs { setups, windows, switch: watch::channel(None).1 };
-    daemon::operate(inputs, dial, touches, presence, &mut Nothing, stop).await.unwrap_err();
+    let ended =
+        daemon::operate(inputs, dial, touches, &mut NoKeys, presence, &mut Nothing, stop).await;
+    ended.unwrap_err();
 
     let written = written.0.lock().unwrap();
     String::from_utf8(written.clone()).unwrap()

@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, info, trace};
 
-use crate::config::{Active, Config, Profile};
+use crate::config::{Active, Config, Modifier, Profile};
 use crate::dial::{Dial, Effect};
 use crate::setup::Setup;
 use crate::touch::Touch;
@@ -44,6 +44,17 @@ pub enum Control {
 pub trait Touches {
     /// Must be safe to cancel.
     fn next(&mut self) -> impl Future<Output = io::Result<Vec<Touch>>>;
+}
+
+/// Knows whether the user holds Shift, Ctrl or Alt, and nothing else about the keyboard.
+pub trait HeldKeys {
+    /// Whether the configuration has functions for keys. Called at the start and for each new one.
+    /// As long as there are none, nobody asks for keys, and the desktop need not be asked either.
+    fn need(&mut self, needed: bool);
+    /// The key that is held now, if it is only one.
+    fn held(&mut self) -> Option<Modifier>;
+    /// Waits until that may have changed since `held` was called. Must be safe to cancel.
+    fn changed(&mut self) -> impl Future<Output = ()>;
 }
 
 /// Whether odial may act now.
@@ -99,6 +110,7 @@ pub async fn operate(
     inputs: Inputs,
     mut dial: Dial,
     touches: &mut impl Touches,
+    keys: &mut impl HeldKeys,
     presence: &mut impl Presence,
     machine: &mut impl Machine,
     stop: impl Future<Output = ()>,
@@ -110,6 +122,7 @@ pub async fn operate(
     let mut profile = Arc::new(setup.profile_for(&windows.borrow_and_update()).clone());
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
+    keys.need(setup.config.uses_keys());
     let mut here = false;
     // Why not, if that is known already.
     let mut reason = None;
@@ -187,11 +200,16 @@ pub async fn operate(
                 Ok(touches) => {
                     let now = now();
                     stay_with_settings(&mut dial, machine, hidden, now);
+                    if dial.uses_keys() {
+                        effects = dial.hold_key(keys.held());
+                    }
                     touches.iter().for_each(|touch| trace!("{touch:?}"));
                     effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
                 }
                 Err(error) => break Err(error),
             },
+            // Not all the time, because the user also types.
+            () = keys.changed(), if dial.waits_for_keys() => effects = dial.hold_key(keys.held()),
             changed = presence.changed() => match changed {
                 Ok(()) => check = true,
                 Err(error) => break Err(error),
@@ -211,6 +229,7 @@ pub async fn operate(
             }
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();
+                keys.need(setup.config.uses_keys());
                 machine.use_config(&setup.config);
                 effects = dial.configure(setup.config.settings.clone(), setup.layout);
                 is_new = true;

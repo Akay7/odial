@@ -15,6 +15,7 @@ pub mod keys;
 pub mod link;
 pub mod log;
 pub mod messages;
+pub mod modifiers;
 pub mod output;
 pub mod pipe;
 pub mod pointer;

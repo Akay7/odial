@@ -12,6 +12,7 @@ pub mod light;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod log;
+pub mod modifiers;
 pub mod opener;
 pub mod output;
 pub mod preview;
