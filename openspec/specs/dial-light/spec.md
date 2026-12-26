@@ -7,7 +7,7 @@ Shows on the touchpad itself whether the dial is on.
 ## Requirements
 
 ### Requirement: Switching the light
-The system SHALL light the dial when it switches on and darken it when it switches off, using the touchpad's feature report 13.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL light the dial when it switches on and darken it when it switches off, using the touchpad's feature report 13.
 
 #### Scenario: On
 - **WHEN** the light is switched on

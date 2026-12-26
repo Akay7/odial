@@ -1,5 +1,5 @@
-use std::os::unix::net::UnixDatagram;
-use std::path::Path;
+//! What odial tells the display. `Place` is where that listens, and `Screen` stands in for it.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -7,9 +7,16 @@ use odial::config::{Config, Profile};
 use odial::dial::{Direction, Feedback};
 use odial::display::{self, MAX_MESSAGE, Update};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+use self::place::{Place, Screen};
+
+/// Commands that note each run, and print a value, or print one and fail.
+#[cfg(target_os = "linux")]
+const VALUES: [&str; 2] = ["echo run >> '$COUNT'; echo 40", "echo 13; exit 1"];
+#[cfg(target_os = "windows")]
+const VALUES: [&str; 2] = [r#"echo run>>"$COUNT"&echo 40"#, "echo 13&exit 1"];
 
 const MENU: &str = r#"
 [[default.function]]
@@ -20,49 +27,47 @@ clockwise = { scroll = 1 }
 [[default.function]]
 title = "Volume"
 clockwise = { scroll = 1 }
-value = "echo run >> $COUNT; echo 40"
+value = '''$VALUE'''
 unit = "%"
 
 [[default.function]]
 title = "Broken"
 clockwise = { scroll = 1 }
-value = "echo 13; exit 1"
+value = '''$FAILURE'''
 "#;
 
 fn profile(text: &str) -> Arc<Profile> {
     Arc::new(Config::parse(text).unwrap().default)
 }
 
-fn me() -> u32 {
-    nix::unistd::getuid().as_raw()
-}
-
 struct Rig {
     updates: Option<mpsc::UnboundedSender<Update>>,
-    screen: Option<tokio::net::UnixDatagram>,
+    screen: Option<Screen>,
     feed: JoinHandle<()>,
-    dir: TempDir,
+    place: Place,
 }
 
 impl Rig {
     /// The dial is on and shows `MENU`.
     fn new(with_screen: bool) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("dial.sock");
-        let screen = with_screen.then(|| listen(&path));
+        let place = Place::new();
+        let screen = with_screen.then(|| place.listen());
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(path, me(), 4, receiver));
-        let rig = Self { updates: Some(updates), screen, feed, dir };
-        let count = rig.dir.path().join("count").display().to_string();
-        rig.send(Update::Profile(profile(&MENU.replace("$COUNT", &count))));
+        let feed = tokio::spawn(display::feed(place.way(), 4, receiver));
+        let rig = Self { updates: Some(updates), screen, feed, place };
+        rig.send(Update::Profile(profile(&rig.menu())));
         rig.send(Update::Switch(true));
         rig.view(None, None);
         rig
     }
 
+    fn menu(&self) -> String {
+        let value = VALUES[0].replace("$COUNT", self.place.count());
+        MENU.replace("$VALUE", &value).replace("$FAILURE", VALUES[1])
+    }
+
     fn value_runs(&self) -> usize {
-        let count = self.dir.path().join("count");
-        std::fs::read_to_string(count).unwrap_or_default().lines().count()
+        std::fs::read_to_string(self.place.count()).unwrap_or_default().lines().count()
     }
 
     fn send(&self, update: Update) {
@@ -79,11 +84,8 @@ impl Rig {
     }
 
     async fn raw(&self) -> Vec<u8> {
-        let mut buffer = [0; 2 * MAX_MESSAGE];
-        let receive = self.screen.as_ref().unwrap().recv(&mut buffer);
-        let received = tokio::time::timeout(Duration::from_secs(10), receive).await;
-        let length = received.expect("no message").unwrap();
-        buffer[..length].to_vec()
+        let receive = self.screen.as_ref().unwrap().receive();
+        tokio::time::timeout(Duration::from_secs(10), receive).await.expect("no message")
     }
 
     async fn shown(&self) -> Value {
@@ -91,10 +93,8 @@ impl Rig {
     }
 }
 
-fn listen(path: &Path) -> tokio::net::UnixDatagram {
-    let socket = UnixDatagram::bind(path).unwrap();
-    socket.set_nonblocking(true).unwrap();
-    tokio::net::UnixDatagram::from_std(socket).unwrap()
+fn value(text: &str) -> Option<&str> {
+    Some(text)
 }
 
 fn menu(selected: Option<usize>) -> Value {
@@ -162,7 +162,7 @@ value = "echo 7"
     assert_eq!(rig.shown().await, pressed);
     rig.send(Update::Feedback(Feedback::Press(false)));
     view(Some(1), Some(1));
-    assert_eq!(rig.shown().await, function("Level", Some("7"), None));
+    assert_eq!(rig.shown().await, function("Level", value("7"), None));
     view(None, None);
     assert_eq!(rig.shown().await, menu(None));
 
@@ -206,9 +206,9 @@ async fn a_press_is_shown_and_then_the_view_again() {
 async fn an_open_function_shows_its_value() {
     let rig = Rig::new(true);
     rig.view(Some(1), Some(1));
-    assert_eq!(rig.shown().await, function("Volume", Some("40"), Some("%")));
+    assert_eq!(rig.shown().await, function("Volume", value("40"), Some("%")));
     rig.step(1);
-    assert_eq!(rig.shown().await, function("Volume", Some("40"), Some("%")));
+    assert_eq!(rig.shown().await, function("Volume", value("40"), Some("%")));
     assert_eq!(rig.value_runs(), 2);
 }
 
@@ -219,6 +219,17 @@ async fn functions_without_a_working_value_show_none() {
     assert_eq!(rig.shown().await, function("Scroll", None, None));
     rig.view(Some(2), Some(2));
     assert_eq!(rig.shown().await, function("Broken", None, None));
+}
+
+#[tokio::test]
+async fn a_value_can_have_more_than_plain_letters() {
+    let rig = Rig::new(true);
+    rig.send(Update::Profile(profile(
+        "[[default.function]]\ntitle = \"Heat\"\nclockwise = { scroll = 1 }\n\
+         value = \"echo 20 °C\"",
+    )));
+    rig.view(None, Some(0));
+    assert_eq!(rig.shown().await, function("Heat", value("20 °C"), None));
 }
 
 #[tokio::test]
@@ -234,6 +245,32 @@ async fn fast_rotation_shows_only_the_latest_state() {
     assert_eq!(rig.value_runs(), 0, "a replaced state needs no value");
 }
 
+/// Windows needs a moment for a step. The dial does not wait for it, but looks again.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_value_of_windows_is_shown_at_once_and_followed_for_a_moment() {
+    let rig = Rig::new(true);
+    let volume = MENU.replace("$VALUE", "odial --value volume").replace("$FAILURE", VALUES[1]);
+    rig.send(Update::Profile(profile(&volume)));
+    rig.view(None, Some(1));
+    while rig.shown().await["title"] != "Volume" {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let screen = rig.screen.as_ref().unwrap();
+    while tokio::time::timeout(Duration::from_millis(50), screen.receive()).await.is_ok() {}
+
+    let start = Instant::now();
+    rig.step(1);
+    let mut times = Vec::new();
+    while tokio::time::timeout(Duration::from_millis(300), screen.receive()).await.is_ok() {
+        times.push(start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(5), "it never ends");
+    }
+    // The first comes before any pause of the pace, and then one after the other.
+    assert!(times[0] < Duration::from_millis(45), "{times:?}");
+    assert!(times.len() >= 9, "{times:?}");
+    assert!(*times.last().unwrap() >= Duration::from_millis(100), "{times:?}");
+}
+
 #[tokio::test]
 async fn messages_are_not_sent_faster_than_the_display_reads() {
     let rig = Rig::new(true);
@@ -242,17 +279,21 @@ async fn messages_are_not_sent_faster_than_the_display_reads() {
     while start.elapsed() < Duration::from_millis(500) {
         rig.step(0);
         tokio::time::sleep(Duration::from_millis(2)).await;
-        while rig.screen.as_ref().unwrap().try_recv(&mut [0; 1024]).is_ok() {
+        // Again, because looking for a message takes as long on Windows as the pause.
+        rig.step(0);
+        while rig.screen.as_ref().unwrap().has_message().await {
             messages += 1;
         }
     }
-    assert!((5..=11).contains(&messages), "{messages} messages in half a second");
+    assert!((20..=42).contains(&messages), "{messages} messages in half a second");
 }
 
+/// For Windows, the tests of `output::read` do this.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_hanging_value_command_is_stopped_with_its_children() {
     let rig = Rig::new(true);
-    let pids = rig.dir.path().join("pids");
+    let pids = rig.place.dir.path().join("pids");
     rig.send(Update::Profile(profile(&format!(
         "[[default.function]]\ntitle = \"Slow\"\nclockwise = {{ scroll = 1 }}\n\
          value = \"sh -c 'echo $$ > {}; sleep 60' | cat\"",
@@ -263,7 +304,7 @@ async fn a_hanging_value_command_is_stopped_with_its_children() {
     assert_eq!(rig.shown().await, function("Slow", None, None));
     assert!(start.elapsed() < Duration::from_secs(2));
     let pid = std::fs::read_to_string(pids).unwrap();
-    let process = Path::new("/proc").join(pid.trim()).join("stat");
+    let process = std::path::Path::new("/proc").join(pid.trim()).join("stat");
     tokio::time::sleep(Duration::from_millis(100)).await;
     // Gone, or a zombie that init has yet to collect.
     let state = std::fs::read_to_string(process).unwrap_or(") Z".into());
@@ -275,8 +316,8 @@ async fn without_a_screen_no_value_is_read() {
     let rig = Rig::new(false);
     rig.view(Some(1), Some(1));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    // A display that has ended leaves its socket behind.
-    drop(UnixDatagram::bind(rig.dir.path().join("dial.sock")).unwrap());
+    // On Linux, a display that has ended leaves its socket behind.
+    drop(rig.place.listen());
     rig.step(1);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.value_runs(), 0);
@@ -328,24 +369,66 @@ async fn messages_fit_the_display() {
 
 #[tokio::test]
 async fn another_users_display_gets_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dial.sock");
-    let screen = listen(&path);
-    for (user, expected) in [(me() + 1, false), (me(), true)] {
+    for is_other in [true, false] {
+        let place = Place::new();
+        let screen = place.listen();
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(path.clone(), user, 4, receiver));
+        let way = if is_other { place.way_to_another_user() } else { place.way() };
+        let feed = tokio::spawn(display::feed(way, 4, receiver));
         updates.send(Update::Switch(false)).unwrap();
         drop(updates);
         feed.await.unwrap();
-        assert_eq!(screen.try_recv(&mut [0; 1024]).is_ok(), expected);
+        assert_eq!(screen.has_message().await, !is_other);
     }
+}
+
+#[tokio::test]
+async fn a_display_that_ends_and_comes_back_is_reached_again() {
+    let mut rig = Rig::new(true);
+    assert_eq!(rig.shown().await, menu(None));
+    for selected in 0..3 {
+        rig.screen = None;
+        // Nobody gets this one.
+        rig.send(Update::Switch(true));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rig.screen = Some(rig.place.listen());
+        rig.view(Some(selected), None);
+        assert_eq!(rig.shown().await, menu(Some(selected)));
+    }
+}
+
+/// Such large pictures that only a few of them can wait. On Linux, their size does not count.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_display_that_stalls_with_large_pictures_goes_on_with_the_latest() {
+    let rig = Rig::new(true);
+    let functions: String = (0..36)
+        .map(|i| {
+            let title = format!("{i} {}", "x".repeat(400));
+            format!("[[default.function]]\ntitle = \"{title}\"\npress = {{ scroll = 1 }}\n")
+        })
+        .collect();
+    rig.send(Update::Profile(profile(&functions)));
+    for i in 0..60 {
+        rig.view(Some(i % 36), None);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    rig.view(Some(35), None);
+    let mut count = 0;
+    let latest = async {
+        while rig.shown().await["selected"] != 35 {
+            count += 1;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), latest).await.expect("the message was lost");
+    assert!(count < 15, "{count} old pictures came first");
 }
 
 #[tokio::test]
 async fn a_closed_dial_is_not_shown() {
     let rig = Rig::new(true);
     rig.view(None, Some(1));
-    assert_eq!(rig.shown().await, function("Volume", Some("40"), Some("%")));
+    assert_eq!(rig.shown().await, function("Volume", value("40"), Some("%")));
     let runs = rig.value_runs();
     rig.send(Update::Feedback(Feedback::Closed));
     assert_eq!(rig.shown().await, json!({"enabled": false}));
@@ -366,7 +449,7 @@ async fn only_a_view_opens_the_display() {
         rig.send(Update::Switch(on));
         assert_eq!(rig.shown().await, off);
     }
-    rig.send(Update::Profile(profile(&MENU.replace("Broken", "Other"))));
+    rig.send(Update::Profile(profile(&rig.menu().replace("Broken", "Other"))));
     assert_eq!(rig.shown().await, off);
     for pressed in [true, false] {
         rig.send(Update::Feedback(Feedback::Press(pressed)));
@@ -386,8 +469,7 @@ async fn only_a_view_opens_the_display() {
 async fn an_app_without_the_picture_shows_nothing_and_reads_no_value() {
     let rig = Rig::new(true);
     rig.shown().await;
-    let count = rig.dir.path().join("count").display().to_string();
-    let shown = profile(&MENU.replace("$COUNT", &count));
+    let shown = profile(&rig.menu());
     rig.send(Update::Profile(Arc::new(Profile { show: false, ..(*shown).clone() })));
     assert_eq!(rig.shown().await, json!({"enabled": false}));
     rig.view(None, Some(1));
@@ -430,4 +512,155 @@ async fn another_window_in_front_does_not_read_the_value_again() {
     rig.step(1);
     assert_eq!(rig.shown().await, expected);
     assert_eq!(rig.value_runs(), runs + 1);
+}
+
+#[cfg(target_os = "linux")]
+mod place {
+    use std::os::unix::net::UnixDatagram;
+    use std::path::PathBuf;
+
+    use nix::unistd::getuid;
+    use odial::display::MAX_MESSAGE;
+    use odial::linux::link::ToDisplay;
+    use tempfile::TempDir;
+
+    pub struct Place {
+        pub dir: TempDir,
+        count: String,
+        socket: PathBuf,
+    }
+
+    impl Place {
+        pub fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let count = dir.path().join("count").display().to_string();
+            let socket = dir.path().join("dial.sock");
+            Self { dir, count, socket }
+        }
+
+        /// The file where value commands note their runs.
+        pub fn count(&self) -> &str {
+            &self.count
+        }
+
+        pub fn way(&self) -> ToDisplay {
+            ToDisplay::new(self.socket.clone(), getuid().as_raw())
+        }
+
+        /// The same place, but odial expects somebody else there.
+        pub fn way_to_another_user(&self) -> ToDisplay {
+            ToDisplay::new(self.socket.clone(), getuid().as_raw() + 1)
+        }
+
+        pub fn listen(&self) -> Screen {
+            // An earlier one may have left it behind.
+            let _ = std::fs::remove_file(&self.socket);
+            let socket = UnixDatagram::bind(&self.socket).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            Screen(tokio::net::UnixDatagram::from_std(socket).unwrap())
+        }
+    }
+
+    pub struct Screen(tokio::net::UnixDatagram);
+
+    impl Screen {
+        pub async fn receive(&self) -> Vec<u8> {
+            let mut buffer = [0; 2 * MAX_MESSAGE];
+            let length = self.0.recv(&mut buffer).await.unwrap();
+            buffer[..length].to_vec()
+        }
+
+        /// Takes one if there is one now.
+        pub async fn has_message(&self) -> bool {
+            self.0.try_recv(&mut [0; 1024]).is_ok()
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod place {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    use odial::display::MAX_MESSAGE;
+    use odial::windows::link::ToDisplay;
+    use odial::windows::pipe::{Connection, Listener, Names, Program};
+    use tempfile::TempDir;
+    use tokio::net::windows::named_pipe::NamedPipeServer;
+    use tokio::sync::Mutex;
+
+    pub struct Place {
+        _dir: TempDir,
+        count: String,
+        names: Names,
+        others: Names,
+    }
+
+    impl Place {
+        pub fn new() -> Self {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let dir = tempfile::tempdir().unwrap();
+            let count = dir.path().join("count").display().to_string();
+            let number = COUNT.fetch_add(1, Ordering::Relaxed);
+            let prefix = format!("odial-test-feed-{}-{number}", std::process::id());
+            let Names { session, user, .. } = Names::own().unwrap();
+            // Both lead to the same pipe, but the second one expects another user there.
+            let others = format!("other-display-{session}-{user}");
+            let others = Names { prefix: prefix.clone(), session: 0, user: others };
+            let names = Names { prefix: format!("{prefix}-display-0-other"), session, user };
+            assert_eq!(names.path(Program::Display), others.path(Program::Display));
+            Self { _dir: dir, count, names, others }
+        }
+
+        /// The file where value commands note their runs.
+        pub fn count(&self) -> &str {
+            &self.count
+        }
+
+        pub fn way(&self) -> ToDisplay {
+            ToDisplay::new(self.names.clone())
+        }
+
+        /// The same place, but odial expects somebody else there.
+        pub fn way_to_another_user(&self) -> ToDisplay {
+            ToDisplay::new(self.others.clone())
+        }
+
+        pub fn listen(&self) -> Screen {
+            Screen(Mutex::new((Listener::claim(&self.names, Program::Display).unwrap(), None)))
+        }
+    }
+
+    pub struct Screen(Mutex<(Listener, Option<Connection<NamedPipeServer>>)>);
+
+    impl Screen {
+        /// Safe to cancel.
+        pub async fn receive(&self) -> Vec<u8> {
+            let (listener, connection) = &mut *self.0.lock().await;
+            loop {
+                let line = async {
+                    match connection.as_mut() {
+                        Some(connection) => connection.read().await.unwrap(),
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    // First what is left in the old one.
+                    biased;
+                    line = line => match line {
+                        Some(line) => return line,
+                        None => *connection = None,
+                    },
+                    next = listener.next() => {
+                        *connection = Some(Connection::new(next.unwrap(), 2 * MAX_MESSAGE));
+                    }
+                }
+            }
+        }
+
+        /// Takes one if there is one now.
+        pub async fn has_message(&self) -> bool {
+            tokio::time::timeout(Duration::from_millis(1), self.receive()).await.is_ok()
+        }
+    }
 }

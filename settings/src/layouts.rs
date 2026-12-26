@@ -1,28 +1,26 @@
 //! What the dial offers at first in common programs.
 //!
-//! Every shortcut is a default of the program, taken from its own files or source. Letters and
-//! digits are only used with Ctrl, so that they do not end up in a text. For plus and minus, the
-//! number pad is preferred where the program accepts it: it is the same on every keyboard.
+//! Every shortcut is a default of the program, taken from its own files or source, for Linux and
+//! for Windows. Only what redoes can be another one there. Letters and digits are only used with
+//! Ctrl, so that they do not end up in a text. For plus and minus, the number pad is preferred
+//! where the program accepts it: it is the same on every keyboard.
 
+use odial::config::fits;
+
+use crate::applications::bare;
 use crate::document::Function;
-use crate::presets::{self, shortcuts};
+use crate::presets::{self, UNDO, shortcuts};
 
 /// Empty if the program is not known. The classes are those that its windows may have.
 pub fn for_program(classes: &[String]) -> Vec<Function> {
-    let classes: Vec<_> = classes.iter().map(|class| class.to_lowercase()).collect();
-    let is_meant = |names: &[&str]| {
-        names.iter().any(|name| {
-            classes.iter().any(|class| match name.strip_prefix('=') {
-                Some(whole) => class == whole,
-                None => class.contains(name),
-            })
-        })
-    };
+    let classes: Vec<_> = classes.iter().map(|class| bare(class).to_lowercase()).collect();
+    let is_meant =
+        |names: &[&str]| names.iter().any(|name| classes.iter().any(|class| fits(name, class, "")));
     let known = all().into_iter().find(|(names, _)| is_meant(names));
     known.map(|(_, functions)| functions).unwrap_or_default()
 }
 
-/// Parts of the window classes in lower case, or a whole class after `=`, and the functions.
+/// Patterns for the window classes, as in the configuration but in lower case, and the functions.
 fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
     let ready_made = presets::all();
     let common = |title: &str| {
@@ -32,8 +30,14 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
     let scroll = || common("Scroll");
     let volume = || common("Volume");
     let tabs = || common("Switch tab");
+    // As usual on the system. On Windows, Shotcut (`mainwindow.cpp`) and Audacity 3
+    // (`EditMenus.cpp`) know no other one, and FreeCAD takes the first one that Qt has for it.
+    // LibreOffice, Inkscape and MuseScore know both.
     let undo = || common("Undo and redo");
     let turn = shortcuts;
+    // The same on every system.
+    let own_undo = |redo: &[&str]| turn("Undo and redo", "edit-undo", redo, UNDO);
+    let shift_undo = || own_undo(&["LEFTCTRL", "LEFTSHIFT", "Z"]);
     let slowly = |function| Function { threshold: Some(90.0), ..function };
     let frames = || turn("Frame by frame", "media-seek-forward", &["RIGHT"], &["LEFT"]);
     let zoom = |right: &[&str], left: &[&str]| turn("Zoom", "zoom-in", right, left);
@@ -43,6 +47,15 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
         || zoom(&["LEFTCTRL", "LEFTSHIFT", "PAGEUP"], &["LEFTCTRL", "LEFTSHIFT", "PAGEDOWN"]);
     let brush = || turn("Brush size", "draw-brush", &["RIGHTBRACE"], &["LEFTBRACE"]);
     let speed = |right: &str, left: &str| turn("Speed", "speedometer", &[right], &[left]);
+    let audacity = |undo| {
+        vec![
+            turn("Move cursor", "media-seek-forward", &["RIGHT"], &["LEFT"]),
+            // The only keys that both 3.x and 4.x have, apart from 4.0.1, which ignores them.
+            zoom(&["LEFTCTRL", "1"], &["LEFTCTRL", "3"]),
+            turn("Tracks", "view-media-track", &["DOWN"], &["UP"]),
+            undo,
+        ]
+    };
     // Not the one of the desktop, which "Volume" changes.
     let player_volume =
         |right: &[&str], left: &[&str]| turn("Player volume", "player-volume", right, left);
@@ -53,11 +66,15 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
             &[
                 "firefox",
                 "google-chrome",
+                "=chrome",
                 "=com.google.chrome",
                 "=chromium",
                 "chromium-browser",
                 "=chromium_chromium",
                 "=org.chromium.chromium",
+                "microsoft-edge",
+                "=com.microsoft.edge",
+                "=msedge",
             ],
             vec![scroll(), tabs(), ctrl_pad_zoom(), volume()],
         ),
@@ -110,7 +127,8 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
                 frames(),
                 turn("Keyframes", "keyframe-next", &["DOWN"], &["UP"]),
                 pad_zoom(),
-                undo(),
+                // `blender_default.py`
+                shift_undo(),
                 brush(),
             ],
         ),
@@ -121,7 +139,8 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
                 turn("Cuts", "media-skip-forward", &["LEFTALT", "RIGHT"], &["LEFTALT", "LEFT"]),
                 // Without Ctrl, plus and minus select clips.
                 ctrl_pad_zoom(),
-                undo(),
+                // `kstandardshortcut.cpp` in KConfig
+                shift_undo(),
             ],
         ),
         (
@@ -129,7 +148,8 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
             vec![
                 brush(),
                 pad_zoom(),
-                turn("Undo and redo", "edit-undo", &["LEFTCTRL", "Y"], &["LEFTCTRL", "Z"]),
+                // `edit-actions.c`
+                own_undo(&["LEFTCTRL", "Y"]),
                 turn("Layers", "object-order-raise", &["PAGEUP"], &["PAGEDOWN"]),
             ],
         ),
@@ -144,7 +164,8 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
                     &["LEFTCTRL", "RIGHTBRACE"],
                     &["LEFTCTRL", "LEFTBRACE"],
                 ),
-                undo(),
+                // `kritamenu.action`
+                shift_undo(),
             ],
         ),
         (
@@ -171,16 +192,9 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
                 undo(),
             ],
         ),
-        (
-            &["audacity"],
-            vec![
-                turn("Move cursor", "media-seek-forward", &["RIGHT"], &["LEFT"]),
-                // The only keys that both 3.x and 4.x have, apart from 4.0.1, which ignores them.
-                zoom(&["LEFTCTRL", "1"], &["LEFTCTRL", "3"]),
-                turn("Tracks", "view-media-track", &["DOWN"], &["UP"]),
-                undo(),
-            ],
-        ),
+        // Version 4 on Windows (`shortcuts.json`). The others are called "Audacity".
+        (&["audacity4"], audacity(shift_undo())),
+        (&["audacity"], audacity(undo())),
         (
             &["musescore", "mscore"],
             vec![

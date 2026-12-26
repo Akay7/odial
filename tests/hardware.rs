@@ -1,13 +1,17 @@
+#![cfg(target_os = "linux")]
+
 use std::cell::Cell;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel};
-use odial::config::Config;
-use odial::touch::{PadState, Point, Touch, TouchTracker};
-use odial::{light, output, touchpad};
+use odial::config::{Config, Key};
+use odial::linux::devices::Light;
+use odial::linux::touch::{PadState, TouchTracker};
+use odial::linux::{output, touchpad};
+use odial::output::run_command;
+use odial::touch::{Point, Touch};
 
 // Touchpad discovery
 
@@ -125,30 +129,18 @@ fn touches_that_waited_too_long_are_not_followed() {
 // Light
 
 #[test]
-fn light_reports_match_the_hardware_protocol() {
-    assert_eq!(
-        light::reports(true),
-        [[0x0d, 0x14, 0x03, 0x60, 0xad], [0x0d, 0x14, 0x03, 0x01, 0xad]]
-    );
-    assert_eq!(
-        light::reports(false),
-        [[0x0d, 0x14, 0x03, 0x61, 0xad], [0x0d, 0x14, 0x03, 0x00, 0xad]]
-    );
-}
-
-#[test]
 fn a_device_without_the_light_is_an_error() {
     let file = tempfile::NamedTempFile::new().unwrap();
-    assert!(light::Light::open(file.path()).unwrap().set(true).is_err());
-    assert!(light::Light::open(Path::new("/nonexistent")).is_err());
+    assert!(Light::open(file.path()).unwrap().set(true).is_err());
+    assert!(Light::open(Path::new("/nonexistent")).is_err());
 }
 
 // Actions
 
 #[test]
 fn combinations_are_released_in_reverse() {
-    let (ctrl, z) = (KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Z);
-    let event = |key: KeyCode, value| vec![InputEvent::new(EventType::KEY.0, key.0, value)];
+    let (ctrl, z) = (Key::KEY_LEFTCTRL, Key::KEY_Z);
+    let event = |key: Key, value| vec![InputEvent::new(EventType::KEY.0, key.code(), value)];
     let frames = output::key_frames(&[ctrl, z]);
     let same = |a: &[InputEvent], b: &[InputEvent]| {
         let plain = |e: &InputEvent| (e.event_type(), e.code(), e.value());
@@ -169,41 +161,12 @@ fn scrolling_sends_whole_and_fine_steps_together() {
 }
 
 #[test]
-fn keys_of_every_profile_and_action_are_offered() {
-    let config = Config::parse(
-        r#"
-        [[default.function]]
-        title = "A"
-        clockwise = { keys = ["KEY_A"] }
-        counterclockwise = { keys = ["KEY_B", "KEY_A"] }
-        [[app]]
-        match = ["x"]
-        [[app.function]]
-        title = "C"
-        press = { keys = ["KEY_C"] }
-        [[app.function]]
-        title = "Group"
-        [[app.function.function]]
-        title = "D"
-        clockwise = { keys = ["KEY_D"] }
-        "#,
-    )
-    .unwrap();
-    let mut keys = output::keys_used(&config);
-    keys.sort_by_key(|key| key.0);
-    keys.dedup();
-    let mut expected = [KeyCode::KEY_A, KeyCode::KEY_B, KeyCode::KEY_C, KeyCode::KEY_D];
-    expected.sort_by_key(|key| key.0);
-    assert_eq!(keys, expected);
-}
-
-#[test]
 fn another_device_is_only_needed_for_missing_keys() {
     let config = |keys: &str| {
         let text = format!("[[default.function]]\ntitle = \"A\"\npress = {{ keys = [{keys}] }}");
         Config::parse(&text).unwrap()
     };
-    let device = [KeyCode::KEY_A, KeyCode::KEY_B].into_iter().collect();
+    let device = [Key::KEY_A, Key::KEY_B].into_iter().collect();
     assert!(output::can_send(&device, &config(r#""KEY_A", "KEY_B""#)));
     assert!(output::can_send(&device, &config(r#""KEY_B""#)));
     assert!(!output::can_send(&device, &config(r#""KEY_B", "KEY_C""#)));
@@ -217,54 +180,10 @@ fn a_file_that_makes_no_devices_is_an_error() {
 }
 
 #[tokio::test]
-async fn commands_run_without_being_waited_for() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("done");
-    let start = Instant::now();
-    output::run_command(&format!("sleep 0.3 && echo hi > {}", file.display()));
-    assert!(start.elapsed() < Duration::from_millis(200));
-    while fs::read_to_string(&file).unwrap_or_default() != "hi\n" {
-        assert!(start.elapsed() < Duration::from_secs(10), "the command did not run");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn commands_that_fail_or_cannot_start_are_logged() {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    output::run_command("impossible\0command");
-    output::run_command("exit 3");
-    let start = Instant::now();
-    loop {
-        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        if text.contains("impossible") && text.contains("exit 3") {
-            break;
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "{text}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-#[tokio::test]
 async fn commands_cannot_read_the_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("stdin");
-    output::run_command(&format!("readlink /proc/self/fd/0 > {}", file.display()));
+    run_command(&format!("readlink /proc/self/fd/0 > {}", file.display()));
     let start = Instant::now();
     while fs::read_to_string(&file).unwrap_or_default() != "/dev/null\n" {
         assert!(start.elapsed() < Duration::from_secs(5), "stdin is not /dev/null");

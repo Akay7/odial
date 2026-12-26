@@ -1,0 +1,96 @@
+# odial configuration. Copy to %APPDATA%\odial\config.toml and edit.
+# These are the built-in defaults. Settings you leave out keep their default, but your own
+# [[default.function]] entries replace the whole list, so keep every function you want.
+
+[settings]
+idle_timeout = 0        # seconds without touch before the dial switches off, 0 = never
+hide_after = 5          # seconds without touching the dial before it leaves the screen, 0 = never
+threshold = 90          # degrees of rotation per step (1 to 360), unless a function sets its own
+menu_slices = 4         # the menu ring is divided into at least this many parts
+
+# The layout is chosen by touchpad. If this section is here, it comes first, so set it only if
+# your touchpad is not supported yet. Values are in touchpad units, from the top left corner.
+# [layout]
+# icon_width = 250
+# icon_height = 250
+# center_x = 586
+# center_y = 573
+# diameter = 919
+# button_diameter = 364
+
+# The dial on the screen
+[display]
+show = true             # false: no picture, while the dial on the touchpad works as before
+style = "windows"       # classic, dusk, light, minimal, or the colours of your desktop: windows or kde
+size = "normal"         # normal, compact
+position = "center"     # center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right
+margin = 40             # distance from the edges of the screen, or from the taskbar there
+
+# Used when no [[app]] entry matches the active window.
+# Several functions form a menu: touch the ring to pick one, press the centre to open it, and
+# press the centre again to go back to the menu. With nothing highlighted there, the centre
+# closes the dial. A function with only `press` runs, and is no longer highlighted then.
+# A single function that can be turned is active right away, and the centre closes the dial.
+# A single function with only `press` is a menu too.
+#
+# Keys are named by their place on a US keyboard. A key that Windows does not have does nothing,
+# and nor do the others of the same shortcut. A brightness key changes the brightness, and no other
+# key of the same shortcut is pressed then.
+#
+# `command` and `value` are commands for `cmd`, which only reads their first line. Put one that
+# has \ or " in it between single quotes, such as '"C:\Program Files\app\app.exe" --new'
+# They start in your folder in C:\Users. A program there or in another current folder needs .\ in
+# front of its name.
+[[default.function]]
+title = "Scroll"
+icon = "rotation-allowed-symbolic.svg"
+threshold = 30
+clockwise = { scroll = 1 }         # up
+counterclockwise = { scroll = -1 } # down
+
+[[default.function]]
+title = "Volume"
+icon = "audio-volume-medium-symbolic.svg"
+threshold = 10
+clockwise = { keys = ["KEY_VOLUMEUP"] }
+counterclockwise = { keys = ["KEY_VOLUMEDOWN"] }
+value = "odial --value volume"
+unit = "%"
+
+[[default.function]]
+title = "Brightness"
+icon = "brightness-high.svg"
+threshold = 10
+clockwise = { keys = ["KEY_BRIGHTNESSUP"] }     # of the built-in screen
+counterclockwise = { keys = ["KEY_BRIGHTNESSDOWN"] }
+value = "odial --value brightness"
+unit = "%"
+
+# A function can also be a group with functions of its own: press the centre to see them, and
+# with nothing highlighted there, press it again to go back.
+#
+# [[default.function]]
+# title = "Programs"
+#
+# [[default.function.function]]
+# title = "Calculator"
+# press = { command = "start calc" }
+
+# Example for one application. `match` looks in the name and the path of the program, `title`
+# looks in the window title. Case does not matter; the first matching entry wins.
+# "=code" only matches if it is the whole name of the program's file.
+# A number at the end of a `match` has to be a whole one: "game1" is not found in "game12".
+#
+# [[app]]
+# name = "Editors"  # only for the settings window
+# match = ["code", "notepad"]
+# show = true  # `false` keeps the dial off the screen here, for example in a game
+#
+# [[app.function]]
+# title = "Undo"
+# clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"] }
+# counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
+#
+# [[app.function]]
+# title = "Terminal"
+# press = { command = "start wt" }

@@ -1,0 +1,21 @@
+//! What things are called on Windows.
+
+pub const META_KEY: &str = "Win";
+pub const RIGHT_META_KEY: &str = "Right Win";
+pub const PRINT_KEY: &str = "PrtScn";
+
+/// The question about changes that are not saved, and the answer that leaves them behind.
+pub const ASKS: &str = "Do you want to save your changes?";
+pub const DISCARD: &str = "Don't save";
+
+/// Where the user finds the window.
+pub const PLACE: &str = "in the Start menu";
+/// A program that everybody has.
+pub const EXAMPLE_COMMAND: &str = "notepad";
+/// The style of the dial with the colours of the desktop.
+pub const DESKTOP_STYLE: &str = "Windows colours";
+
+/// Windows carries out many shortcuts with the Windows key itself, and PrtScn, so the window only
+/// sees a part of them. This is said instead of recording that part.
+pub const KEPT_SHORTCUT: Option<&str> =
+    Some("Windows keeps this shortcut for itself. Write it into the file, as the README shows.");

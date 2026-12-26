@@ -51,6 +51,7 @@ impl Skipper {
     fn config(&mut self, config: &mut DeTable) -> Vec<usize> {
         self.unknown::<RawConfig>(config);
         if let Some(settings) = table(config, "settings") {
+            self.gone(settings);
             self.unknown::<RawSettings>(settings);
         }
         if let Some(place) = config.get("layout").map(|layout| layout.span().start)
@@ -87,6 +88,18 @@ impl Skipper {
             });
         }
         left_out
+    }
+
+    /// Removes what 0.4 and earlier had for holding the corner icon. Many files have it, copied
+    /// from the defaults, so it is only named if that makes a difference for the user.
+    fn gone(&mut self, settings: &mut DeTable) {
+        settings.remove("activation_time");
+        if let Some(swipe) = settings.remove("swipe")
+            && swipe.get_ref().as_bool() == Some(false)
+        {
+            let note = "`swipe` has no effect any more, because only the swipe switches the dial";
+            self.note(swipe.span().start, note.into());
+        }
     }
 
     /// Removes the settings that `T` does not have. Returns whether there were any.

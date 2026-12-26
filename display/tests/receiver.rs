@@ -1,7 +1,9 @@
+#![cfg(target_os = "linux")]
+
 use std::os::unix::net::UnixDatagram;
 
+use odial_display::linux::receiver::Receiver;
 use odial_display::message::View;
-use odial_display::receiver::Receiver;
 
 fn latest(receiver: &Receiver) -> Option<View> {
     receiver.latest().unwrap().map(|message| message.view)

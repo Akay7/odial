@@ -1,4 +1,4 @@
-use odial::config::{Config, DEFAULT_CONFIG, Menu as ConfigMenu, Size, Style, Window};
+use odial::config::{Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Size, Style, Window};
 use odial_settings::document::{Action, App, Document, Function, Menu};
 use odial_settings::presets;
 
@@ -170,8 +170,10 @@ fn changing_the_normal_menu_starts_from_the_built_in_one() {
     assert_eq!(saved(&document, "other"), ["Volume", "Brightness", "Zoom"]);
     assert_eq!(saved(&document, "a"), ["A"]);
     let brightness = &document.functions(Menu::Normal)[1];
-    assert!(brightness.value.is_some() && brightness.icon.is_some());
-    assert_eq!(brightness.threshold, Some(45.0));
+    let built_in = &Config::parse("").unwrap().default.functions[2];
+    assert!(brightness.value.is_some());
+    assert_eq!((&brightness.value, &brightness.icon), (&built_in.value, &built_in.icon));
+    assert_eq!(brightness.threshold, built_in.threshold);
 }
 
 #[test]
@@ -522,7 +524,7 @@ fn a_new_section_comes_after_the_last_comment() {
 
 #[test]
 fn the_style_of_the_dial_is_read_and_changed() {
-    assert_eq!(Document::parse("").unwrap().style(), Style::Classic);
+    assert_eq!(Document::parse("").unwrap().style(), Display::default().style);
     let file = "[display]\nmargin = 8 # small\nstyle = \"light\" # bright\n";
     let mut document = Document::parse(file).unwrap();
     assert_eq!(document.style(), Style::Light);
@@ -723,8 +725,9 @@ fn settings_of_a_later_version_stay_in_the_file() {
     document.set_size(Size::Compact);
     assert_eq!(document.text().unwrap(), LATER.replace("\"huge\"", "\"compact\""));
     // It looks like the default, so choosing that changes nothing.
-    assert_eq!(document.style(), Style::Classic);
-    document.set_style(Style::Classic);
+    let usual = Display::default().style;
+    assert_eq!(document.style(), usual);
+    document.set_style(usual);
     assert!(document.text().unwrap().contains("style = \"neon\""));
 
     // Also if the lists are written in another way.

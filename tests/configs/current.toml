@@ -2,12 +2,10 @@
 # copy with its number stays as it is.
 
 [settings]
-activation_time = 0.5
 idle_timeout = 60
 hide_after = 0
 threshold = 45
 menu_slices = 6
-swipe = false
 
 [layout]
 icon_width = 200

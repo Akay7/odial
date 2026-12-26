@@ -1,8 +1,7 @@
 //! Opening the settings window, with a small script in its place.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,8 +16,12 @@ fn my_turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Writes a line and then stays open until the file `close` exists.
-fn program(folder: &Path) -> std::path::PathBuf {
+/// Takes the place of the program. It writes a line and then stays open until the file `close`
+/// exists, but not for longer than ten seconds.
+#[cfg(target_os = "linux")]
+fn program(folder: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
     let path = folder.join("odial-settings");
     let script = format!(
         "#!/bin/sh\n[ \"$1\" = --raise ] && {{ echo raised >> {0}/raised; exit; }}\necho started >> {0}/log\nfor i in $(seq 200); do [ -e {0}/close ] && exit; sleep 0.05; done\n",
@@ -26,6 +29,18 @@ fn program(folder: &Path) -> std::path::PathBuf {
     );
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Here, `ping` is the only way to wait for a moment.
+#[cfg(target_os = "windows")]
+fn program(folder: &Path) -> PathBuf {
+    let path = folder.join("odial-settings.cmd");
+    let script = "@echo off\r\ncd /d \"%~dp0\"\r\n\
+                  if \"%~1\"==\"--raise\" (echo raised>>raised& exit)\r\n\
+                  echo started>>log\r\n\
+                  for /l %%i in (1,1,10) do (if exist close (exit) else ping -n 2 127.0.0.1 >nul)\r\n";
+    fs::write(&path, script).unwrap();
     path
 }
 
@@ -71,11 +86,16 @@ fn only_one_window_is_opened_at_a_time() {
 fn a_missing_program_is_an_error_and_not_the_end() {
     let _turn = my_turn();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("odial-settings");
+    // The script would not do on Windows, where `cmd.exe` starts and does not find it.
+    let name = if cfg!(target_os = "windows") { "odial-settings.exe" } else { "odial-settings" };
+    let path = dir.path().join(name);
     let mut opener = Opener::new(path.clone(), dir.path().join("lock"));
     let error = opener.open().unwrap_err().to_string();
     assert!(error.contains(path.to_str().unwrap()), "{error}");
+    #[cfg(target_os = "linux")]
     program(dir.path());
+    #[cfg(target_os = "windows")]
+    fs::copy(r"C:\Windows\System32\hostname.exe", &path).unwrap();
     opener.open().unwrap();
     fs::write(dir.path().join("close"), "").unwrap();
 }
@@ -127,6 +147,15 @@ fn a_window_that_did_not_start_does_not_count() {
     let mut opener = Opener::new(dir.path().join("missing"), lock.clone());
     assert!(opener.open().is_err());
     assert!(!files::is_settings_open(&lock));
+}
+
+/// Without its `.exe` it would never be found.
+#[cfg(target_os = "windows")]
+#[test]
+fn the_program_beside_this_one_is_used() {
+    let own = std::env::current_exe().unwrap();
+    let program = odial::windows::started::settings_program();
+    assert_eq!(program, own.with_file_name("odial-settings.exe"));
 }
 
 /// Whoever looks at the lock holds it for an instant.

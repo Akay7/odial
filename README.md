@@ -2,14 +2,15 @@
 
 [![openSUSE package build](https://build.opensuse.org/projects/home:Crazyrussian/packages/odial/badge.svg?type=default)](https://build.opensuse.org/package/show/home:Crazyrussian/odial)
 
-An open DialPad driver for ASUS laptops on Linux.
+An open DialPad driver for ASUS laptops on Linux and Windows 11.
 
 Some ASUS touchpads have a dial printed in the corner. odial makes it work: turn it to scroll or to change the volume or brightness, or give it other functions for each application.
 
 ## Supported hardware and desktop
 
 - **Laptops:** ProArt PX13 and P16 with touchpad `2808:0220`, `2808:0234`, `2808:0357`, `093A:3013` or `093A:3014`. Development happens on the PX13 HN7306EAC (`2808:0357`); the others use the layout that the Python driver lists for them and have not been tried with odial. Any other ASUS touchpad needs a `[layout]` section and its own udev rule, with `GROUP="odial", MODE="0660"` as in [dist/70-odial.rules](dist/70-odial.rules).
-- **Desktop:** KDE Plasma 6 on Wayland. Elsewhere the dial turns, but the pointer moves along with it and there are no functions per application.
+- **Linux:** KDE Plasma 6 on Wayland. Elsewhere the dial turns, but the pointer moves along with it and there are no functions per application.
+- **Windows:** Windows 11 24H2 or newer, on the ProArt PX13. See [Windows](#windows).
 
 This is an early version. See [docs/features.md](docs/features.md) for what is planned.
 
@@ -28,6 +29,8 @@ They are separate so that only the driver gets access to the devices. Drawing wi
 Each program has [its own licence terms](#credits-and-license).
 
 ## Install
+
+This is about Linux. For Windows, see [Install on Windows](#install-on-windows).
 
 Once per computer, an administrator installs odial. After that, every account can use it without installing anything.
 
@@ -101,8 +104,8 @@ Your other programs can still start odial or change your odial configuration, as
 
 ## Use
 
-1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
-2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
+1. Swipe from the icon in the top right corner a little towards the centre of the touchpad. The dial on the touchpad lights up, and the dial appears on the screen.
+2. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
 3. Press the centre briefly to open the highlighted function, then turn. Holding it for a second opens [the settings](#configure) instead. A function that has only a `press` action, such as starting a program, runs instead, and nothing is highlighted any more.
 4. With a function open, press the centre to go back to the menu. With nothing highlighted there, one more press closes the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
@@ -112,7 +115,7 @@ A function can also be a group, such as "Programs" with several programs to star
 
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open and not minimised, the dial stays.
 
-Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
+Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure). Up to version 0.4 that happened after two minutes, so a file that you have copied from there can still have `idle_timeout = 120`; delete that line if the dial should stay on. The old settings `swipe` and `activation_time` have no effect any more.
 
 ## Configure
 
@@ -120,9 +123,9 @@ Click on the dial on the screen, hold its centre on the touchpad for a second, o
 
 The window opens on the menu of the app that you used last. While you work in it, the dial has the menu that you have chosen there, with every change before you save it, so you can try it. If you change to another app, the dial has the menu for that one, also with your changes. A dot marks the apps whose menu is not saved, and the window names them beside **Save**. **Save** keeps the changes; if you close the window without saving, the dial goes back to the saved menus. A new group is on the dial as soon as it has a function.
 
-The dial stays on the screen while the settings window is open, also beside or behind others. On KDE Plasma it leaves as usual while that window is minimised. If the window is minimised or behind others there, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now.
+The dial stays on the screen while the settings window is open, also beside or behind others. On KDE Plasma and on Windows it leaves as usual while that window is minimised. If the window is minimised or behind others there, a click on the dial or holding its centre brings it back, with the menu of the app that you are in now.
 
-There are such menus for Firefox, Chrome and Chromium, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
+There are such menus for Firefox, Chrome and Chromium, Microsoft Edge, Thunderbird, LibreOffice Writer, Calc and Impress, Shotcut, Kdenlive, Blender, GIMP, Krita, Inkscape, FreeCAD, Audacity, MuseScore, VLC, mpv, Okular, and Visual Studio Code with its open-source builds. They use the default shortcuts of these programs, so change them here if you have changed them there. Click into the picture, page or timeline before you turn the dial: some keys, such as the brackets for the brush size, are typed while a text field is active. The dial presses keys by their place on a US keyboard. If letters or brackets are elsewhere on yours, as on a German one, check functions such as **Undo and redo** and **Brush size**, and record the keys again where needed.
 
 On the tab **Dial on the screen** you choose after how many seconds an unused dial leaves the screen, or that it stays, one of two sizes, and one of five styles:
 
@@ -155,6 +158,8 @@ title = "Undo"
 clockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"] }
 counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
 ```
+
+`match` looks for the text everywhere in the class of the window and in the path of the program, so "code" is also found in "Encoder". After `=` it has to be the whole class or the whole name of the program's file: `match = ["=code"]`.
 
 Check the file and apply it:
 
@@ -202,6 +207,147 @@ sudo groupdel odial
 
 Then reboot. That gives the devices their usual owners back and ends the odial of other accounts that are still logged in. Your configuration stays in `~/.config/odial`; odial's own state is in `~/.local/state/odial`.
 
+## Windows
+
+**There is no release with the installer for Windows yet**, so the download below does not exist so far. [docs/releasing.md](docs/releasing.md#the-installer-for-windows) says how to build it. odial has only been tried on one ProArt PX13 so far, for a day, and [docs/windows-trials.md](docs/windows-trials.md) lists what is still to be tried.
+
+### Install on Windows
+
+You need a ProArt PX13 with Windows 11 24H2 or newer. `winver` shows your version. Once per computer, an administrator installs odial for all accounts.
+
+1. Download `odial-<version>-x86_64-windows-setup.exe` from the [releases](https://github.com/Akay7/odial/releases).
+2. If you like, compare the file with its checksum, see below.
+3. Open it. Windows says that it protected your PC, because the file has no signature. Choose **More info**, then **Run anyway**. After that, Windows asks for an administrator.
+4. If the dial of ASUS is on, Setup offers to switch it off. Leave that selected: odial waits as long as the dial of ASUS is on. [More about that](#the-dial-of-asus).
+
+Then odial runs. Swipe from the icon in the corner of the touchpad a little towards its centre, and the dial lights up. **Dial settings** is in the Start menu.
+
+**The checksum** shows that the download is complete and the same file as in the release. Download the file that ends with `.sha256` too, open PowerShell and type this. It must say `True`:
+
+```powershell
+cd ~\Downloads
+Get-Item odial-*-setup.exe | ForEach-Object { (Get-FileHash $_).Hash -eq (-split (Get-Content "$_.sha256"))[0] }
+```
+
+**Smart App Control** blocks programs without a signature, and then there is no **Run anyway**. You find it in Windows Security under **App & browser control**. While it is on, odial cannot be installed. Switching it off lowers the protection from all other programs too, and some versions of Windows cannot switch it on again without being installed anew.
+
+If a virus scanner complains about odial, please [report it](https://github.com/Akay7/odial/issues).
+
+**To update**, open the Setup of the new version. It ends odial, replaces it and starts it again. If the settings window has changes that are not saved, you are asked first. Other accounts that are signed in get the new odial at their next sign-in.
+
+### Accounts and the start on Windows
+
+- odial starts for every account that signs in, without the rights of an administrator. Each account has its own configuration.
+- If you do not want that for your account, switch off **Start odial when I sign in** in **Dial settings**, under **Dial on the screen**. Or do it in PowerShell, `on` instead of `off` undoes it:
+
+  ```powershell
+  cd "C:\Program Files\odial"
+  .\odial --autostart off
+  ```
+
+- An administrator can switch it off for all accounts, in the settings of Windows under **Apps**, **Startup**.
+- `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **Dial settings**:
+
+  ```powershell
+  cd "C:\Program Files\odial"
+  Start-Process .\odial.exe --session -WindowStyle Hidden
+  ```
+
+- Windows lets every program that you run read the touchpad, so odial needs no special access for it.
+
+### The dial of ASUS
+
+The dial that ASUS shows on the screen comes from the service `ASUSDialService`. Only one program can react to the touchpad's dial, so odial waits while this service runs, and goes on by itself when it stops. The settings window and the log say so.
+
+If you leave the offer of Setup selected, Setup does this and nothing else:
+
+- It notes how the service starts, and whether it runs, under `HKEY_LOCAL_MACHINE\SOFTWARE\odial\AsusDial`.
+- It sets the start of the service to "Disabled" and stops it.
+- It ends the programs `AsusDialAgent.exe` and `AsusDial.exe`, which belong to that dial.
+
+Removing odial puts the service back as it was, unless somebody has changed it meanwhile. The app of ASUS stays installed all the time, and so do the driver of the touchpad and its settings.
+
+**To switch the dial of ASUS off yourself**, open PowerShell as administrator:
+
+```powershell
+Set-Service ASUSDialService -StartupType Disabled
+Stop-Service ASUSDialService
+```
+
+**To have it back**, with or without odial, also as administrator:
+
+```powershell
+Set-Service ASUSDialService -StartupType Automatic
+Start-Service ASUSDialService
+```
+
+If it does not appear, sign out and in again. With odial still installed, odial waits from then on.
+
+This shows how it is now, without an administrator:
+
+```powershell
+Get-Service ASUSDialService | Select-Object Status, StartType
+```
+
+Leave the service `AsusDialPadService` on. It belongs to the driver of the touchpad, which switches the dial and its light.
+
+**An update by ASUS** can switch the service on again. Then odial waits. Open Setup once more, which offers to switch it off again, or type the commands above.
+
+### Use and configure on Windows
+
+What is written above about [using](#use) and [configuring](#configure) odial also applies here, except for this:
+
+- **Switching the dial on and off:** the driver of ASUS has a dial of its own, which the swipe from the corner icon switches together with the light, and odial goes along with it: its dial is on while the light is. So the dial never goes off by itself, and the setting `idle_timeout` has no effect. If the touchpad has another driver, odial switches the dial and the light itself, as on Linux.
+- **Settings:** a click on the dial on the screen or **Dial settings** in the Start menu opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The style with the colours of the desktop is called "Windows colours".
+- **The file** is `%APPDATA%\odial\config.toml`. The first **Save** creates it, and `default.toml` in `C:\Program Files\odial` explains every setting. After changing it yourself, check and apply it:
+
+  ```powershell
+  cd "C:\Program Files\odial"
+  .\odial --check
+  .\odial --reload
+  ```
+
+- **If a menu does not apply:** the window of a few programs belongs to another file than their entry in the Start menu, as with Git Bash. Open the program and hold the centre of the dial. The settings then ask whether to add it, and save the right name.
+
+- **Shortcuts that you cannot record:** Windows keeps many shortcuts with the Windows key for itself, and PrtScn. The settings then say so. Write such a shortcut into the file, where the Windows key is `KEY_LEFTMETA` and PrtScn is `KEY_SYSRQ`. This changes to another virtual desktop:
+
+  ```toml
+  [[app]]
+  match = ["firefox"]
+
+  [[app.function]]
+  title = "Desktops"
+  clockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTMETA", "KEY_RIGHT"] }
+  counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_LEFTMETA", "KEY_LEFT"] }
+  ```
+
+  In the window, functions with these shortcuts can be moved and renamed like all others.
+- **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
+- **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
+- **A touchpad that is switched off** in the settings of Windows has no dial either. Windows can also do that by itself while a mouse is connected.
+- **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked or shows the lock picture, and while Windows asks for an administrator. Afterwards it is on again if the light is.
+
+### If something is wrong on Windows
+
+- **Dial settings** says so if the dial of ASUS keeps odial from working.
+- The folder `%LOCALAPPDATA%\odial` has a log for each program. `odial.log` says what odial is doing, `odial-session.log` whether it was started, and `odial-display.log` why nothing appears on the screen. This shows the end of the first one:
+
+  ```powershell
+  Get-Content "$env:LOCALAPPDATA\odial\odial.log" -Tail 20 -Encoding UTF8
+  ```
+
+- If odial does not run, sign out and in again, or start it as shown [above](#accounts-and-the-start-on-windows). Also see whether **Start odial when I sign in** is switched on in **Dial settings**.
+
+### Remove from Windows
+
+Open the settings of Windows, then **Apps**, **Installed apps**. Choose **Uninstall** for odial. That also brings the dial of ASUS back if Setup has switched it off. If the light of the dial is still on, a swipe from the corner icon switches it off.
+
+What each account has set up stays. This deletes it for yours, with all menus and the logs:
+
+```powershell
+Remove-Item -Recurse "$env:APPDATA\odial", "$env:LOCALAPPDATA\odial"
+```
+
 ## Development
 
 [AGENTS.md](AGENTS.md) describes the workflow and the checks, [docs/releasing.md](docs/releasing.md) how versions and the openSUSE package are published.
@@ -214,14 +360,16 @@ odial is free software. You can redistribute it and modify it under the terms of
 
 That applies to the source code of all three programs. A finished program also contains libraries by others, so its terms can be narrower:
 
-| Finished program | Licence | Why |
+| Finished program, on Linux and Windows | Licence | Why |
 |---|---|---|
 | `odial` | GPL 2 or later | Its libraries fit both versions |
 | `odial-display` | GPL 2 or later | Its libraries fit both versions |
 | `odial-settings` | GPL 3 or later | Some of its libraries are under the Apache License 2.0, which fits version 3 of the GPL but not version 2 |
 
-`odial-settings` also contains the font Cantarell, which stays under the SIL Open Font License 1.1. The texts of these other licences are in [LICENSES](LICENSES).
+On Linux, `odial-settings` also contains the font Cantarell, which stays under the SIL Open Font License 1.1. The texts of these other licences are in [LICENSES](LICENSES).
+
+On Windows, `odial-display` also contains 25 icons from [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) by Microsoft, under the [MIT licence](display/icons/LICENSE). [SOURCES.md](display/icons/SOURCES.md) lists them.
 
 This only matters if you pass odial on or build something from it. Using it has no conditions.
 
-Releases and packages come with `THIRD-PARTY.txt`, which has the notices and licence texts of all libraries. If you pass on programs that you built yourself, add it: `packaging/notices.py > THIRD-PARTY.txt`.
+Releases, packages and the installer for Windows come with `THIRD-PARTY.txt`, which has the notices and licence texts of all libraries. If you pass on programs that you built yourself, add it: `packaging/notices.py > THIRD-PARTY.txt`.

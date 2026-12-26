@@ -1,8 +1,8 @@
+use std::path::Path;
 use std::time::Duration;
 
-use evdev::KeyCode;
 use odial::config::{
-    Action, Config, Display, Function, Layout, Menu, Position, Size, Style, Window,
+    Action, Active, Config, Display, Function, Key, Layout, Menu, Position, Size, Style, Window,
 };
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
@@ -31,37 +31,88 @@ fn titles(config: &Config, window: &Window) -> Vec<String> {
 #[test]
 fn empty_configuration_uses_defaults() {
     let config = parse("");
-    assert_eq!(config.settings.activation_time, Duration::from_secs(1));
-    assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
+    assert_eq!(config.settings.idle_timeout, None);
     assert_eq!(config.settings.hide_after, Some(Duration::from_secs(5)));
     assert_eq!(config.settings.threshold, 90.0);
     assert_eq!(config.settings.menu_slices, 4);
-    assert!(config.settings.swipe);
-    assert!(!parse("[settings]\nswipe = false").settings.swipe);
     assert_eq!(titles(&config, &Window::default()), ["Scroll", "Volume", "Brightness"]);
     assert!(config.layout.is_none());
 }
 
+const FOR_LINUX: &str = include_str!("../config/default.toml");
+const FOR_WINDOWS: &str = include_str!("../config/default-windows.toml");
+
 #[test]
 fn the_shipped_file_equals_the_built_in_defaults() {
-    let shipped = parse(include_str!("../config/default.toml"));
-    assert_eq!(shipped, parse(""));
+    let shipped = if cfg!(target_os = "windows") { FOR_WINDOWS } else { FOR_LINUX };
+    assert_eq!(parse(shipped), parse(""));
+}
+
+#[test]
+fn the_defaults_of_both_systems_only_differ_in_commands_looks_and_the_size_of_steps() {
+    let common = |text| {
+        let mut config = parse(text);
+        config.display.style = Style::DESKTOP;
+        for function in &mut config.default.functions {
+            function.icon = None;
+            if function.value.take().is_some() {
+                function.value = Some("a command".into());
+                // A step of the volume is 5 % in KDE, but 2 % in Windows.
+                function.threshold = None;
+            }
+        }
+        config
+    };
+    assert_eq!(common(FOR_LINUX), common(FOR_WINDOWS));
+}
+
+#[test]
+fn both_files_name_every_style_beside_the_setting() {
+    for (file, own) in [(FOR_LINUX, Style::Classic), (FOR_WINDOWS, Style::Windows)] {
+        assert_eq!(parse(file).display.style, own);
+        let line = file.lines().find(|line| line.starts_with("style = ")).unwrap();
+        let (_, comment) = line.split_once('#').unwrap();
+        let words: Vec<_> = comment.split(|letter: char| !letter.is_alphanumeric()).collect();
+        for style in Style::ALL {
+            assert!(words.contains(&style.name()), "{style:?} in {line}");
+        }
+    }
+}
+
+#[test]
+fn the_functions_for_windows_have_icons_that_come_with_odial() {
+    for function in parse(FOR_WINDOWS).default.functions {
+        let icon = function.icon.unwrap_or_else(|| panic!("{} has none", function.title));
+        assert_eq!(Path::new(&icon).components().count(), 1, "only a name: {icon}");
+        assert!(Path::new("display/icons").join(&icon).is_file(), "{icon}");
+    }
 }
 
 #[test]
 fn one_changed_setting_keeps_the_others() {
-    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0\nhide_after = 0");
-    assert_eq!(config.settings.activation_time, Duration::from_millis(500));
-    assert_eq!(config.settings.idle_timeout, None);
+    let config = parse("[settings]\nidle_timeout = 0.5\nhide_after = 0");
+    assert_eq!(config.settings.idle_timeout, Some(Duration::from_millis(500)));
     assert_eq!(config.settings.hide_after, None);
     assert_eq!(config.settings.threshold, 90.0);
+    assert_eq!(parse("[settings]\nidle_timeout = 0").settings.idle_timeout, None);
+}
+
+/// Up to 0.4, the corner icon could be held, and the swipe switched off.
+#[test]
+fn settings_that_are_gone_are_still_accepted() {
+    for (swipe, reports) in [("true", 0), ("false", 1), ("3", 0)] {
+        let config =
+            parse(&format!("[settings]\nactivation_time = 1.0\nswipe = {swipe}\nmenu_slices = 6"));
+        assert_eq!(config.settings, parse("[settings]\nmenu_slices = 6").settings);
+        assert_eq!(config.ignored.len(), reports, "{:?}", config.ignored);
+    }
 }
 
 #[test]
 fn actions_are_read() {
     assert_eq!(
         action(r#"{ keys = ["KEY_LEFTCTRL", "KEY_Z"] }"#),
-        Action::Keys(vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Z])
+        Action::Keys(vec![Key::KEY_LEFTCTRL, Key::KEY_Z])
     );
     assert_eq!(action("{ scroll = -2 }"), Action::Scroll(-2));
     assert_eq!(action(r#"{ command = "true" }"#), Action::Command("true".into()));
@@ -112,6 +163,44 @@ fn first_matching_app_wins_ignoring_case() {
 }
 
 #[test]
+fn a_pattern_after_an_equals_sign_is_the_whole_name() {
+    let fits = |pattern: &str, class: &str, executable: &str| {
+        let config = parse(&format!(
+            "[[app]]\nmatch = [\"{pattern}\"]\n[[app.function]]\ntitle = \"T\"\npress = {{ scroll = 1 }}"
+        ));
+        let window = Window {
+            class: class.into(),
+            executable: executable.replace('/', "\\"),
+            title: "code steam".into(),
+        };
+        let on_linux = Window { executable: executable.into(), ..window.clone() };
+        let fits = config.menu_for(&window) == Menu::App(0);
+        assert_eq!(config.menu_for(&on_linux) == Menu::App(0), fits, "{pattern} {executable}");
+        fits
+    };
+    for pattern in ["=Code", " = code ", "=code.exe"] {
+        assert!(fits(pattern, "Code", "C:/Programs/Code.exe"), "{pattern}");
+    }
+    assert!(fits("=code", "", "/usr/share/code/code"));
+    assert!(fits("=code", "code", ""));
+    assert!(fits("=org.kde.kate", "org.kde.Kate", "/usr/bin/kate"));
+    // Everything that only has the name somewhere.
+    assert!(!fits("=code", "Adobe Media Encoder", "C:/Adobe/Adobe Media Encoder.exe"));
+    assert!(!fits("=code", "code-oss", "/usr/share/code/code-oss"));
+    assert!(!fits("=steam", "Teams", "C:/Teams/Teams.exe"));
+    assert!(!fits("=steam", "Game", "C:/Steam/steamapps/common/Game/Game.exe"));
+    assert!(!fits("=encoder", "Adobe Media Encoder", "C:/Adobe/Adobe Media Encoder.exe"));
+    // On Windows, the application id is behind the name of the program.
+    let writer = "TheDocumentFoundation.LibreOffice.Writer";
+    let class = format!("soffice.bin {writer}");
+    assert!(fits(&format!("={writer}"), &class, "C:/LibreOffice/program/soffice.bin"));
+    assert!(fits(&format!("={class}"), &class, "C:/LibreOffice/program/soffice.bin"));
+    assert!(!fits("=Writer", &class, "C:/LibreOffice/program/soffice.bin"));
+    // Without the sign it is as before.
+    assert!(fits("code", "Adobe Media Encoder", "") && fits("steam", "Game", "C:/Steam/Game.exe"));
+}
+
+#[test]
 fn a_title_does_not_match_a_class_pattern() {
     let config = parse(APPS);
     let terminal =
@@ -157,9 +246,8 @@ fn impossible_settings_are_rejected() {
         "threshold = 0",
         "threshold = nan",
         "threshold = inf",
-        "activation_time = -1",
-        "activation_time = nan",
         "idle_timeout = -1",
+        "idle_timeout = nan",
         "hide_after = -1",
         "idle_timeout = 1e300",
         "menu_slices = 0",
@@ -202,6 +290,7 @@ fn impossible_apps_are_rejected() {
     let function = "[[app.function]]\ntitle = \"T\"\npress = { scroll = 1 }\n";
     rejection(&format!("[[app]]\n{function}"));
     rejection(&format!("[[app]]\nmatch = [\"\"]\n{function}"));
+    rejection(&format!("[[app]]\nmatch = [\" = \"]\n{function}"));
     rejection("[[app]]\nmatch = [\"code\"]\n");
 }
 
@@ -270,7 +359,7 @@ fn extreme_values_are_rejected() {
 
 #[test]
 fn only_keys_and_mouse_buttons_can_be_sent() {
-    assert_eq!(action(r#"{ keys = ["BTN_MIDDLE"] }"#), Action::Keys(vec![KeyCode::BTN_MIDDLE]));
+    assert_eq!(action(r#"{ keys = ["BTN_MIDDLE"] }"#), Action::Keys(vec![Key::BTN_MIDDLE]));
     for key in ["BTN_TOOL_FINGER", "BTN_TOUCH", "BTN_SOUTH", "KEY_RESERVED"] {
         let text = format!("[[default.function]]\ntitle = \"T\"\npress = {{ keys = [\"{key}\"] }}");
         assert!(rejection(&text).contains(key));
@@ -302,13 +391,28 @@ fn the_dial_on_the_screen_can_be_switched_off() {
 #[test]
 fn the_dial_on_the_screen_has_a_style() {
     let style = |name: &str| parse(&format!("[display]\nstyle = \"{name}\"")).display.style;
-    let names = ["classic", "dusk", "kde", "light", "minimal"];
+    let names = ["classic", "dusk", "kde", "windows", "light", "minimal"];
     assert_eq!(names.map(style), Style::ALL);
     assert_eq!(names, Style::ALL.map(Style::name));
-    assert_eq!(parse("[display]\nmargin = 8").display.style, Style::Classic);
+    let usual = if cfg!(target_os = "windows") { Style::Windows } else { Style::Classic };
+    assert_eq!(parse("[display]\nmargin = 8").display.style, usual);
     let unknown = parse("[display]\nstyle = \"asus\"");
-    assert_eq!(unknown.display.style, Style::Classic);
+    assert_eq!(unknown.display.style, usual);
     assert!(unknown.ignored[0].contains("line 2") && unknown.ignored[0].contains("asus"));
+}
+
+#[test]
+fn the_colours_of_the_desktop_have_two_names() {
+    let desktop = if cfg!(target_os = "windows") { Style::Windows } else { Style::Kde };
+    assert_eq!(Style::DESKTOP, desktop);
+    assert_eq!([Style::Kde, Style::Windows].map(Style::look), [desktop; 2]);
+    // The others are only themselves, and all looks can be chosen once.
+    for style in Style::ALL {
+        assert_eq!(style.look() == style, Style::LOOKS.contains(&style), "{style:?}");
+    }
+    let mut looks: Vec<_> = Style::ALL.map(Style::look).to_vec();
+    looks.dedup();
+    assert_eq!(looks, Style::LOOKS);
 }
 
 #[test]
@@ -327,7 +431,7 @@ fn the_display_can_be_placed() {
         parse("").display,
         Display {
             show: true,
-            style: Style::Classic,
+            style: Display::default().style,
             size: Size::Normal,
             position: Position::Center,
             margin: 40
@@ -370,6 +474,7 @@ fn the_built_in_volume_and_brightness_show_percent() {
 }
 
 /// Runs the command with a shell function in place of `pactl`, which prints what the real one does.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_volume_is_read_from_the_default_output() {
     let config = parse("");
@@ -400,6 +505,7 @@ fn the_volume_is_read_from_the_default_output() {
 }
 
 /// Runs the command on a made-up backlight instead of the real one.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_brightness_is_read_from_the_backlight() {
     let config = parse("");
@@ -514,6 +620,36 @@ fn groups_that_cannot_work_are_rejected() {
     let empty = "[[default.function]]\ntitle = \"Empty\"\nfunction = []\n";
     let error = Config::parse(empty).unwrap_err().to_string();
     assert!(error.contains("Empty"), "{error}");
+}
+
+// Where the user works
+
+#[test]
+fn the_settings_window_keeps_the_window_before() {
+    let window = |class: &str| Window { class: class.into(), ..Default::default() };
+    let start = Active::default();
+    let active = |window, is_settings| Active { window, is_settings, are_settings_hidden: false };
+    let expected = active(Window::default(), true);
+    assert_eq!(start.after(None), expected, "nothing was active before");
+
+    let firefox = expected.after(Some(window("firefox")));
+    assert_eq!(firefox, active(window("firefox"), false));
+    let settings = firefox.after(None);
+    assert_eq!(settings, active(window("firefox"), true));
+    assert_eq!(settings.after(None), settings);
+    assert_eq!(settings.after(Some(window("gimp"))).window, window("gimp"));
+
+    let hidden = Active { are_settings_hidden: true, ..firefox };
+    assert!(hidden.after(Some(window("gimp"))).are_settings_hidden, "nobody has shown them");
+}
+
+#[test]
+fn the_examples_in_the_readme_are_valid() {
+    let examples: Vec<_> = include_str!("../README.md").split("```toml").skip(1).collect();
+    assert!(!examples.is_empty());
+    for example in examples {
+        parse(example.split_once("```").expect("it ends").0);
+    }
 }
 
 #[test]

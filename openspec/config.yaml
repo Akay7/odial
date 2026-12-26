@@ -2,15 +2,18 @@ schema: spec-driven
 
 context: |
   odial is a userspace driver for the ASUS DialPad (a virtual dial on the touchpad),
-  written in Rust for Linux. It is an independent rewrite, inspired by
-  asus-dialpad-driver (Python), under GPL-2.0-or-later. Do not copy code from there.
-  First target: ProArt PX13 (touchpad ASCF1A03 2808:0357) on KDE Plasma 6 Wayland.
+  written in Rust for Linux and Windows 11. What belongs to one system is in the folders
+  `linux` and `windows` of each crate, see "Two systems" in AGENTS.md.
+  odial is an independent rewrite, inspired by asus-dialpad-driver (Python), under
+  GPL-2.0-or-later. Do not copy code from there.
+  First target: ProArt PX13 (touchpad ASCF1A03 2808:0357) on KDE Plasma 6 Wayland
+  and on Windows 11.
   Roadmap and stage order live in docs/features.md.
   Decision logic stays pure (no I/O, time passed in) so it is tested without hardware.
-  The daemon runs as the desktop user, never as root.
-  Only the installed program gets device access (setgid odial), and it gives the group up
-  as soon as the devices are open. Every account may run it, and it only acts while its
-  user is at the screen.
+  The daemon runs as the desktop user, never as root or as administrator.
+  On Linux, only the installed program gets device access (setgid odial), and it gives the
+  group up as soon as the devices are open; on Windows there is nothing to grant. Every
+  account may run it, and it only acts while its user is at the screen.
 
 rules:
   proposal:

@@ -129,7 +129,7 @@ def a_swipe_switches_the_dial_and_its_light():
     first.start()
     swipe()
     until("the light is on", lambda: pad.light)
-    expect("the dial is on the screen before it is touched", False, is_shown())
+    until("the dial is on the screen before it is touched", is_shown)
     turning_sends(F13, F13, F13)
     expect("the dial is on the screen", True, is_shown())
     swipe()

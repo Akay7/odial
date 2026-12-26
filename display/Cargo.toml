@@ -10,17 +10,53 @@ description = "On-screen dial for odial"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 memmap2 = "0.9"
-nix = { version = "0.32", features = ["fs", "user"] }
 odial = { version = "0.4.0", path = ".." }
 resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-signal-hook-registry = "1.4"
 skrifa = "0.50"
-smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
 thiserror = "2.0.21"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32", features = ["fs", "user"] }
+signal-hook-registry = "1.4"
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
+
+# One feature in a line, so that changes made at the same time can be merged.
+[target.'cfg(target_os = "windows")'.dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+# For the icon and the name in the program. Windows is the computer that builds here.
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [dev-dependencies]
-nix = { version = "0.32", features = ["signal"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+
+# For the tests
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Security",
+    "Win32_System_StationsAndDesktops",
+] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { version = "0.32", features = ["signal"] }

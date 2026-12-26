@@ -1,6 +1,7 @@
 use iced::keyboard::key::{Code, NativeCode, Physical};
 use odial::config::Config;
-use odial_settings::keys::{Recorder, label, name};
+use odial_settings::keys::{Recorder, is_kept_part, label, name};
+use odial_settings::platform::words;
 
 fn key(code: Code) -> Physical {
     Physical::Code(code)
@@ -31,12 +32,28 @@ fn keys_have_the_names_of_the_configuration() {
     ] {
         assert_eq!(name(key(code)).as_deref(), Some(expected), "{code:?}");
     }
-    // Others arrive with the number of the key, which is 8 higher than the kernel's.
-    let calculator = Physical::Unidentified(NativeCode::Xkb(140 + 8));
-    assert_eq!(name(calculator).as_deref(), Some("KEY_CALC"));
     assert_eq!(name(Physical::Unidentified(NativeCode::Unidentified)), None);
-    assert_eq!(name(Physical::Unidentified(NativeCode::Xkb(3))), None);
-    assert_eq!(name(Physical::Unidentified(NativeCode::Xkb(60_000))), None);
+}
+
+/// They arrive with the number of the key, which is 8 higher than the kernel's.
+#[cfg(target_os = "linux")]
+#[test]
+fn keys_without_a_name_have_a_number() {
+    let name = |number| name(Physical::Unidentified(NativeCode::Xkb(number)));
+    assert_eq!(name(140 + 8).as_deref(), Some("KEY_CALC"));
+    assert_eq!(name(3), None);
+    assert_eq!(name(60_000), None);
+}
+
+/// They arrive with their scan code. The first byte is 0xE0 for those that keyboards got later.
+#[cfg(target_os = "windows")]
+#[test]
+fn keys_without_a_name_have_a_scan_code() {
+    let name = |code| name(Physical::Unidentified(NativeCode::Windows(code)));
+    assert_eq!(name(0xe05f).as_deref(), Some("KEY_SLEEP"));
+    assert_eq!(name(0xe05e), None, "the power key, which odial cannot press");
+    assert_eq!(name(0xe0ff), None);
+    assert_eq!(name(0), None);
 }
 
 #[test]
@@ -103,7 +120,7 @@ fn shortcuts_are_readable() {
     assert_eq!(label(&["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"]), "Ctrl + Shift + Z");
     assert_eq!(
         label(&["KEY_RIGHTALT", "KEY_LEFTMETA", "KEY_PAGEDOWN"]),
-        "Right Alt + Meta + Page Down"
+        format!("Right Alt + {} + Page Down", words::META_KEY)
     );
     assert_eq!(label(&["KEY_LEFTCTRL", "KEY_EQUAL"]), "Ctrl + =");
     assert_eq!(label(&["KEY_VOLUMEUP"]), "Volume up");
@@ -150,4 +167,38 @@ fn keys_of_the_number_pad_have_readable_names() {
     ] {
         assert_eq!(label(name), expected);
     }
+}
+
+/// A system that carries out a shortcut with the Windows key itself only shows its first keys.
+#[test]
+fn modifiers_with_the_windows_key_can_be_a_part_of_a_shortcut() {
+    let is_kept_part = |names: &[&str]| {
+        is_kept_part(&names.iter().map(|name| name.to_string()).collect::<Vec<_>>())
+    };
+    for part in [
+        &["KEY_LEFTMETA"] as &[&str],
+        &["KEY_RIGHTMETA"],
+        &["KEY_LEFTMETA", "KEY_LEFTSHIFT"],
+        &["KEY_LEFTCTRL", "KEY_RIGHTALT", "KEY_LEFTMETA"],
+    ] {
+        assert!(is_kept_part(part), "{part:?}");
+    }
+    for whole in [
+        &[] as &[&str],
+        &["KEY_LEFTCTRL", "KEY_LEFTSHIFT"],
+        &["KEY_LEFTMETA", "KEY_F13"],
+        &["KEY_LEFTCTRL", "KEY_C"],
+    ] {
+        assert!(!is_kept_part(whole), "{whole:?}");
+    }
+}
+
+#[test]
+fn a_recording_knows_whether_the_windows_key_is_held() {
+    let mut recorder = Recorder::default();
+    recorder.press(key(Code::SuperLeft));
+    recorder.press(key(Code::F13));
+    assert!(recorder.holds_meta());
+    recorder.release(key(Code::SuperLeft));
+    assert!(!recorder.holds_meta());
 }

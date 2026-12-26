@@ -1,29 +1,35 @@
-//! The installed programs, from their `.desktop` files.
+//! The installed programs. `platform::applications` finds them.
 
-use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Instant;
 
-use odial::config::is_in;
-use odial::scheme::data_folders;
+use odial::config::fits;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Application {
     /// For people, in their language if the file has it.
     pub name: String,
     /// What its windows may report as their class. Depending on how the program was built, that
-    /// is `StartupWMClass` or the name of the file.
+    /// is `StartupWMClass` or the name of the file. After `=` it is the whole name, as in the
+    /// configuration, and otherwise perhaps only a part.
     pub classes: Vec<String>,
 }
 
+/// A class without the sign for a whole name.
+pub fn bare(class: &str) -> &str {
+    class.strip_prefix('=').unwrap_or(class)
+}
+
 impl Application {
-    /// The classes to save. odial looks for them inside of the class of a window, so "Blender"
-    /// is enough for "blender-5.1", and it also fits the next version.
+    /// The classes to save. odial looks for them inside of the class of a window, unless they are
+    /// whole names. So "Blender" is enough for "blender-5.1", and it also fits the next version.
     pub fn patterns(&self) -> Vec<String> {
         let mut patterns: Vec<String> = Vec::new();
         for class in &self.classes {
-            let covers =
-                |pattern: &str, class: &str| is_in(&pattern.to_lowercase(), &class.to_lowercase());
+            let covers = |pattern: &str, class: &str| {
+                let is_no_stricter = !pattern.starts_with('=') || class.starts_with('=');
+                is_no_stricter && fits(&pattern.to_lowercase(), &bare(class).to_lowercase(), "")
+            };
             if !patterns.iter().any(|pattern| covers(pattern, class)) {
                 patterns.retain(|pattern| !covers(class, pattern));
                 patterns.push(class.clone());
@@ -33,27 +39,8 @@ impl Application {
     }
 }
 
-/// The folders with `.desktop` files, the most important first.
-pub fn folders() -> Vec<PathBuf> {
-    data_folders().into_iter().map(|folder| folder.join("applications")).collect()
-}
-
-/// Sorted by name. `language` is like the variable `LANG`.
-pub fn find(folders: &[PathBuf], language: &str) -> Vec<Application> {
-    let mut seen = HashSet::new();
-    let mut applications = Vec::new();
-    for folder in folders {
-        for path in desktop_files(folder) {
-            let Ok(relative) = path.strip_prefix(folder) else { continue };
-            let id = relative.with_extension("").to_string_lossy().replace('/', "-");
-            // Also if it is hidden: that is how users hide an entry of the system.
-            if seen.insert(id.clone())
-                && let Ok(text) = fs::read_to_string(&path)
-            {
-                applications.extend(read(&text, id, language));
-            }
-        }
-    }
+/// One entry for all versions and packages of a program. Sorted by name.
+pub fn merged(mut applications: Vec<Application>) -> Vec<Application> {
     applications.sort_by_key(|application| application.name.to_lowercase());
     // The name of merged entries can show that another one belongs to them.
     loop {
@@ -67,7 +54,6 @@ pub fn find(folders: &[PathBuf], language: &str) -> Vec<Application> {
     applications
 }
 
-/// One entry for all versions and packages of a program.
 fn merge(applications: Vec<Application>) -> Vec<Application> {
     let mut merged: Vec<Application> = Vec::new();
     for application in applications {
@@ -112,63 +98,6 @@ fn common_name(one: &str, other: &str) -> Option<String> {
         .then(|| words.collect::<Vec<_>>().join(" "))
 }
 
-fn desktop_files(folder: &Path) -> Vec<PathBuf> {
-    /// Deeper than any real folder, and an end for links that go in circles.
-    const DEEPEST: usize = 4;
-
-    fn collect(folder: &Path, depth: usize, files: &mut Vec<PathBuf>) {
-        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-        for path in entries.map(|entry| entry.path()) {
-            if path.is_dir() {
-                if depth < DEEPEST {
-                    collect(&path, depth + 1, files);
-                }
-            } else if path.extension().is_some_and(|ending| ending == "desktop") && path.is_file() {
-                files.push(path);
-            }
-        }
-    }
-
-    let mut files = Vec::new();
-    collect(folder, 0, &mut files);
-    files
-}
-
-fn read(text: &str, id: String, language: &str) -> Option<Application> {
-    let mut lines = text.lines().map(str::trim).skip_while(|line| *line != "[Desktop Entry]");
-    lines.next()?;
-    let entries: Vec<_> = lines
-        .take_while(|line| !line.starts_with('['))
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.trim(), value.trim()))
-        .collect();
-    let get = |wanted: &str| {
-        let entry = entries.iter().find(|(key, value)| *key == wanted && !value.is_empty());
-        entry.map(|(_, value)| *value)
-    };
-    let is_true = |key| get(key) == Some("true");
-    if get("Type") != Some("Application") || is_true("NoDisplay") || is_true("Hidden") {
-        return None;
-    }
-    // `ru_RU.UTF-8` means `ru_RU` and, if there is none, `ru`.
-    let region = language.split(['.', '@']).next().unwrap_or_default();
-    let language = region.split('_').next().unwrap_or_default();
-    let name = get(&format!("Name[{region}]"))
-        .or_else(|| get(&format!("Name[{language}]")))
-        .or_else(|| get("Name"))?;
-    let mut classes = vec![id];
-    if let Some(class) = get("StartupWMClass") {
-        classes.retain(|id| !id.eq_ignore_ascii_case(class));
-        classes.insert(0, class.to_owned());
-    }
-    Some(Application { name: unescape(name), classes })
-}
-
-/// Only what can appear in a name.
-fn unescape(text: &str) -> String {
-    text.replace("\\s", " ").replace("\\\\", "\\")
-}
-
 /// The program that one of the patterns in the configuration stands for.
 pub fn recognise<'a>(
     applications: &'a [Application],
@@ -180,9 +109,24 @@ pub fn recognise<'a>(
             application.classes.iter().map(move |class| (class, application))
         });
         let matching = matching
-            .filter(|(class, _)| !pattern.is_empty() && is_in(&pattern, &class.to_lowercase()));
+            .filter(|(class, _)| fits(&pattern, &bare(class).to_lowercase(), ""))
+            .filter(|_| !pattern.is_empty());
         // The shortest is the closest, and an exact one is the shortest possible.
         let closest = matching.min_by_key(|(class, _)| class.chars().count());
         closest.map(|(_, application)| application)
     })
+}
+
+/// Waits for the programs until the deadline. If they take longer, it gives back the receiver, so
+/// that the window can open without them.
+pub fn in_time(
+    programs: Receiver<Vec<Application>>,
+    deadline: Instant,
+) -> Result<Vec<Application>, Receiver<Vec<Application>>> {
+    match programs.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(found) => Ok(found),
+        Err(RecvTimeoutError::Timeout) => Err(programs),
+        // Nobody looks for them any more.
+        Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
 }

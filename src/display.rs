@@ -4,31 +4,30 @@
 //! Every message describes the whole picture, so it does not matter if the display misses
 //! some or starts late, and only the newest state is worth sending.
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixDatagram;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::sync::mpsc;
-use tracing::debug;
+use tokio::time::{Instant, sleep_until};
+use tracing::{debug, trace};
 
 use crate::config::{Function, Profile};
 use crate::dial::Feedback;
+use crate::platform::link::ToDisplay;
+use crate::platform::output;
 
-/// More pictures than one in this time would not be seen.
-const PACE: Duration = Duration::from_millis(50);
+/// More pictures than one in this time would not be seen. Less than the 16 ms that many screens
+/// have for one, because Windows ends a pause up to 16 ms late.
+const PACE: Duration = Duration::from_millis(12);
 /// The longest message that the display reads.
 pub const MAX_MESSAGE: usize = 16 * 1024;
 /// Gives the desktop time to act on a step before the new value is read.
 const SETTLE_TIME: Duration = Duration::from_millis(50);
+/// A value that costs no program is shown at once instead, and read again for so long after the
+/// last change.
+const FOLLOW_TIME: Duration = Duration::from_millis(200);
 const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
@@ -44,11 +43,9 @@ pub enum Update {
     Feedback(Feedback),
 }
 
-/// Keeps the display at `socket` up to date until the sender is gone. It only counts if it
-/// belongs to `user`.
+/// Keeps the display up to date until the sender is gone.
 pub async fn feed(
-    socket: PathBuf,
-    user: u32,
+    mut display: ToDisplay,
     menu_slices: usize,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
@@ -66,19 +63,23 @@ pub async fn feed(
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
+        let mut changed = Instant::now();
         loop {
+            let start = Instant::now();
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
+                changed = start;
             }
-            let result = match connect(&socket, user) {
-                Ok(display) => display.send(&encode(screen.message().await)).map(drop),
+            let result = match display.reach() {
+                Ok(()) => display.send(&encode(screen.message().await)).map(|()| screen.is_quick()),
                 // Nobody is listening, which is fine.
                 Err(error) => {
-                    debug!("no on-screen dial at {}: {error}", socket.display());
-                    Ok(())
+                    debug!("no on-screen dial at {error}");
+                    Ok(false)
                 }
             };
-            tokio::time::sleep(PACE).await;
+            // Reading a value counts, too.
+            sleep_until(start + PACE).await;
             match result {
                 // The display is behind. Try again, with what is true by then.
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
@@ -86,21 +87,12 @@ pub async fn feed(
                     debug!("the display missed a message: {error}");
                     break;
                 }
-                Ok(()) => break,
+                // The value may have been read before the desktop has acted on the last step.
+                Ok(true) if start < changed + FOLLOW_TIME => {}
+                Ok(_) => break,
             }
         }
     }
-}
-
-/// Fails if no program of `user` is listening, even if one has left its socket behind.
-fn connect(socket: &Path, user: u32) -> io::Result<UnixDatagram> {
-    if fs::metadata(socket)?.uid() != user {
-        return Err(io::Error::other("it belongs to another user"));
-    }
-    let display = UnixDatagram::unbound()?;
-    display.set_nonblocking(true)?;
-    display.connect(socket)?;
-    Ok(display)
 }
 
 struct Screen {
@@ -150,6 +142,17 @@ impl Screen {
         }
     }
 
+    /// Whether it shows a value that can be read often.
+    fn is_quick(&self) -> bool {
+        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
+        let Some(profile) = self.profile.as_ref().filter(is_shown) else {
+            return false;
+        };
+        let function = self.active.and_then(|index| profile.menu(self.group).get(index));
+        let command = function.and_then(|function| function.value.as_ref());
+        !self.pressed && command.is_some_and(|command| output::is_quick(command))
+    }
+
     async fn message(&mut self) -> Value {
         let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
         let Some(profile) = self.profile.as_ref().filter(is_shown).cloned() else {
@@ -177,7 +180,9 @@ impl Screen {
                 (Some(command), None) => read_value(command).await,
                 (None, None) => None,
             };
-            self.value = Some(value.clone());
+            // One that is read quickly is followed for a moment instead.
+            let is_quick = function.value.as_deref().is_some_and(output::is_quick);
+            self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
             return json!({"enabled": true, "title": title, "value": value, "unit": unit});
         }
@@ -222,36 +227,21 @@ fn shorten(value: &mut Value, length: usize) {
 }
 
 async fn read_value(command: &str) -> Option<String> {
-    tokio::time::sleep(SETTLE_TIME).await;
-    let child = Command::new("sh")
-        .args(["-c", command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
-    let child = match child {
-        Ok(child) => child,
-        Err(error) => {
-            debug!("cannot start value command {command:?}: {error}");
+    if !output::is_quick(command) {
+        tokio::time::sleep(SETTLE_TIME).await;
+    }
+    let output = match output::read(command, VALUE_TIMEOUT).await {
+        Ok(output) if output.status.success() => output,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            debug!("value command {command:?} takes too long");
             return None;
         }
-    };
-    let group = child.id().and_then(|id| i32::try_from(id).ok()).map(Pid::from_raw);
-    let output = match tokio::time::timeout(VALUE_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(result) => {
+        result => {
             debug!("value command {command:?} failed: {result:?}");
             return None;
         }
-        Err(_) => {
-            debug!("value command {command:?} takes too long");
-            if let Some(group) = group {
-                let _ = killpg(group, Signal::SIGKILL);
-            }
-            return None;
-        }
     };
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let text = output::text(&output.stdout).trim().to_owned();
+    trace!("{command:?} says {text:?}");
     (!text.is_empty()).then_some(text)
 }

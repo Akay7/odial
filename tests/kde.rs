@@ -1,11 +1,14 @@
+#![cfg(target_os = "linux")]
+
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use odial::config::{Active, Config, Menu, Window};
-use odial::kde::{self, PointerHold};
-use odial::preview::{self, Current, Draft, Preview};
+use odial::linux::kde::{self, PointerHold};
+use odial::linux::link;
+use odial::preview::{Current, Draft, Preview};
 use odial::setup::Setup;
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -406,12 +409,12 @@ async fn the_window_learns_the_menu_and_sends_its_drafts() {
     desktop.report("odial settings", "0", kde::SETTINGS_WINDOW).await;
     let (a, b) = UnixStream::pair().unwrap();
     let odial = Builder::unix_stream(a).server(Guid::generate()).p2p();
-    let (odial, previews) = preview::serve(odial, setups(), desktop.windows.clone());
+    let (odial, previews) = link::serve(odial, setups(), desktop.windows.clone());
     let (drafts, receiver) = watch::channel(None);
     let opened = Arc::new(Mutex::new(None));
     let tell = opened.clone();
     let (recall, mut recalled) = tokio::sync::mpsc::unbounded_channel();
-    let window = preview::send(
+    let window = link::send(
         Builder::unix_stream(b).p2p(),
         move |menu| *tell.lock().unwrap() = Some(menu),
         move |menu| recall.send(menu).unwrap(),
@@ -502,7 +505,7 @@ async fn an_odial_that_does_not_tell_the_window_still_tells_the_menu() {
     let (_drafts, receiver) = watch::channel(None);
     let (opened, current) = tokio::sync::oneshot::channel();
     let tell = move |current| opened.send(current).unwrap();
-    tokio::spawn(preview::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
+    tokio::spawn(link::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
     let _server = server.await.unwrap();
     let current = tokio::time::timeout(Duration::from_secs(1), current).await.unwrap();
     assert_eq!(current, Ok(Current { menu: Menu::App(2), window: Window::default() }));
@@ -526,7 +529,7 @@ async fn an_odial_that_starts_later_gets_the_draft() {
     let (_drafts, receiver) = watch::channel(Some(draft));
     let (opened, menu) = tokio::sync::oneshot::channel();
     let tell = move |menu| opened.send(menu).unwrap();
-    tokio::spawn(preview::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
+    tokio::spawn(link::send(Builder::unix_stream(b).p2p(), tell, |_| {}, receiver));
     let server = server.await.unwrap();
     let waited = tokio::time::timeout(Duration::from_secs(1), menu).await;
     assert!(waited.expect("the window waits in vain").is_err());

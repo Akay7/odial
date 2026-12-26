@@ -1,25 +1,20 @@
 //! Keys as the window reports them, as the configuration names them, and as people read them.
 
-use evdev::KeyCode;
-use iced::keyboard::key::{Code, NativeCode, Physical};
+use iced::keyboard::key::{Code, Physical};
+use odial::config::Key;
+
+use crate::platform::{keys as platform, words};
 
 /// `None` if the key is unknown.
 pub fn name(key: Physical) -> Option<String> {
-    /// Keys have other numbers in the desktop's protocol than in the kernel.
-    const OFFSET: u32 = 8;
-
-    let code = match key {
+    let key = match key {
         Physical::Code(code) => kernel_key(code)?,
-        Physical::Unidentified(NativeCode::Xkb(number)) => {
-            KeyCode(number.checked_sub(OFFSET).filter(|number| *number > 0)?.try_into().ok()?)
-        }
-        Physical::Unidentified(_) => return None,
+        Physical::Unidentified(code) => platform::from_native(code)?,
     };
-    let name = format!("{code:?}");
-    name.starts_with("KEY_").then_some(name)
+    Some(key.name()).filter(|name| name.starts_with("KEY_")).map(Into::into)
 }
 
-fn kernel_key(code: Code) -> Option<KeyCode> {
+fn kernel_key(code: Code) -> Option<Key> {
     // Most have the same name apart from the style.
     let text = format!("{code:?}");
     let name = match code {
@@ -110,8 +105,8 @@ fn key_label(name: &str) -> String {
         "RIGHTSHIFT" => "Right Shift",
         "LEFTALT" => "Alt",
         "RIGHTALT" => "Right Alt",
-        "LEFTMETA" => "Meta",
-        "RIGHTMETA" => "Right Meta",
+        "LEFTMETA" => words::META_KEY,
+        "RIGHTMETA" => words::RIGHT_META_KEY,
         "PAGEUP" => "Page Up",
         "PAGEDOWN" => "Page Down",
         "VOLUMEUP" => "Volume up",
@@ -122,7 +117,7 @@ fn key_label(name: &str) -> String {
         "NEXTSONG" => "Next track",
         "PREVIOUSSONG" => "Previous track",
         "CAPSLOCK" => "Caps Lock",
-        "SYSRQ" => "Print",
+        "SYSRQ" => words::PRINT_KEY,
         "COMPOSE" => "Menu",
         "EQUAL" => "=",
         "MINUS" => "-",
@@ -151,6 +146,24 @@ fn key_label(name: &str) -> String {
     known.to_owned()
 }
 
+const META_KEYS: [&str; 2] = ["KEY_LEFTMETA", "KEY_RIGHTMETA"];
+const OTHER_MODIFIERS: [&str; 6] = [
+    "KEY_LEFTCTRL",
+    "KEY_RIGHTCTRL",
+    "KEY_LEFTSHIFT",
+    "KEY_RIGHTSHIFT",
+    "KEY_LEFTALT",
+    "KEY_RIGHTALT",
+];
+
+/// Whether these keys can be a part of a shortcut that the system carries out itself: modifiers
+/// with the Windows key. It does not show the others then. See `words::KEPT_SHORTCUT`.
+pub fn is_kept_part(names: &[String]) -> bool {
+    let is_meta = |name: &String| META_KEYS.contains(&name.as_str());
+    let is_modifier = |name: &String| is_meta(name) || OTHER_MODIFIERS.contains(&name.as_str());
+    names.iter().any(is_meta) && names.iter().all(is_modifier)
+}
+
 /// Collects the keys of a shortcut while they are held.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Recorder {
@@ -161,6 +174,17 @@ pub struct Recorder {
 impl Recorder {
     pub fn keys(&self) -> &[String] {
         &self.keys
+    }
+
+    /// Whether the Windows key is held now.
+    pub fn holds_meta(&self) -> bool {
+        self.held.iter().any(|name| META_KEYS.contains(&name.as_str()))
+    }
+
+    /// Whether this is the end of PrtScn without its beginning. More of it Windows does not show.
+    pub fn is_end_of_print(&self, key: Physical) -> bool {
+        const PRINT: &str = "KEY_SYSRQ";
+        name(key).is_some_and(|name| name == PRINT) && !self.keys.iter().any(|key| key == PRINT)
     }
 
     pub fn press(&mut self, key: Physical) {

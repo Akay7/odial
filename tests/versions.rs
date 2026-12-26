@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
-use evdev::KeyCode;
-use odial::config::{Action, Config, Display, Layout, Position, Size, Style, Window};
+use odial::config::{
+    Action, Config, Display, Key, Layout, Position, Settings, Size, Style, Window,
+};
 
 const FIRST: &str = include_str!("configs/0.1.0.toml");
 const GROUPS: &str = include_str!("configs/0.3.0.toml");
@@ -34,12 +35,17 @@ fn titles(config: &Config, class: &str) -> Vec<String> {
     config.profile_for(&window).functions.iter().map(|f| f.title.clone()).collect()
 }
 
+/// The report for `swipe = false`, which earlier versions had.
+fn swipe_is_gone(line: usize) -> Vec<String> {
+    let note = "`swipe` has no effect any more, because only the swipe switches the dial";
+    vec![format!("line {line}: {note}")]
+}
+
 /// What all files have in common.
 fn check_common(config: &Config) {
     let settings = &config.settings;
-    assert_eq!(settings.activation_time, Duration::from_millis(500));
     assert_eq!(settings.idle_timeout, Some(Duration::from_secs(60)));
-    assert_eq!((settings.threshold, settings.menu_slices, settings.swipe), (45.0, 6, false));
+    assert_eq!((settings.threshold, settings.menu_slices), (45.0, 6));
     let layout = Layout {
         icon_width: 200.0,
         icon_height: 210.0,
@@ -53,7 +59,7 @@ fn check_common(config: &Config) {
     let undo = &config.default.functions[0];
     assert_eq!((undo.title.as_str(), undo.threshold), ("Undo", Some(30.0)));
     assert_eq!(undo.icon.as_deref(), Some("/usr/share/icons/undo.svg"));
-    let keys = vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Y];
+    let keys = vec![Key::KEY_LEFTCTRL, Key::KEY_Y];
     assert_eq!(undo.clockwise, Some(Action::Keys(keys)));
     assert_eq!(undo.counterclockwise, Some(Action::Scroll(-2)));
     assert_eq!((undo.value.as_deref(), undo.unit.as_deref()), (Some("echo 7"), Some("%")));
@@ -81,11 +87,11 @@ fn files_of_earlier_versions_keep_their_meaning() {
     let groups = parse(GROUPS);
     check_common(&groups);
     check_groups(&groups);
-    for config in [&first, &groups] {
+    for (config, line) in [(&first, 8), (&groups, 9)] {
         let old = Display { position: Position::BottomRight, margin: 8, ..Default::default() };
         assert_eq!(config.display, old);
         assert!(config.apps[0].profile.show);
-        assert_eq!(config.ignored, [""; 0]);
+        assert_eq!(config.ignored, swipe_is_gone(line));
     }
 }
 
@@ -93,7 +99,13 @@ fn files_of_earlier_versions_keep_their_meaning() {
 fn the_defaults_of_earlier_versions_still_are_the_defaults() {
     for file in DEFAULTS {
         let (old, new) = (parse(file), parse(""));
-        assert_eq!((old.settings, old.display), (new.settings, new.display));
+        // The dial no longer switches off by itself, but a copied file goes on as it was.
+        assert_eq!(old.settings.idle_timeout, Some(Duration::from_secs(120)));
+        let settings = Settings { idle_timeout: new.settings.idle_timeout, ..old.settings };
+        assert_eq!(settings, new.settings);
+        // The file of 0.4.0 names its style, which is not the usual one on Windows.
+        let style = if file.contains("style = ") { Style::Classic } else { new.display.style };
+        assert_eq!(old.display, Display { style, ..new.display });
         assert_eq!(titles(&parse(file), "any"), ["Scroll", "Volume", "Brightness"]);
         assert_eq!(old.ignored, [""; 0]);
     }
@@ -114,12 +126,12 @@ fn check_styles(config: &Config) {
 #[test]
 fn every_setting_of_this_version_is_known() {
     // The first is the file of 0.4.0, which stays as it is.
-    for file in [STYLES, CURRENT] {
+    for (file, ignored) in [(STYLES, swipe_is_gone(9)), (CURRENT, vec![])] {
         let config = parse(file);
         check_common(&config);
         check_groups(&config);
         check_styles(&config);
-        assert_eq!(config.ignored, [""; 0]);
+        assert_eq!(config.ignored, ignored);
     }
 }
 
@@ -221,7 +233,7 @@ fn mistakes_beside_something_new_are_still_refused() {
     let app = "[[app]]\nmatch = [\"a\"]\n";
     for (text, name) in [
         ("[settings]\nidle_timeout = -1\n".to_string(), "idle_timeout"),
-        ("[settings]\nswipe = 3\nvibration = 1\n".into(), "swipe"),
+        ("[settings]\nmenu_slices = \"3\"\nvibration = 1\n".into(), "menu_slices"),
         ("[display]\nstyle = 3\n".into(), "style"),
         (format!("[[default.function]]\n{PRESS}clockwise = {{}}\nnew = 1\n"), "an action needs"),
         ("[[default.function]]\ntitle = \"Empty\"\n".into(), "Empty"),
@@ -238,8 +250,8 @@ fn mistakes_beside_something_new_are_still_refused() {
         assert!(!message.contains("wheel"), "{text}: {message}");
     }
     // As if there were nothing new: with the place in the file.
-    let message = rejection("vibration = 1\n[settings]\nswipe = 3\n");
-    assert!(message.contains("line 3") && message.contains("swipe = 3"), "{message}");
+    let message = rejection("vibration = 1\n[settings]\nthreshold = \"3\"\n");
+    assert!(message.contains("line 3") && message.contains("threshold = "), "{message}");
 }
 
 #[test]

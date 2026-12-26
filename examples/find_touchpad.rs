@@ -1,15 +1,28 @@
 //! Prints the touchpad odial would use. Reads only.
 
-use std::path::Path;
+#[cfg(target_os = "linux")]
+fn main() -> std::io::Result<()> {
+    linux::main()
+}
 
-use odial::touchpad::{SYS_CLASS_INPUT, TouchReader, find, open};
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    println!("This example is only for Linux.");
+}
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> std::io::Result<()> {
-    let touchpad = find(Path::new(SYS_CLASS_INPUT))?;
-    println!("{touchpad:#?}");
-    if let Some(touchpad) = touchpad {
-        println!("{:?}", TouchReader::new(open(&touchpad.event)?)?.far_corner());
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::Path;
+
+    use odial::linux::touchpad::{SYS_CLASS_INPUT, TouchReader, find, open};
+
+    #[tokio::main(flavor = "current_thread")]
+    pub async fn main() -> std::io::Result<()> {
+        let touchpad = find(Path::new(SYS_CLASS_INPUT))?;
+        println!("{touchpad:#?}");
+        if let Some(touchpad) = touchpad {
+            println!("{:?}", TouchReader::new(open(&touchpad.event)?)?.far_corner());
+        }
+        Ok(())
     }
-    Ok(())
 }

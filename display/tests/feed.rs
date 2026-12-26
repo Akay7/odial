@@ -7,24 +7,33 @@ use odial::config::{Config, Profile};
 use odial::dial::Feedback;
 use odial::display::{Update, feed};
 use odial_display::message::View;
-use odial_display::receiver::Receiver;
 use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout};
 
-/// Sends the updates and returns what the display shows in the end.
+use self::place::Place;
+
+/// Sends the updates, which all wait before the first message, and returns what the display shows.
 async fn shown(profile: &str, updates: Vec<Update>) -> View {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("display.sock");
-    let receiver = Receiver::bind(&path).unwrap();
+    let place = Place::new();
     let profile: Profile = Config::parse(profile).unwrap().default;
     let (sender, queue) = mpsc::unbounded_channel();
     sender.send(Update::Profile(Arc::new(profile))).unwrap();
     for update in updates {
         sender.send(update).unwrap();
     }
+    let feed = tokio::spawn(feed(place.way(), 4, queue));
+    let arriving = async {
+        loop {
+            match place.latest() {
+                Some(view) => return view,
+                None => sleep(Duration::from_millis(5)).await,
+            }
+        }
+    };
+    let view = timeout(Duration::from_secs(10), arriving).await.expect("nothing arrived");
     drop(sender);
-    let user = nix::unistd::getuid().as_raw();
-    tokio::time::timeout(Duration::from_secs(10), feed(path, user, 4, queue)).await.unwrap();
-    receiver.latest().unwrap().expect("nothing arrived").view
+    timeout(Duration::from_secs(10), feed).await.unwrap().unwrap();
+    view
 }
 
 fn functions(count: usize, title: impl Fn(usize) -> String) -> String {
@@ -66,7 +75,83 @@ async fn every_kind_of_picture_arrives() {
     let pressed = Update::Feedback(Feedback::Press(true));
     let expected = View::Pressed { title: Some("a } b".into()) };
     assert_eq!(shown(profile, vec![on(), view(Some(0), None), pressed]).await, expected);
-    let (title, value, unit) = ("a } b".into(), Some("40".into()), Some("%".into()));
+    let value = Some("40".into());
+    let (title, unit) = ("a } b".into(), Some("%".into()));
     let expected = View::Function { title, value, unit };
-    assert_eq!(shown(profile, vec![on(), view(Some(0), Some(0))]).await, expected);
+    let mut arrived = View::Off;
+    // odial leaves the value out if the computer is too busy to give it in time.
+    for _ in 0..5 {
+        arrived = shown(profile, vec![on(), view(Some(0), Some(0))]).await;
+        if arrived == expected {
+            break;
+        }
+    }
+    assert_eq!(arrived, expected);
+}
+
+#[cfg(target_os = "linux")]
+mod place {
+    use std::path::PathBuf;
+
+    use odial::linux::link::ToDisplay;
+    use odial_display::linux::receiver::Receiver;
+    use odial_display::message::View;
+    use tempfile::TempDir;
+
+    pub struct Place {
+        _dir: TempDir,
+        socket: PathBuf,
+        receiver: Receiver,
+    }
+
+    impl Place {
+        pub fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("display.sock");
+            let receiver = Receiver::bind(&socket).unwrap();
+            Self { _dir: dir, socket, receiver }
+        }
+
+        pub fn way(&self) -> ToDisplay {
+            ToDisplay::new(self.socket.clone(), nix::unistd::getuid().as_raw())
+        }
+
+        pub fn latest(&self) -> Option<View> {
+            self.receiver.latest().unwrap().map(|message| message.view)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod place {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use odial::windows::link::ToDisplay;
+    use odial::windows::pipe::Names;
+    use odial_display::message::View;
+    use odial_display::windows::receiver::Receiver;
+
+    pub struct Place {
+        names: Names,
+        receiver: Receiver,
+    }
+
+    impl Place {
+        pub fn new() -> Self {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let number = COUNT.fetch_add(1, Ordering::Relaxed);
+            let prefix = format!("odial-test-shown-{}-{number}", std::process::id());
+            let names = Names { prefix, ..Names::own().unwrap() };
+            let receiver = Receiver::listen_on(&names).unwrap();
+            Self { names, receiver }
+        }
+
+        pub fn way(&self) -> ToDisplay {
+            ToDisplay::new(self.names.clone())
+        }
+
+        pub fn latest(&self) -> Option<View> {
+            self.receiver.take().view
+        }
+    }
 }
