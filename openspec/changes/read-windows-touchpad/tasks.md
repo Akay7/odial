@@ -47,7 +47,7 @@ Before starting, read the table "Tried on the PX13" in the design of `prepare-fo
 - [x] 5.2 Write failing tests for `odial --value`: an unknown name, and either a number from 0 to 100 or status 1 with a reason, also with a mistake in the configuration; then add it with Core Audio and WMI, until they pass
 - [x] 5.5 On Linux: `odial --help` is unchanged, and `tests/value.rs` passes
 - [ ] 5.3 On the laptop: both values equal those of Windows at 0, 45 and 100. Many quick steps of the brightness end at the right value, and `odial --value brightness` says the same right after
-- [x] 5.4 Write failing tests that both default files are valid on both systems and have the same titles, order, actions, thresholds, units and settings; then add `config/default-windows.toml` with comments for Windows, until they pass
+- [x] 5.4 Write failing tests that both default files are valid on both systems and have the same titles, order, actions, units and settings, and the same thresholds without a value; then add `config/default-windows.toml` with comments for Windows, until they pass
 
 ## 6. All together
 

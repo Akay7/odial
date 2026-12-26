@@ -26,11 +26,11 @@ On Windows, the system SHALL press the same keys and mouse buttons for the same 
 - **THEN** the window under the pointer scrolls by two wheel steps
 
 ### Requirement: Brightness on Windows
-Windows has no keys for the brightness that a program could press. For `KEY_BRIGHTNESSUP` and `KEY_BRIGHTNESSDOWN` the system SHALL therefore change the brightness of the built-in screen itself, by 5 percentage points and within 0 to 100. It SHALL NOT press the other keys of such a shortcut.
+Windows has no keys for the brightness that a program could press. For `KEY_BRIGHTNESSUP` and `KEY_BRIGHTNESSDOWN` the system SHALL therefore change the brightness of the built-in screen itself, by 2 percentage points and within 0 to 100. It SHALL NOT press the other keys of such a shortcut.
 
 #### Scenario: Brighter
 - **WHEN** the brightness is 50 % and a function sends `KEY_BRIGHTNESSUP`
-- **THEN** it is 55 %
+- **THEN** it is 52 %
 
 #### Scenario: With another key
 - **WHEN** a function sends `KEY_LEFTMETA` and `KEY_BRIGHTNESSUP`

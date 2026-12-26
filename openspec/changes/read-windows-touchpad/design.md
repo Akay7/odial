@@ -138,13 +138,15 @@ The brightness uses WMI (`root\WMI`): `WmiMonitorBrightness` for reading and `Wm
 
 `odial --value volume|brightness` exists only on Windows, and not together with other options. It prints a whole number and ends with status 0, or explains on the error output and ends with status 1. It runs before any device or configuration is opened. The volume comes from Core Audio: `GetDefaultAudioEndpoint` and `GetMasterVolumeLevelScalar`. As on Linux, it does not say whether the sound is muted.
 
-By the times in the table, a value takes about 150 ms, of 500 that are allowed.
+A step is 2 percentage points, as Windows has it for the volume. The first trial had 5, which jumped.
+
+By the times in the table, a value takes about 150 ms, of 500 that are allowed. That was too slow in the first trial: the number was 0.3 seconds behind the finger. So odial answers these two commands itself; see `show-values-at-once`.
 
 Alternative for the brightness: the device `\\.\LCD`. It is simpler, but was not tried and is older than what Windows itself uses.
 
 ### 8. Default configuration
 
-`config::DEFAULT_CONFIG` is `config/default-windows.toml` on Windows, so the settings window uses it too. It differs from `default.toml` only in the value commands, the examples and the comments. It has no `icon` yet and keeps `style = "classic"`; `show-dial-on-windows` changes both. A test on both systems compares titles, order, actions, thresholds, units and settings. Existing files from Linux work: their value commands just give no value.
+`config::DEFAULT_CONFIG` is `config/default-windows.toml` on Windows, so the settings window uses it too. It differs from `default.toml` only in the value commands, the examples, the comments, and the thresholds of Volume and Brightness: 10 degrees, because a step is so small. One turn is 72 %. It has no `icon` yet and keeps `style = "classic"`; `show-dial-on-windows` changes both. A test on both systems compares titles, order, actions, units, settings, and the thresholds of functions without a value. Existing files from Linux work: their value commands just give no value.
 
 ### 9. Rights
 

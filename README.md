@@ -104,8 +104,8 @@ Your other programs can still start odial or change your odial configuration, as
 
 ## Use
 
-1. Swipe from the icon in the top right corner a little towards the centre of the touchpad, or hold a finger on the icon for a second. The dial on the touchpad lights up.
-2. Press the centre or touch the ring. The dial appears on the screen. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
+1. Swipe from the icon in the top right corner a little towards the centre of the touchpad. The dial on the touchpad lights up, and the dial appears on the screen.
+2. Slide along the ring to pick a function: Scroll, Volume or Brightness. Start with your finger inside the dial: touches that start outside move the pointer as usual.
 3. Press the centre to open the highlighted function, then turn. A function that has only a `press` action, such as starting a program, runs instead, and nothing is highlighted any more.
 4. With a function open, press the centre to go back to the menu. With nothing highlighted there, one more press closes the dial on the screen. The light stays on, and the centre or the ring opens the dial again.
 
@@ -115,7 +115,7 @@ A function can also be a group, such as "Programs" with several programs to star
 
 The dial also leaves the screen when you have not touched it for five seconds. Touch the ring or press the centre to bring it back. A function that was open still is, unless you have changed to an app with another menu. To change the time, or to let the dial stay, open [the settings](#configure) and choose **Dial on the screen**. While the settings window is open, the dial stays.
 
-Do step 1 again to switch the dial off. It also switches off after two minutes without a touch.
+Do step 1 again to switch the dial off. To let it also switch off by itself when you do not touch the touchpad for a while, set `idle_timeout` in the [configuration file](#configure).
 
 ## Configure
 
@@ -295,7 +295,7 @@ Leave the service `AsusDialPadService` on. It belongs to the driver of the touch
 
 What is written above about [using](#use) and [configuring](#configure) odial also applies here, except for this:
 
-- **Switching the dial on and off:** only the swipe from the corner icon does it. The driver of ASUS has a dial of its own, which that swipe switches together with the light, and odial goes along with it: its dial is on while the light is. Holding a finger on the icon does nothing, and the dial does not go off by itself when it is not used. So the settings `activation_time`, `swipe` and `idle_timeout` have no effect. If the touchpad has another driver, odial switches the dial and the light itself, as on Linux.
+- **Switching the dial on and off:** the driver of ASUS has a dial of its own, which the swipe from the corner icon switches together with the light, and odial goes along with it: its dial is on while the light is. So the dial never goes off by itself, and the setting `idle_timeout` has no effect. If the touchpad has another driver, odial switches the dial and the light itself, as on Linux.
 - **Settings:** a click on the dial on the screen or **Dial settings** in the Start menu opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The style with the colours of the desktop is called "Windows colours".
 - **The file** is `%APPDATA%\odial\config.toml`. The first **Save** creates it, and `default.toml` in `C:\Program Files\odial` explains every setting. After changing it yourself, check and apply it:
 

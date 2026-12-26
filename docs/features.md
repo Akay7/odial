@@ -8,7 +8,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 |---|---|---|---|
 | 1 | Configuration | One TOML file for settings, touchpad layout and per-app functions, with built-in defaults | done |
 | 2 | Touch input | Reliable single-finger tracking; two-finger scrolling never triggers the dial | done |
-| 3 | Dial gestures | Corner hold turns the dial on and off, ring rotation, function menu, centre press, switch-off when idle | done |
+| 3 | Dial gestures | Corner hold turns the dial on and off (until 37), ring rotation, function menu, centre press, switch-off when idle | done |
 | 4 | Hardware | Finds the touchpad, switches the DialPad light, sends keys and scrolling | done |
 | 5 | KDE integration | Functions follow the active window; the pointer stays still while the dial is used | done |
 | 6 | Daemon | The `odial` command that ties it together, and the feed for the on-screen dial | done |
@@ -35,6 +35,8 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 27 | Showing what is not saved | The settings window marks the menus and functions that are not saved, and names them beside Save | done |
 | 28 | Adding several apps | The search for apps stays open and as it was, marks the apps that were added, and can be limited to those with a ready-made menu | done |
 | 29 | Asking like KDE | Closing with unsaved changes opens a dialog with Save, Discard and Cancel, and buttons have the colours of KDE | done |
+| 37 | Switching by the swipe alone (`switch-by-swipe`) | Only the swipe switches the dial, on both systems, and it brings the dial to the screen at once. Holding the icon and the switch-off after two minutes are gone; `idle_timeout` can bring the latter back | in progress |
+| 38 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | in progress |
 
 ## Windows 11 on the ProArt PX13
 
