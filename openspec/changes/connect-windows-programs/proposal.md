@@ -33,4 +33,4 @@ Nothing changes on Linux. The Python driver only supports Linux.
 
 ## Impact
 
-`display`, `log` and `main` in `odial`, new modules for Windows in `odial` and `odial-display`, a build script and a manifest for all three programs, `tokio` and `windows` as dependencies for Windows, AGENTS.md. No new dependency on Linux.
+`log` and `main` in `odial`, the rules for starting again, new modules for Windows in `odial` and `odial-display`, a build script and a manifest for all three programs, `tokio` and `windows` as dependencies for Windows, AGENTS.md. No new dependency on Linux.

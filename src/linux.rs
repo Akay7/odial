@@ -1,6 +1,7 @@
 //! What odial needs from Linux and KDE Plasma. `windows` offers the same names to `main` and to
 //! the shared modules.
 
+pub mod commands;
 pub mod desktop;
 pub mod devices;
 pub mod files;

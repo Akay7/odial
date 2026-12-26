@@ -22,6 +22,9 @@ nix = { version = "0.32", features = ["fs", "user"] }
 signal-hook-registry = "1.4"
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }

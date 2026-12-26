@@ -3,5 +3,8 @@
 
 pub(crate) mod fonts;
 mod overlay;
+pub mod receiver;
 
-pub use overlay::{OwnArguments, Requests, is_for_the_user, run};
+pub use overlay::{OwnArguments, is_for_the_user, run};
+/// Here they come together with the pictures.
+pub use receiver::Receiver as Requests;

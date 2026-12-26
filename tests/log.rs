@@ -109,4 +109,9 @@ async fn touches_can_be_kept_out_of_the_log() {
         assert!(hidden.contains("HoldPointer(true)"), "{hidden}");
         assert!(!hidden.contains("Point {"), "{hidden}");
     }
+    // What everybody gets who has not asked for more.
+    let usual = log_of_a_touch(&log::filter().to_string(), false).await;
+    assert!(usual.contains("at the screen") && !usual.contains("Point {"), "{usual}");
+    // Windows has files for it, not only a terminal.
+    assert!(cfg!(target_os = "linux") || !usual.contains('\x1b'), "{usual}");
 }

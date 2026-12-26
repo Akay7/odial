@@ -20,7 +20,11 @@ where
     W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
 {
     let most = if hide_touches { LevelFilter::DEBUG } else { LevelFilter::TRACE };
-    tracing_subscriber::fmt()
+    let format = tracing_subscriber::fmt();
+    // There, the log also goes into files.
+    #[cfg(target_os = "windows")]
+    let format = format.with_ansi(false);
+    format
         .with_env_filter(filter)
         .with_writer(writer)
         // Reporting that the writer is closed would panic, and skip the cleanup.

@@ -45,6 +45,8 @@ cargo clippy --workspace --all-targets --target x86_64-unknown-linux-gnu -- -D w
 
 The other way round, `--target x86_64-pc-windows-msvc` should do the same on Linux, but was not tried. GitHub runs the checks on both.
 
+A test that starts one of the programs on Windows must not reach an odial that is in use. It sets `ODIAL_PIPES`, which takes the place of `odial` at the beginning of the names of all pipes, and `APPDATA`, `LOCALAPPDATA`, `TMP` and `TEMP` to a folder of its own. Programs pass these on to those that they start. Every program gets a time limit, and ends with its test, also if that fails.
+
 ### System tests
 
 ```sh
@@ -67,6 +69,8 @@ What is the same everywhere is directly in `src`, `display/src` and `settings/sr
 - Tests for one system start with `#![cfg(target_os = "...")]`, or have it at the single test.
 - Windows starts with stand-ins that do nothing. They have the comment `STAND-IN` with the change that replaces them. Remove the comment with the stand-in: none may be left in a release for Windows.
 - `windows::messages` runs a thread with a window that nobody sees, for everything that Windows tells by messages. Use it instead of another message loop.
+- On Windows, the programs stay console programs, so that a shell waits for them and gets their status. `dist/windows.manifest`, which the `build.rs` of each crate puts into them, keeps them from opening a terminal. Do not use `windows_subsystem`.
+- Nobody sees what a program on Windows prints without a terminal. So whatever goes wrong while it runs has to go through `tracing` or `log::problem`. Each program has a file in `%LOCALAPPDATA%\odial`: `odial.log`, `odial-session.log`, `odial-display.log` and `odial-settings.log`, and the older messages in `….old.log`.
 - Files have LF at the end of lines on both systems, see `.gitattributes`.
 
 ## Releases

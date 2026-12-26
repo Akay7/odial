@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for the reasons. The boundary comes from `prepare-for-windows`, design decision 2. This change fills `link` and `files` for Windows, and adds `log`, which the table there does not name. Where names in the code of stage 1 differ from those below, the code counts.
+See proposal.md for the reasons. The boundary comes from `prepare-for-windows`, design decision 2. This change fills `link` and `log` for Windows, and adds `commands`, which is empty on Linux.
 
 How it works on Linux, and what has to take its place:
 
@@ -26,6 +26,8 @@ Until `read-windows-touchpad` is merged, `odial` on Windows ends with "no ASUS t
 | Connecting while no instance is free | Error 231, busy. Without a server: error 2. If the pipe does not allow us: error 5 |
 | Security descriptor `O:<me>D:P(A;;GA;;;<me>)` | Accepted. The client can read the owner with `GetSecurityInfo`. Another account as owner is refused (error 1307) |
 | Data written just before the client closes | Still arrives |
+| Dropping a pipe of `tokio` while a write waits for the other end | It stays open until the other end reads or ends. `disconnect` ends it at once |
+| `try_write` right after connecting | `WouldBlock`, until the runtime has looked once |
 | Console program with `consoleAllocationPolicy` `detached` in its manifest, started by a program without a console | No console, no window, no handles for output |
 | The same started in a terminal | Prints there, and the shell gets its status |
 
@@ -39,7 +41,7 @@ Until `read-windows-touchpad` is merged, `odial` on Windows ends with "no ASUS t
 
 ### 1. One kind of pipe
 
-`odial::windows::pipe` has what all ends share. `tokio` needs the feature `io-util` for Windows in addition; `odial-display` gets `tokio` as a dependency for Windows. The functions of Windows named below are in the features `Win32_Security_Authorization`, `Win32_System_Pipes`, `Win32_System_RemoteDesktop`, `Win32_System_Threading` and `Win32_UI_WindowsAndMessaging` of the crate `windows`.
+`odial::windows::pipe` has what all ends share. `tokio` needs the feature `io-util` for Windows in addition; `odial-display` gets `tokio` as a dependency for Windows. The functions of Windows named below are in the features `Win32_Security`, `Win32_Security_Authorization`, `Win32_System_Pipes`, `Win32_System_RemoteDesktop`, `Win32_System_Threading` and `Win32_UI_WindowsAndMessaging` of the crate `windows`.
 
 **Names.** `Names { prefix, session, user }` gives `\\.\pipe\odial-<session>-<SID>`, and `odial-display-…` and `odial-session-…` for `Program::{Odial, Display, Session}`. The session comes from `ProcessIdToSessionId`, the user from the process token (`TokenUser`, `ConvertSidToStringSidW`). All pipes of a computer share one name space, so both have to be in the name.
 
@@ -51,19 +53,21 @@ The variable `ODIAL_PIPES` replaces the prefix `odial`. With it, tests start the
 - The handle is not inheritable. An application started from the dial would otherwise keep the name after odial has ended.
 - Error 5 becomes `io::ErrorKind::AddrInUse`, as from a Unix socket. The programs then end with status 2 and say that they are already running or that somebody else has taken their name.
 
-`Listener::next` creates the next instance before it returns a connected one, so that clients always find one.
+`Listener::next` creates the next instance before it returns a connected one, so that clients always find one. `Listener::serve` runs a function for each connection, all at the same time, and gives each a number.
 
-**Connecting.** `pipe::connect` uses `ClientOptions`, whose default only lets the server identify the client, not act for it. Before anything is sent, it reads the owner of the handle (`GetSecurityInfo`, `SE_KERNEL_OBJECT`, `OWNER_SECURITY_INFORMATION`) and compares it with `Names::user`. Another owner, error 5 and error 2 all mean that nobody is there. After "busy" it tries again every 20 ms, for two seconds.
+**Connecting.** `pipe::connect` uses `ClientOptions`, whose default only lets the server identify the client, not act for it. Before anything is sent, it reads the owner of the handle (`GetSecurityInfo`, `SE_KERNEL_OBJECT`, `OWNER_SECURITY_INFORMATION`) and compares it with `Names::user`. Another owner, error 5 and error 2 all mean that nobody is there. After "busy" it tries again every 20 ms, for two seconds. `try_connect` is the same without waiting.
 
 The server needs no check: the descriptor lets nobody else in.
 
 **Lines.** Every message is one JSON value in UTF-8 on a line of its own, ended by `\n`. `serde_json` writes line breaks in texts as `\n`, so they cannot split a message. `Lines` collects bytes until a line is complete. It keeps them if waiting for it is cancelled, which `read_line` of `tokio` does not. A line may have 1 MiB to odial and `MAX_MESSAGE` (16 KiB) to the display, not counting its end. After a longer one the connection is closed, and the log says so without the content.
 
+`Connection` reads and writes such lines, and gives each message two seconds to be taken. After an error the server calls `Connection::give_up`, which disconnects: just dropping a pipe would keep the connection while the other end does not read.
+
 Alternatives: message pipes keep messages apart, but then the length needs a second rule for messages that come in parts. D-Bus would have to be installed. TCP is open to other accounts.
 
 ### 2. Messages
 
-`odial::windows::messages` has them as the enums `Request` and `Answer`, with `serde(tag = "type", rename_all = "kebab-case")`. A menu is its number among the `[[app]]` of the configuration, or `null` for all other applications, so that no special number is needed as on D-Bus.
+`odial::windows::requests` has them as the enums `Request` and `Answer`, with `serde(tag = "type", rename_all = "kebab-case")`. `messages` is the name of the messages of Windows, see `prepare-for-windows`. `Client` is the end of whoever asks: `ask` sends a request and waits for its answer. A menu is its number among the `[[app]]` of the configuration, or `null` for all other applications, so that no special number is needed as on D-Bus.
 
 To odial:
 
@@ -94,31 +98,39 @@ To `odial --session`: `{"type":"start"}` and `{"type":"stop"}`, both with `done`
 In `odial::windows::link`, with the same meaning as on Linux:
 
 ```rust
-pub fn connect(names: &Names, setups: watch::Receiver<Arc<Setup>>, windows: watch::Receiver<Active>) -> io::Result<Link>;
-pub struct Link { pub controls: UnboundedReceiver<Control>, pub previews: watch::Receiver<Option<Preview>>, /* … */ }
-impl Link { pub async fn close(self); }
+impl Link {
+    // The same as on Linux, for `main`
+    pub fn open() -> anyhow::Result<Self>; // `UserError::NameTaken`: already running
+    pub fn previews(&mut self, desktop: &Desktop, setups: watch::Receiver<Arc<Setup>>) -> anyhow::Result<watch::Receiver<Option<Preview>>>;
+    pub async fn next(&mut self) -> Control;
+    pub async fn close(self);
+    // What `open` and `previews` are made of, for tests: without the end of the session, and without a desktop
+    pub fn listen(names: &Names) -> io::Result<Self>;
+    pub fn serve(&mut self, setups: watch::Receiver<Arc<Setup>>, windows: watch::Receiver<Active>) -> watch::Receiver<Option<Preview>>;
+}
 
 // For the settings window
-pub async fn send(names: &Names, opened: impl FnOnce(Menu), recalled: impl Fn(Menu), drafts: watch::Receiver<Option<Draft>>) -> io::Result<()>;
+pub async fn send(names: &Names, opened: impl FnOnce(Menu), recalled: impl Fn(Menu), drafts: watch::Receiver<Option<Draft>>);
 pub async fn is_active(names: &Names) -> io::Result<bool>;
 pub async fn recall(names: &Names) -> io::Result<()>;
 // Tells who was reached
 pub async fn reload(names: &Names) -> io::Result<Reached>; // { odial: bool, display: bool }
 ```
 
+- `open` takes the name before the touchpad is started. Requests that come before `previews` wait for it, so that `--reload` and `--stop` right after the start are not lost.
 - Each connection has a task of its own on odial's one thread. The rules of the preview stay in `preview`; this only calls them.
-- `send` tries again every 500 ms while odial does not run, because no message says that it has started. After each new connection it sends `open` and the latest draft. If the first try fails, it drops `opened`, so that the window does not wait.
+- `send` only returns when the sender of the drafts is gone, so it has no error to tell. It tries again every 500 ms while odial does not run, because no message says that it has started. After each new connection it sends `open` and the latest draft. If the first try fails, it drops `opened`, so that the window does not wait.
 - Every answer has two seconds, as `CALL_TIMEOUT` today. A window that does not take what odial sends for two seconds loses its connection.
-- `link::reload` is for saving in the window, too. If it did not reach odial, the window calls `supervisor::launch`, see decision 7.
+- `link::reload` is for saving in the window, too. It is no error if a program does not run, but it is one if it runs and does not answer. If it did not reach odial, the window calls `supervisor::launch`, see decision 7.
 
 ### 4. The way to the display
 
-`display::feed` keeps its state, its pace and its texts, and gets the way to the display instead of `socket` and `user`. Both systems offer it as a type with `reach`, which fails if nobody listens, and `send`, which says `WouldBlock` if the display is behind. For Linux that is today's `connect` and `send`.
+`display::feed` has its state, its pace and its texts, and gets the way to the display as `ToDisplay`. Both systems offer it with `reach`, which fails if nobody listens, and `send`, which says `WouldBlock` if the display is behind. `prepare-for-windows` has separated this already, so `display` does not change here.
 
-On Windows it keeps its connection:
+On Windows, `ToDisplay` keeps its connection:
 
-- `reach` first looks whether the connection has ended: `try_read` then returns 0 or an error instead of `WouldBlock`. After that it connects anew. So no value command runs without a display. "Busy" counts as `WouldBlock`.
-- `send` uses `try_write`. `mio` reports success as soon as a write has begun, and `WouldBlock` as long as an earlier one is not finished, which is what `feed` needs. A failure only shows at the next write. `feed` then connects once more and sends the picture again.
+- `reach` first looks whether the connection has ended: `try_read` then returns 0 or an error instead of `WouldBlock`. After that it connects anew. So no value command runs without a display. If the display is busy, `reach` succeeds without a connection, and `send` says `WouldBlock`.
+- `send` uses `try_write`. `mio` reports success as soon as a write has begun, and `WouldBlock` as long as an earlier one is not finished, which is what `feed` needs. A failure only shows at the next write. That one gives up the connection and says `WouldBlock`, so that `feed` tries the picture again shortly after, with a new connection. The first picture after connecting takes the same way, and arrives about 50 ms later.
 - The buffer of 64 KiB takes several pictures. Data that is in it arrives even if odial has ended.
 
 ### 5. The display's end
@@ -126,19 +138,23 @@ On Windows it keeps its connection:
 The window of stage 5 has a loop of its own for messages of Windows. So `odial_display::windows::receiver` listens on a thread with a small `tokio` runtime:
 
 ```rust
-pub fn listen(names: &Names, wake: impl Fn() + Send + 'static) -> io::Result<Receiver>; // AddrInUse: already running
-impl Receiver { pub fn take(&self) -> io::Result<Arrived>; } // { view: Option<View>, reload: bool, stop: bool }
+impl Receiver {
+    pub fn listen() -> io::Result<Self>; // AddrInUse: already running
+    pub fn listen_on(names: &Names) -> io::Result<Self>;
+    pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static);
+    pub fn take(&self) -> Arrived; // { view: Option<View>, reload: bool, stop: bool }
+}
 ```
 
-- Of several pictures only the last is kept. `wake` is called after something has arrived; stage 5 posts a message to its window there. Dropping the `Receiver` ends the thread and frees the name.
+- Of several pictures only the last is kept. `wake` is called on the other thread after something has arrived, and at once if something has arrived before; stage 5 posts a message to its window there. Dropping the `Receiver` ends the thread and frees the name.
 - When the connection that the last picture came from ends, the view is `Off`. Otherwise the dial would stay on the screen after odial has crashed.
-- `reload::display` is used as it is. `Requests` stays in `linux`.
+- `reload::display` is used as it is. On Windows, the `Requests` that `main` uses are the `Receiver`, because everything comes over the one pipe.
 
 Until stage 5, `main` on Windows reads the configuration, listens, reloads and stops, and logs that it draws nothing yet.
 
 ### 6. `odial --reload` and `odial --stop`
 
-Both, and `--session`, only exist on Windows and exclude all other options (`exclusive` in `clap`).
+Both, and `--session`, only exist on Windows and exclude all other options (`exclusive` in `clap`). They are in `odial::windows::commands`. `linux::commands` has the same type without options, so that `main` is the same on both.
 
 `--reload` asks odial and the display. It ends with status 0 if odial was reached. A missing display is only mentioned.
 
@@ -152,9 +168,9 @@ An open settings window is not closed. The installer has to do that.
 
 ### 7. `odial --session`
 
-`odial::windows::supervisor` runs `odial.exe` and `odial-display.exe` from its own folder, with `DETACHED_PROCESS` and without input and output. It has no job object, so applications from the dial go on. `launch(program)` starts `odial --session` in the same way, for the settings window.
+`odial::windows::supervisor` runs `odial.exe` and `odial-display.exe` from its own folder, with `DETACHED_PROCESS` and without input and output. It has no job object, so applications from the dial go on. `launch(odial)` starts `odial --session` in the same way and does not wait for it, for the settings window. It gets the path of `odial.exe`, which `beside("odial")` finds for a program in the same folder.
 
-**One per user** by the pipe `odial-session`, which is also how a second start reaches the first. It sends `start`, and the first starts what had ended for good. If the first is just ending, the second takes its place; it tries that for two seconds.
+**One per user** by the pipe `odial-session`, which is also how a second start reaches the first. It sends `start`, and the first starts what had ended for good. If the first is just ending, it refuses, and the second takes its place; it tries that for two seconds.
 
 **Rules** in `restart`, pure and for both systems, so that its tests run everywhere:
 
@@ -164,20 +180,20 @@ An open settings window is not closed. The installer has to do that.
 
 A test compares the numbers with those in `dist/*.service`.
 
-**Stopping.** On `stop`, Ctrl+C or a closed terminal it sends `stop` to both programs, repeats that while a program has no pipe yet, and ends by force what is left after five seconds. When both programs have ended for good, it ends, too.
+**Stopping.** On `stop`, Ctrl+C, a closed terminal or the end of the session of Windows it sends `stop` to both programs, repeats that while a program has no pipe yet, and ends by force what is left after five seconds. It compares the number of the process at the other end first, so that it only stops programs that it has started. When both programs have ended for good, it ends, too, with status 1 if one of them has failed.
 
 If somebody ends only the session by force, both programs go on. A new session then finds their names taken, gets status 2 from its own, and leaves them alone, but does not watch them. That is accepted: it needs the Task Manager, and `odial --stop` still reaches them.
 
 ### 8. Signing out and closing the terminal
 
-Windows tells windows that the session ends. It does not tell console programs that load `user32.dll`, and it does not tell message-only windows. So `odial::windows::sign_out` has a thread with an ordinary top-level window that is never shown.
+Windows tells windows that the session ends. It does not tell console programs that load `user32.dll`, and it does not tell message-only windows. So `odial::windows::ending` has a `MessageThread` with an ordinary top-level window that is never shown (`Kind::TopLevel`). `Ending::next` waits for the end, and Windows has to wait until `Ending` is dropped.
 
 - `WM_QUERYENDSESSION`: returns `TRUE` and does nothing else, because another program can still keep the user signed in.
-- `WM_ENDSESSION` with `TRUE`: sends `Control::Stop` and does not return before `Link::close` was called, or three seconds have passed. Windows may end the process as soon as it returns, and does so after five seconds in any case. With `FALSE` nothing happens.
+- `WM_ENDSESSION` with `TRUE`: `Link::next` gives `Control::Stop`. The message is not answered before `Link::close` was called, or three seconds have passed. Windows may end the process as soon as it returns, and does so after five seconds in any case. With `FALSE` nothing happens.
 
 The installer's "Restart Manager" uses the same messages, which is fine.
 
-`--session` uses the same window, but only to start nothing any more and to end. odial gets the message itself.
+`--session` uses the same, to start nothing any more and to stop its programs. odial and the session may both get the message first; a second `stop` does no harm. If Windows ends the session before the display, that ends with the session of Windows anyway.
 
 `ctrl_c`, `ctrl_break` and `ctrl_close` from `tokio::signal::windows` also become `Control::Stop`. For `ctrl_close`, `tokio` 1.54 keeps the process alive until it ends by itself or Windows ends it.
 
@@ -199,12 +215,12 @@ Every running program has its own file in `files`' folder for state, `%LOCALAPPD
 
 `odial::windows::log::LogFile` is an `io::Write` that appends each message with one write:
 
-- Before it writes, it looks at the length of the open file. If the message does not fit, it opens the path again, because another instance may have changed files already, and only then renames the file to the older one. If renaming fails, it empties the file. So the limit always holds, apart from two instances writing at the same moment.
+- It opens the file for every message and looks at its length, because another instance may have changed files meanwhile. This takes 0.3 ms on the laptop, and there are few messages. If the message does not fit, it renames the file to the older one. If renaming fails, it empties the file. So the limit always holds, apart from two instances writing at the same moment.
 - A message that is longer than a file is cut.
 
 `log::start(program, hide_touches)` sets up `log::subscriber` with that file and stderr, so that a terminal shows the same. Colours are off on Windows. A panic is logged as well. `--check`, `--reload`, `--stop` and `--help` only print.
 
-The final errors and the messages of the display and the settings window go to stderr with `eprintln!` today, without `tracing`. They change to `log::problem(program, text)`, which on Linux prints exactly the same line, and on Windows logs it with the time.
+The final errors and the messages of the display and the settings window go to stderr with `eprintln!` today, without `tracing`. They change to `log::problem(program, text)`, which on Linux prints exactly the same line, and on Windows logs it with the time. Without a log, as in `--check`, or if `ODIAL_LOG` leaves errors out, it prints there, too. The display and the settings window only start a log on Windows; on Linux they have none today.
 
 Touches are logged at the level `trace`, and the default is `odial=info`. `hide_touches` stays off on Windows: every program of the user can read the touchpad there anyway, so there is nothing to protect from them. `ODIAL_LOG=odial=trace` is the user's request.
 
@@ -215,5 +231,5 @@ Alternative: the session collects the output of both programs, as the journal do
 - [Another account takes the name of a pipe first] → It gets nothing, because the owner is checked. But odial then ends with status 2. Accepted: this needs an account of the same computer that means harm, and the message says it.
 - [Signing out behaves differently in reality than in the test, which sends the messages itself] → Task 5.5 signs out on the laptop. With the light, this can only be checked once `read-windows-touchpad` is merged, so the list of `install-on-windows` needs it, too.
 - [The computers of GitHub have no usable desktop for the hidden window] → Task 5.1 shows it. Then that test only runs on the laptop, and AGENTS.md says so.
-- [Tests stop or change an odial that is in use] → Every test has its own `ODIAL_PIPES`, `APPDATA` and `LOCALAPPDATA`. So `files` has to read these variables instead of asking Windows for the folders. If stage 1 did it otherwise, task 1.1 changes it.
-- [`display::feed` changes for Linux, too] → Its tests stay as they are, apart from how the feed is created, and `tests/vm/run.sh` passes.
+- [Tests stop or change an odial that is in use] → Every test has its own `ODIAL_PIPES`, `APPDATA` and `LOCALAPPDATA`. So `files` has to read these variables instead of asking Windows for the folders. Stage 1 has done so already.
+- [Tests that now run on both systems no longer check the same on Linux] → What they expect there stays as it is, and `tests/vm/run.sh` passes.

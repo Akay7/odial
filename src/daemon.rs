@@ -24,6 +24,8 @@ pub enum UserError {
     NoAccess(PathBuf),
     #[error("odial is already running")]
     AlreadyRunning,
+    #[error("odial is already running, or another account has taken its name")]
+    NameTaken,
 }
 
 /// What others can ask of a running odial.

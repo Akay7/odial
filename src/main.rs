@@ -11,6 +11,7 @@ use odial::daemon::{self, Control, Machine, UserError};
 use odial::dial::{Dial, Effect};
 use odial::display::{self, Update};
 use odial::files;
+use odial::platform::commands::Commands;
 use odial::platform::desktop::Desktop;
 use odial::platform::devices::{Devices, Light};
 use odial::platform::link::{Link, ToDisplay};
@@ -39,10 +40,15 @@ struct Arguments {
     /// Check the configuration and exit
     #[arg(long)]
     check: bool,
+    #[command(flatten)]
+    commands: Commands,
 }
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    if let Some(status) = arguments.commands.run() {
+        return status;
+    }
     // Nothing else may happen with the group that the installed program has here: the
     // configuration, the environment and the desktop belong to the user.
     let opened = with_granted_group(|| (!arguments.check).then(Devices::open));
@@ -53,12 +59,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    log::start("odial", granted);
+    if !arguments.check {
+        log::start("odial", granted);
+    }
 
     let config = match files::load_config(arguments.config.as_deref()) {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("odial: {error:#}");
+            log::problem("odial", format_args!("{error:#}"));
             return ExitCode::from(EXIT_USER);
         }
     };
@@ -69,7 +77,7 @@ fn main() -> ExitCode {
     match devices.and_then(|devices| run(config, arguments.config.as_deref(), devices, granted)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("odial: {error:#}");
+            log::problem("odial", format_args!("{error:#}"));
             ExitCode::from(exit_code(&error))
         }
     }

@@ -34,8 +34,11 @@ pub fn settings_lock() -> PathBuf {
 
 /// Whether someone holds the lock at that path. See `settings_lock`.
 pub fn is_settings_open(lock: &Path) -> bool {
-    // The lock is given back at the end, when the file is closed.
-    File::open(lock).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    let Ok(file) = File::open(lock) else { return false };
+    let result = file.try_lock();
+    // Closing the file does that, too, but on Windows perhaps only some time later.
+    let _ = file.unlock();
+    matches!(result, Err(TryLockError::WouldBlock))
 }
 
 /// Where the on-screen dial remembers the place it was dragged to.

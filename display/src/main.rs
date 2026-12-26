@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use odial::files;
+use odial::platform::log;
 use odial_display::platform::{self, Requests};
 
 /// For what only the user can fix, so systemd is told not to try again. `clap` uses it too.
@@ -21,20 +22,23 @@ struct Arguments {
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    // On Linux, the journal takes what is printed.
+    #[cfg(target_os = "windows")]
+    log::start("odial-display", false);
     // First, so that a request during the start is not missed.
     let requests = Requests::listen();
     let load = move || files::load_config(arguments.config.as_deref());
     let config = match load() {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("odial-display: {error:#}");
+            log::problem("odial-display", format_args!("{error:#}"));
             return ExitCode::from(EXIT_USER);
         }
     };
     match platform::run(arguments.own, config.display, requests, load) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("odial-display: {error:#}");
+            log::problem("odial-display", format_args!("{error:#}"));
             if platform::is_for_the_user(&error) {
                 ExitCode::from(EXIT_USER)
             } else {

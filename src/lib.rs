@@ -13,6 +13,7 @@ pub mod linux;
 pub mod log;
 pub mod output;
 pub mod preview;
+pub mod restart;
 pub mod scheme;
 pub mod setup;
 pub mod touch;

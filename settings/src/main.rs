@@ -12,7 +12,7 @@ use iced::window::settings::PlatformSpecific;
 use iced::{Event, Size, Subscription, Task, event, system, window};
 use odial::config::Menu;
 use odial::files;
-use odial::platform::scheme;
+use odial::platform::{log, scheme};
 use odial::preview::Draft;
 use odial_settings::colours::Colours;
 use odial_settings::link::Link;
@@ -34,6 +34,9 @@ struct Arguments {
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    // On Linux, the journal takes what is printed.
+    #[cfg(target_os = "windows")]
+    log::start("odial-settings", false);
     if arguments.raise {
         return finish(link::raise());
     }
@@ -56,7 +59,7 @@ fn finish(result: anyhow::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("odial-settings: {error:#}");
+            log::problem("odial-settings", format_args!("{error:#}"));
             ExitCode::FAILURE
         }
     }
