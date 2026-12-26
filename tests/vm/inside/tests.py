@@ -281,10 +281,24 @@ def the_dial_goes_after_the_settings_have_closed():
     expect("the light", True, pad.light)
 
 
+def a_program_can_do_without_the_picture():
+    first.activate("org.kde.kdialog")
+    first.configure(CONFIG.replace("[[app]]\n", "[[app]]\nshow = false\n"))
+    first.reload()
+    until("odial has read it", lambda: reads() == 8)
+    turning_sends(F14, F14, F14)
+    expect("the dial is on the screen", False, is_shown())
+    first.activate_none()
+    turning_sends(F13, F13, F13)
+    until("the dial is on the screen for others", is_shown)
+    first.activate("org.kde.kdialog")
+    until("the dial has left the screen", lambda: not is_shown(), 2)
+
+
 def a_dial_can_stay():
     first.configure(STAYING)
     first.reload()
-    until("odial has read it", lambda: reads() == 8)
+    until("odial has read it", lambda: reads() == 9)
     turn()
     until("the dial is on the screen", is_shown)
     time.sleep(HIDE_AFTER + 2)
@@ -304,7 +318,7 @@ def a_smaller_dial_leaves_the_clicks_beside_it_alone():
     expect("the settings are open", False, "odial-settings" in names())
     first.configure(CONFIG)
     first.reload()
-    until("odial has read it again", lambda: reads() == 10)
+    until("odial has read it again", lambda: reads() == 11)
 
 
 def another_user_at_the_screen_gets_nothing():
@@ -341,6 +355,7 @@ TESTS = [
     another_style_applies_to_the_dial_on_the_screen,
     closing_asks_and_takes_the_keys_for_it,
     the_dial_goes_after_the_settings_have_closed,
+    a_program_can_do_without_the_picture,
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,
     another_user_at_the_screen_gets_nothing,

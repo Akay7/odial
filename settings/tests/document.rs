@@ -623,3 +623,44 @@ fn two_entries_for_the_same_app_are_told_apart() {
     assert!(!document.is_menu_unsaved(Menu::App(0)));
     assert_eq!(document.removed_apps().len(), 1);
 }
+
+#[test]
+fn the_picture_is_switched_off_for_one_app() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = Menu::App(0);
+    assert!(document.is_shown_for(0));
+    document.show_for(0, true);
+    assert!(!document.is_changed(), "it is so already");
+
+    document.show_for(0, false);
+    assert!(!document.is_shown_for(0) && document.is_menu_unsaved(app));
+    assert!(!document.unsaved_functions(app).contains(&true));
+    let text = document.text().unwrap();
+    let added = "match = [\"kate\", \"code\"]\nshow = false\n";
+    assert_eq!(text, FILE.replace("match = [\"kate\", \"code\"]\n", added));
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.show);
+
+    document.show_for(0, true);
+    assert_eq!(document.text().unwrap(), FILE);
+    assert!(!document.is_changed() && !document.is_menu_unsaved(app));
+
+    let explicit = FILE.replace("[\"kate\", \"code\"]\n", "[\"kate\"]\nshow = true # yes\n");
+    let mut document = Document::parse(&explicit).unwrap();
+    document.show_for(0, false);
+    assert_eq!(document.text().unwrap(), explicit.replace("show = true", "show = false"));
+}
+
+#[test]
+fn the_picture_is_switched_off_in_a_list_in_one_piece() {
+    let file = "# top\napp = [\n  # about kate\n  { match = [\"kate\"], function = [{ title = \"One\", press = { command = \"x\" } }] }, # after\n]\n";
+    let mut document = Document::parse(file).unwrap();
+    document.show_for(0, false);
+    let text = document.text().unwrap();
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.show);
+    for comment in ["# top", "# about kate", "# after"] {
+        assert_eq!(text.matches(comment).count(), 1, "{text}");
+    }
+    document.show_for(0, true);
+    assert_eq!(document.text().unwrap(), file);
+    assert!(!document.is_changed());
+}

@@ -524,3 +524,17 @@ fn groups_that_cannot_work_are_rejected() {
     let error = Config::parse(empty).unwrap_err().to_string();
     assert!(error.contains("Empty"), "{error}");
 }
+
+#[test]
+fn the_picture_can_be_off_for_one_app() {
+    let function = "[[app.function]]\ntitle = \"Weapon\"\nclockwise = { scroll = -1 }\n";
+    let config = |show: &str| parse(&format!("[[app]]\nmatch = [\"game\"]\n{show}{function}"));
+    for (show, expected) in [("", true), ("show = true\n", true), ("show = false\n", false)] {
+        assert_eq!(config(show).apps[0].profile.show, expected, "{show}");
+        assert!(config(show).default.show);
+    }
+    let error = rejection(
+        "[default]\nshow = false\n[[default.function]]\ntitle = \"T\"\npress = { command = \"x\" }\n",
+    );
+    assert!(error.contains("show"), "{error}");
+}

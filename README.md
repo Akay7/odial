@@ -134,7 +134,7 @@ On the tab **Dial on the screen** you choose after how many seconds an unused di
 | Light | Light colours and a soft shadow |
 | Minimal | Only a thin ring, the icons and the name on a small dark label |
 
-The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu.
+The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab, or for a single app in its menu, for example for a game that shows itself what you choose. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu.
 
 Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
 
@@ -176,7 +176,7 @@ It replaces `dialpad_ui.py` of the Python project, which does not work with odia
 
 - `journalctl --user -u odial` shows what odial is doing. For more detail, run `ODIAL_LOG=odial=debug odial` in a terminal after stopping the service. The installed odial never logs touches, because any program could read them that way.
 - **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l $(which odial)` must start with `-rwxr-sr-x` and show `root odial`. Install odial again as above and reboot.
-- **Nothing appears on the screen:** see whether **Dial settings** → **Dial on the screen** has it switched off. If not, `systemctl --user status odial-display` shows whether the display runs and why not.
+- **Nothing appears on the screen:** see whether **Dial settings** → **Dial on the screen** has it switched off, or the menu of the app that you use. If not, `systemctl --user status odial-display` shows whether the display runs and why not.
 - **The touchpad stays off:** odial switches it off in KDE while you use the dial. Starting odial again switches it back on. You can also do it in System Settings → Mouse & Touchpad.
 
 ## Remove

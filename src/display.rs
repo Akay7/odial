@@ -137,7 +137,8 @@ impl Screen {
     }
 
     async fn message(&self) -> Value {
-        let Some(profile) = self.profile.as_ref().filter(|_| self.on && self.open) else {
+        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
+        let Some(profile) = self.profile.as_ref().filter(is_shown) else {
             return json!({"enabled": false});
         };
         let functions = profile.menu(self.group);

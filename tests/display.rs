@@ -381,3 +381,19 @@ async fn only_a_view_opens_the_display() {
     rig.view(Some(0), None);
     assert_eq!(rig.shown().await, off, "not while it is switched off");
 }
+
+#[tokio::test]
+async fn an_app_without_the_picture_shows_nothing_and_reads_no_value() {
+    let rig = Rig::new(true);
+    rig.shown().await;
+    let count = rig.dir.path().join("count").display().to_string();
+    let shown = profile(&MENU.replace("$COUNT", &count));
+    rig.send(Update::Profile(Arc::new(Profile { show: false, ..(*shown).clone() })));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+    rig.view(None, Some(1));
+    assert_eq!(rig.shown().await, json!({"enabled": false}));
+    assert_eq!(rig.value_runs(), 0);
+    rig.send(Update::Profile(shown));
+    rig.view(None, None);
+    assert_eq!(rig.shown().await, menu(None));
+}

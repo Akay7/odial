@@ -1333,3 +1333,26 @@ fn a_changed_group_and_its_new_functions_are_marked() {
     rig.click("Back");
     assert!(rig.shows("Not saved"));
 }
+
+#[test]
+fn the_picture_can_be_off_for_an_app() {
+    let mut rig = Rig::new(KATE);
+    let label = "Show the dial on the screen for this app";
+    assert!(!rig.shows(label), "the page for the dial has the one for all others");
+    rig.click("Kate");
+    rig.click_id("show-app".into());
+    assert!(rig.shows("Not saved: Kate"));
+    let draft = rig.window.draft().unwrap().text.unwrap();
+    assert!(!Config::parse(&draft).unwrap().apps[0].profile.show, "the dial goes at once");
+    rig.click_id("show-app".into());
+    assert!(!rig.window.is_changed());
+    rig.click_id("show-app".into());
+    rig.click("Save");
+    let saved = Config::parse(&rig.file().unwrap()).unwrap();
+    assert!(!saved.apps[0].profile.show && saved.default.show);
+
+    let mut rig = Rig::new(&format!("[display]\nshow = false\n{KATE}"));
+    rig.click("Kate");
+    rig.click_id("show-app".into());
+    assert!(!rig.window.is_changed(), "it is off for all apps");
+}

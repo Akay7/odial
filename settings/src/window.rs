@@ -69,6 +69,8 @@ pub enum Message {
     /// By its place in the list of installed programs.
     PickApp(usize),
     RemoveApp(usize),
+    /// Whether the dial appears on the screen for the open app.
+    ShowFor(usize, bool),
     AddGroup,
     /// Another name for the open group.
     Rename,
@@ -384,6 +386,12 @@ impl Window {
                 if self.menu == Menu::App(index) {
                     document.remove_app(index);
                     self.open(Menu::Normal);
+                }
+            }
+            Message::ShowFor(index, show) => {
+                if self.menu == Menu::App(index) {
+                    document.show_for(index, show);
+                    self.notice = None;
                 }
             }
             Message::AddGroup => {
@@ -763,6 +771,19 @@ impl Window {
                     .style(move |_| colours.view()),
             );
         }
+        let show = match self.menu {
+            Menu::App(index) => {
+                // Without it, there is nothing to switch off.
+                let is_usable = document.is_dial_shown();
+                let switch = toggler(document.is_shown_for(index))
+                    .label("Show the dial on the screen for this app")
+                    .spacing(10)
+                    .on_toggle_maybe(is_usable.then_some(move |show| Message::ShowFor(index, show)))
+                    .style(move |_, status| colours.switch(status));
+                Some(container(switch).id("show-app"))
+            }
+            _ => None,
+        };
         let heading = row![text(name).size(20).width(Fill)].push(change).align_y(Center);
         let where_it_is = is_group.then(|| {
             let back = button(text("Back"))
@@ -780,7 +801,14 @@ impl Window {
                 .on_press(Message::AddGroup)
         });
         let add = row![add].push(add_group).spacing(8);
-        Column::new().push(where_it_is).push(heading).push(list).push(add).spacing(16).into()
+        Column::new()
+            .push(where_it_is)
+            .push(heading)
+            .push(show)
+            .push(list)
+            .push(add)
+            .spacing(16)
+            .into()
     }
 
     fn view_screen<'a>(
