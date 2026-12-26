@@ -493,8 +493,7 @@ async fn the_dial_follows_the_requests() {
     let file = dir.path().join("config.toml");
     let write = |title: &str| {
         let function = format!("title = \"{title}\"\nclockwise = {{ scroll = 1 }}");
-        let settings = "[settings]\nactivation_time = 0.0";
-        std::fs::write(&file, format!("{settings}\n[[default.function]]\n{function}\n")).unwrap();
+        std::fs::write(&file, format!("[[default.function]]\n{function}\n")).unwrap();
     };
     write("Old");
     let touchpad = (0x2808, 0x0357);
@@ -540,9 +539,9 @@ async fn the_dial_follows_the_requests() {
         result
     });
 
-    // Holding the icon for no time at all switches the dial on.
     let (icon, ring) = (Point { x: 3900.0, y: 100.0 }, Point { x: 586.0, y: 273.0 });
-    touch.send(vec![Touch::Down(icon), Touch::Up]).unwrap();
+    let middle = Point { x: 2000.0, y: 1200.0 };
+    touch.send(vec![Touch::Down(icon), Touch::Move(middle), Touch::Up]).unwrap();
     recorder.becomes(&["Old", "switch true"]).await;
     write("New");
     assert!(link::reload(&names).await.unwrap().odial);

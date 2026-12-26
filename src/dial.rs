@@ -61,12 +61,7 @@ const SWIPE_TIME: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Contact {
     None,
-    /// Started on the corner icon and still on it.
-    Icon {
-        since: Instant,
-        start: Point,
-    },
-    /// Started on the corner icon and left it, which may become a swipe.
+    /// Started on the corner icon, which may become a swipe.
     Swipe {
         since: Instant,
         start: Point,
@@ -158,10 +153,7 @@ impl Dial {
         let mut effects = Vec::new();
         let is_due = |deadline: Option<Instant>| deadline.is_some_and(|deadline| now >= deadline);
         if is_due(self.switch_deadline()) {
-            self.switch(&mut effects);
-            if self.contact != Contact::None {
-                self.contact = Contact::Ignored;
-            }
+            self.switch_off(&mut effects);
         } else if is_due(self.hide_deadline()) {
             self.hide(&mut effects);
         }
@@ -170,8 +162,7 @@ impl Dial {
 
     /// Whether the dial is about to hide or switch off only because nobody has touched it.
     pub fn is_unused(&self, now: Instant) -> bool {
-        let idle = if self.contact == Contact::None { self.switch_deadline() } else { None };
-        idle.into_iter().chain(self.hide_deadline()).any(|deadline| now >= deadline)
+        self.deadline().is_some_and(|deadline| now >= deadline)
     }
 
     /// Counts the time without touches from now on.
@@ -186,14 +177,8 @@ impl Dial {
     }
 
     fn switch_deadline(&self) -> Option<Instant> {
-        if self.is_switched_elsewhere {
-            return None;
-        }
-        match self.contact {
-            Contact::Icon { since, .. } => Some(since + self.settings.activation_time),
-            Contact::None if self.on => Some(self.last_touch? + self.settings.idle_timeout?),
-            _ => None,
-        }
+        let is_idle = self.on && !self.is_switched_elsewhere && self.contact == Contact::None;
+        if is_idle { Some(self.last_touch? + self.settings.idle_timeout?) } else { None }
     }
 
     fn hide_deadline(&self) -> Option<Instant> {
@@ -235,18 +220,22 @@ impl Dial {
     }
 
     /// With a state, someone else switches the dial, such as the driver of the touchpad. The
-    /// dial is then as they say, and neither the icon nor time switches it. Without one, it
-    /// stays as it is and has its own gestures. It does not come to the screen by this.
+    /// dial is then as they say, and neither its own swipe nor time switches it. Without one, it
+    /// stays as it is and has its own swipe. It does not come to the screen by this.
     pub fn follow(&mut self, switch: Option<bool>) -> Vec<Effect> {
         let mut effects = Vec::new();
         self.is_switched_elsewhere = switch.is_some();
         let Some(on) = switch else { return effects };
-        if let Contact::Icon { .. } | Contact::Swipe { .. } = self.contact {
+        if let Contact::Swipe { .. } = self.contact {
             self.contact = Contact::Ignored;
         }
         if self.on != on {
             self.abandon_press(&mut effects);
-            self.switch(&mut effects);
+            if on {
+                self.switch_on(&mut effects);
+            } else {
+                self.switch_off(&mut effects);
+            }
             if self.contact != Contact::None {
                 self.contact = Contact::Ignored;
             }
@@ -254,15 +243,12 @@ impl Dial {
         effects
     }
 
-    /// `follow` for a change that the user has just made, with a swipe. The dial then comes to the
-    /// screen, so that they see that it is on.
+    /// `follow` for a change that the user has just made, with a swipe.
     pub fn swiped(&mut self, switch: Option<bool>, now: Instant) -> Vec<Effect> {
         let was_on = self.on;
         let mut effects = self.follow(switch);
         if self.on && !was_on {
-            self.shown = true;
-            self.last_use = Some(now);
-            effects.push(self.view());
+            self.open(now, &mut effects);
         }
         effects
     }
@@ -278,13 +264,18 @@ impl Dial {
         effects
     }
 
-    fn switch(&mut self, effects: &mut Vec<Effect>) {
-        if self.on {
-            self.switch_off(effects);
-        } else {
-            self.on = true;
-            effects.push(Effect::Switch(true));
-        }
+    fn switch_on(&mut self, effects: &mut Vec<Effect>) {
+        self.on = true;
+        effects.push(Effect::Switch(true));
+    }
+
+    /// Comes to the screen with the swipe that has switched it on, so that the user sees that.
+    fn open(&mut self, now: Instant, effects: &mut Vec<Effect>) {
+        self.shown = true;
+        // The rest of that touch does not take it away again.
+        self.shown_before = true;
+        self.last_use = Some(now);
+        effects.push(self.view());
     }
 
     fn switch_off(&mut self, effects: &mut Vec<Effect>) {
@@ -349,7 +340,7 @@ impl Dial {
             if self.is_switched_elsewhere {
                 Contact::Ignored
             } else {
-                Contact::Icon { since: now, start: point }
+                Contact::Swipe { since: now, start: point }
             }
         } else if self.on && self.radius(point) <= self.layout.diameter / 2.0 {
             self.pointer_held = true;
@@ -368,14 +359,6 @@ impl Dial {
 
     fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         match self.contact {
-            Contact::Icon { since, start } if !self.on_icon(point) => {
-                self.contact = if self.settings.swipe {
-                    Contact::Swipe { since, start }
-                } else {
-                    Contact::Ignored
-                };
-                self.swipe(point, now, effects);
-            }
             Contact::Swipe { .. } => self.swipe(point, now, effects),
             Contact::Button if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
                 self.show_press(false, effects);
@@ -402,7 +385,12 @@ impl Dial {
             && descent >= SWIPE_DESCENT
             && now - since <= SWIPE_TIME
         {
-            self.switch(effects);
+            if self.on {
+                self.switch_off(effects);
+            } else {
+                self.switch_on(effects);
+                self.open(now, effects);
+            }
         }
     }
 

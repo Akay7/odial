@@ -131,10 +131,8 @@ async fn run(
 
         let switching = if switch.borrow().is_some() {
             "the driver of the touchpad switches the dial"
-        } else if settings.swipe {
-            "swipe from the corner icon or hold it to switch the dial on"
         } else {
-            "hold the corner icon to switch the dial on"
+            "swipe from the corner icon to switch the dial on"
         };
         let dial = Dial::new(settings, layout, touches.far_corner(), profile);
         let stop = Notify::new();

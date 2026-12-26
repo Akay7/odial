@@ -98,7 +98,9 @@ impl io::Write for Written {
 
 async fn log_of_a_touch(filter: &str, hide_touches: bool) -> String {
     let (icon, ring) = (Point { x: 3900.0, y: 100.0 }, Point { x: 586.0, y: 273.0 });
-    let touches = vec![Touch::Down(icon), Touch::Up, Touch::Down(ring), Touch::Up];
+    let middle = Point { x: 2000.0, y: 1200.0 };
+    let touches =
+        vec![Touch::Down(icon), Touch::Move(middle), Touch::Up, Touch::Down(ring), Touch::Up];
     log_of(filter, hide_touches, &mut OneTouch(Some(touches)), &mut AlwaysHere).await
 }
 
@@ -113,8 +115,7 @@ async fn log_of(
     let subscriber = log::subscriber(filter.parse().unwrap(), hide_touches, move || writer.clone());
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    // Holding the icon for no time at all switches the dial on.
-    let config = Config::parse("[settings]\nactivation_time = 0.0").unwrap();
+    let config = Config::parse("").unwrap();
     let layout = config.layout_for(0x2808, 0x0357, true).unwrap();
     let dial = Dial::new(
         config.settings.clone(),

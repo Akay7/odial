@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 pub use key::Key;
 
@@ -167,8 +168,6 @@ pub enum Position {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// How long the corner icon is held to switch the dial on or off.
-    pub activation_time: Duration,
     /// Time without touch before the dial switches off; `None` means never.
     pub idle_timeout: Option<Duration>,
     /// Time without a touch of the dial before it leaves the screen; `None` means never.
@@ -177,8 +176,6 @@ pub struct Settings {
     pub threshold: f64,
     /// The menu ring is divided into at least this many slices.
     pub menu_slices: usize,
-    /// Whether a swipe from the corner icon to the centre switches the dial too.
-    pub swipe: bool,
 }
 
 /// Where the corner icon and the dial are, in touchpad units.
@@ -282,23 +279,26 @@ struct RawConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct RawSettings {
-    activation_time: f64,
     idle_timeout: f64,
     hide_after: f64,
     threshold: f64,
     menu_slices: usize,
-    swipe: bool,
+    /// These two belonged to holding the corner icon. Older files still have them.
+    #[serde(rename = "activation_time")]
+    _activation_time: IgnoredAny,
+    #[serde(rename = "swipe")]
+    _swipe: IgnoredAny,
 }
 
 impl Default for RawSettings {
     fn default() -> Self {
         Self {
-            activation_time: 1.0,
-            idle_timeout: 120.0,
+            idle_timeout: 0.0,
             hide_after: HIDE_AFTER,
             threshold: 90.0,
             menu_slices: 4,
-            swipe: true,
+            _activation_time: IgnoredAny,
+            _swipe: IgnoredAny,
         }
     }
 }
@@ -435,12 +435,10 @@ impl TryFrom<RawSettings> for Settings {
             return invalid(format!("`menu_slices` must be between 1 and {MAX_MENU_SLICES}"));
         }
         Ok(Self {
-            activation_time: duration("activation_time", raw.activation_time)?,
             idle_timeout: zero_is_never("idle_timeout", raw.idle_timeout)?,
             hide_after: zero_is_never("hide_after", raw.hide_after)?,
             threshold: threshold(raw.threshold)?,
             menu_slices: raw.menu_slices,
-            swipe: raw.swipe,
         })
     }
 }

@@ -31,13 +31,10 @@ fn titles(config: &Config, window: &Window) -> Vec<String> {
 #[test]
 fn empty_configuration_uses_defaults() {
     let config = parse("");
-    assert_eq!(config.settings.activation_time, Duration::from_secs(1));
-    assert_eq!(config.settings.idle_timeout, Some(Duration::from_secs(120)));
+    assert_eq!(config.settings.idle_timeout, None);
     assert_eq!(config.settings.hide_after, Some(Duration::from_secs(5)));
     assert_eq!(config.settings.threshold, 90.0);
     assert_eq!(config.settings.menu_slices, 4);
-    assert!(config.settings.swipe);
-    assert!(!parse("[settings]\nswipe = false").settings.swipe);
     assert_eq!(titles(&config, &Window::default()), ["Scroll", "Volume", "Brightness"]);
     assert!(config.layout.is_none());
 }
@@ -93,11 +90,18 @@ fn the_functions_for_windows_have_icons_that_come_with_odial() {
 
 #[test]
 fn one_changed_setting_keeps_the_others() {
-    let config = parse("[settings]\nactivation_time = 0.5\nidle_timeout = 0\nhide_after = 0");
-    assert_eq!(config.settings.activation_time, Duration::from_millis(500));
-    assert_eq!(config.settings.idle_timeout, None);
+    let config = parse("[settings]\nidle_timeout = 0.5\nhide_after = 0");
+    assert_eq!(config.settings.idle_timeout, Some(Duration::from_millis(500)));
     assert_eq!(config.settings.hide_after, None);
     assert_eq!(config.settings.threshold, 90.0);
+    assert_eq!(parse("[settings]\nidle_timeout = 0").settings.idle_timeout, None);
+}
+
+/// Up to 0.4, the corner icon could be held, and the swipe switched off.
+#[test]
+fn settings_that_are_gone_are_still_accepted() {
+    let settings = "[settings]\nactivation_time = 1.0\nswipe = false\nmenu_slices = 6";
+    assert_eq!(parse(settings).settings, parse("[settings]\nmenu_slices = 6").settings);
 }
 
 #[test]
@@ -196,14 +200,13 @@ fn a_known_layout_can_take_precedence() {
 
 #[test]
 fn impossible_settings_are_rejected() {
-    assert!(rejection("[settings]\nactivation_tme = 1").contains("activation_tme"));
+    assert!(rejection("[settings]\nidle_timout = 1").contains("idle_timout"));
     for setting in [
         "threshold = 0",
         "threshold = nan",
         "threshold = inf",
-        "activation_time = -1",
-        "activation_time = nan",
         "idle_timeout = -1",
+        "idle_timeout = nan",
         "hide_after = -1",
         "idle_timeout = 1e300",
         "menu_slices = 0",

@@ -37,6 +37,9 @@ const LAYOUT: Layout = Layout {
 };
 
 const ICON: Touch = Touch::Down(Point { x: 3900.0, y: 100.0 });
+/// Towards the centre of the touchpad.
+const SWIPE: [Touch; 3] = [ICON, Touch::Move(Point { x: 2000.0, y: 1500.0 }), Touch::Up];
+const BUTTON: Touch = Touch::Down(Point { x: 500.0, y: 500.0 });
 const TOP: Touch = Touch::Down(Point { x: 500.0, y: 200.0 });
 /// 45 degrees clockwise from `TOP`.
 const TURN: Touch = Touch::Move(Point { x: 712.0, y: 288.0 });
@@ -190,7 +193,7 @@ impl Rig {
         (switch, switched): (watch::Sender<Option<bool>>, watch::Receiver<Option<bool>>),
         mut machine: Recorder,
     ) -> Self {
-        let setup = setup(CONFIG);
+        let setup = setup(&format!("[settings]\nidle_timeout = 120\n{CONFIG}"));
         let config = setup.config.clone();
         let (setups, setup) = watch::channel(setup);
         let (touches, script) = mpsc::unbounded_channel();
@@ -263,11 +266,12 @@ impl Rig {
         tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
     }
 
+    /// And closes the dial that the swipe has opened.
     async fn switch_on(&self) {
-        self.touch(&[ICON]).await;
-        self.wait(1.0).await;
-        self.touch(&[Touch::Up]).await;
+        self.touch(&SWIPE).await;
         assert_eq!(self.take_log(), ["profile Scroll", "switch true"]);
+        self.touch(&[BUTTON, Touch::Up]).await;
+        assert_eq!(self.take_log(), ["hold true", "closed", "hold false"]);
     }
 
     fn take_log(&self) -> Vec<String> {
@@ -276,17 +280,16 @@ impl Rig {
 }
 
 #[tokio::test(start_paused = true)]
-async fn time_alone_switches_the_dial() {
+async fn time_alone_hides_the_dial_and_switches_it_off() {
     let rig = Rig::start(false);
-    rig.touch(&[ICON]).await;
-    rig.wait(0.9).await;
-    assert_eq!(rig.take_log(), ["profile Scroll"]);
-    rig.wait(0.1).await;
-    assert_eq!(rig.take_log(), ["switch true"]);
-    rig.touch(&[Touch::Up]).await;
-    rig.wait(119.0).await;
+    rig.touch(&SWIPE).await;
+    rig.wait(4.9).await;
+    assert_eq!(rig.take_log(), ["profile Scroll", "switch true"]);
+    rig.wait(0.2).await;
+    assert_eq!(rig.take_log(), ["closed"]);
+    rig.wait(114.0).await;
     assert!(rig.take_log().is_empty());
-    rig.wait(1.1).await;
+    rig.wait(1.0).await;
     assert_eq!(rig.take_log(), ["switch false"]);
 }
 
@@ -407,19 +410,18 @@ async fn another_user_at_the_screen_pauses_the_dial() {
 
     // Neither what the other user does nor time has an effect.
     rig.touch(&[TURN, Touch::Up]).await;
-    rig.touch(&[ICON]).await;
+    rig.touch(&SWIPE).await;
+    rig.touch(&SWIPE[..1]).await;
     rig.wait(500.0).await;
     assert!(rig.take_log().is_empty());
 
     // A finger that is still down belongs to the other user's touch.
     rig.at_the_screen(true);
     rig.announce().await;
-    rig.wait(5.0).await;
-    rig.touch(&[Touch::Up]).await;
+    rig.touch(&SWIPE[1..]).await;
     assert!(rig.take_log().is_empty());
     assert_eq!(rig.arrivals(), 2);
-    rig.touch(&[ICON]).await;
-    rig.wait(1.0).await;
+    rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["switch true"]);
 }
 
@@ -432,20 +434,20 @@ async fn touches_before_late_news_do_nothing() {
     rig.at_the_screen(false);
     rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert_eq!(rig.take_log(), ["hold false", "switch false"]);
-    rig.touch(&[ICON]).await;
+    rig.touch(&SWIPE).await;
     rig.wait(5.0).await;
     rig.announce().await;
     assert!(rig.take_log().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
-async fn time_before_late_news_does_nothing() {
+async fn a_swipe_before_late_news_does_nothing() {
     let rig = Rig::start(false);
     rig.wait(0.01).await;
     rig.take_log();
-    rig.touch(&[ICON]).await;
+    rig.touch(&SWIPE[..1]).await;
     rig.at_the_screen(false);
-    rig.wait(5.0).await;
+    rig.touch(&SWIPE[1..]).await;
     assert!(!rig.take_log().contains(&"switch true".to_owned()));
 }
 
@@ -462,9 +464,8 @@ async fn the_light_goes_off_when_the_user_left_at_that_moment() {
 #[tokio::test(start_paused = true)]
 async fn a_dial_started_for_an_absent_user_does_nothing() {
     let rig = Rig::start_at(false, false);
-    rig.touch(&[ICON]).await;
-    rig.wait(5.0).await;
-    rig.touch(&[Touch::Up, TOP, TURN, Touch::Up]).await;
+    rig.touch(&SWIPE).await;
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
     assert_eq!(rig.take_log(), ["profile Scroll"]);
     assert_eq!(rig.arrivals(), 0);
     rig.at_the_screen(true);
@@ -525,12 +526,10 @@ async fn a_reload_during_the_start_is_used_completely() {
     let text = CONFIG.replace("Scroll", "New");
     rig.reload(&format!("[settings]\nidle_timeout = 10\nmenu_slices = 6\n{text}")).await;
     assert_eq!(rig.take_log(), ["profile New", "slices 6", "renew"]);
-    rig.touch(&[ICON]).await;
-    rig.wait(1.0).await;
-    rig.touch(&[Touch::Up]).await;
+    rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["switch true"]);
     rig.wait(10.0).await;
-    assert_eq!(rig.take_log(), ["switch false"]);
+    assert_eq!(rig.take_log(), ["closed", "switch false"]);
 }
 
 /// Also if the news that the user has left is late.
@@ -578,12 +577,11 @@ async fn the_dial_stays_while_the_settings_are_open() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_icon_switches_while_the_settings_are_open() {
+async fn the_swipe_works_while_the_settings_are_open() {
     let rig = Rig::start(false);
     rig.settings_open.store(true, Ordering::Relaxed);
     rig.switch_on().await;
-    rig.touch(&[ICON]).await;
-    rig.wait(1.0).await;
+    rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["switch false"]);
 }
 
@@ -667,10 +665,8 @@ async fn the_dial_goes_along_with_that_of_the_driver_and_leaves_the_light_alone(
     rig.take_log();
     rig.driver(Some(true)).await;
     assert_eq!(rig.take_log(), ["switch true"]);
-    // Neither the icon nor time does anything.
-    rig.touch(&[ICON]).await;
-    rig.wait(5.0).await;
-    rig.touch(&[Touch::Up]).await;
+    // Neither odial's own swipe nor time does anything.
+    rig.touch(&SWIPE).await;
     rig.wait(600.0).await;
     assert_eq!(rig.take_log(), ["closed"], "the swipe has opened it on the screen");
     rig.touch(&[TOP]).await;
@@ -709,9 +705,7 @@ async fn without_such_a_driver_the_dial_has_its_own_gestures_and_light() {
     let rig = Rig::with_driver(Standing::Here, None);
     rig.wait(0.01).await;
     assert_eq!(rig.take_log(), ["profile Scroll", "light false"], "may be on from a crash");
-    rig.touch(&[ICON]).await;
-    rig.wait(1.0).await;
-    rig.touch(&[Touch::Up]).await;
+    rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["light true", "switch true"]);
     // The light goes off although odial may not act any more.
     rig.stand(away("the ASUS dial runs"));
@@ -727,9 +721,7 @@ async fn the_one_who_switches_the_dial_can_change() {
     rig.take_log();
     rig.driver(None).await;
     assert!(rig.take_log().is_empty());
-    rig.touch(&[ICON]).await;
-    rig.wait(1.0).await;
-    rig.touch(&[Touch::Up]).await;
+    rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["light false", "switch false"]);
     rig.driver(Some(true)).await;
     assert_eq!(rig.take_log(), ["switch true"]);
