@@ -10,9 +10,9 @@ Each group begins with tests that fail.
 
 ## 2. The dial
 
-- [ ] 2.1 Tests in `tests/dial.rs` for each scenario of `dial-gestures` in this change, and for: hiding while the key is held, another profile while the key is in use, another finger, switching off, holding the centre
-- [ ] 2.2 The held key in `src/dial.rs`, without I/O
-- [ ] 2.3 Tests in `tests/display.rs`: a function for a key is shown like an open one, also from the default profile, with its value; then the menu again. Then `src/display.rs`
+- [x] 2.1 Tests in `tests/dial.rs` for each scenario of `dial-gestures` in this change, and for: hiding while the key is held, another profile while the key is in use, another finger, switching off, holding the centre
+- [x] 2.2 The held key in `src/dial.rs`, without I/O
+- [x] 2.3 Tests in `tests/display.rs`: a function for a key is shown like an open one, also from the default profile, with its value; then the menu again. Then `src/display.rs`
 
 ## 3. Held keys
 

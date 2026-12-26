@@ -213,6 +213,47 @@ async fn an_open_function_shows_its_value() {
 }
 
 #[tokio::test]
+async fn a_function_for_a_key_is_shown_like_an_open_one() {
+    let rig = Rig::new(true);
+    let volume = function("Volume", value("40"), Some("%"));
+    let own =
+        "[[app]]\nmatch = [\"a\"]\n[[app.function]]\ntitle = \"Zoom\"\npress = { scroll = 1 }\n";
+    let with_key = rig.menu().replace("unit = \"%\"", "unit = \"%\"\nmodifier = \"shift\"");
+    let config = Config::parse(&format!("{with_key}{own}")).unwrap();
+    // It is in both menus, but `Zoom` has the same number in that of the application.
+    for (profile, back) in [
+        (config.default.clone(), menu(Some(0))),
+        (
+            config.apps[0].profile.clone(),
+            json!({
+                "enabled": true,
+                "titles": ["Zoom", null, null, null],
+                "icons": [null, null, null, null],
+                "selected": 0,
+            }),
+        ),
+    ] {
+        rig.send(Update::Profile(Arc::new(profile)));
+        rig.view(Some(0), None);
+        while rig.shown().await != back {}
+        let runs = rig.value_runs();
+        rig.send(Update::Feedback(Feedback::Quick(0)));
+        assert_eq!(rig.shown().await, volume);
+        rig.step(0);
+        assert_eq!(rig.shown().await, volume);
+        assert_eq!(rig.value_runs(), runs + 2, "each step may change the value");
+        rig.view(Some(0), None);
+        assert_eq!(rig.shown().await, back);
+        rig.send(Update::Feedback(Feedback::Closed));
+        assert_eq!(rig.shown().await, json!({"enabled": false}));
+        rig.send(Update::Feedback(Feedback::Quick(0)));
+        assert_eq!(rig.shown().await, volume, "it opens the dial");
+        rig.send(Update::Feedback(Feedback::Closed));
+        assert_eq!(rig.shown().await, json!({"enabled": false}));
+    }
+}
+
+#[tokio::test]
 async fn functions_without_a_working_value_show_none() {
     let rig = Rig::new(true);
     rig.view(Some(0), Some(0));

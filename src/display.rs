@@ -58,6 +58,7 @@ pub async fn feed(
         group: None,
         selected: None,
         active: None,
+        quick: None,
         other_active: None,
         value: None,
     };
@@ -105,6 +106,8 @@ struct Screen {
     group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
+    /// The function for a held key, which is shown instead of what the three above say.
+    quick: Option<usize>,
     /// Whether another window than the settings is active, if the desktop tells it.
     other_active: Option<bool>,
     /// What the open function's command has printed, until something may have changed it.
@@ -119,6 +122,7 @@ impl Screen {
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
+                self.quick = None;
                 self.group = None;
                 self.selected = None;
                 self.active = None;
@@ -134,11 +138,24 @@ impl Screen {
                 self.open = true;
                 self.selected = selected;
                 self.active = active;
+                self.quick = None;
+            }
+            Update::Feedback(Feedback::Quick(index)) => {
+                self.open = true;
+                self.quick = Some(index);
             }
             Update::Feedback(Feedback::Press(pressed)) => self.pressed = pressed,
             Update::Feedback(Feedback::Closed) => self.open = false,
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
+        }
+    }
+
+    /// The function that turning uses.
+    fn function<'p>(&self, profile: &'p Profile) -> Option<&'p Function> {
+        match self.quick {
+            Some(index) => profile.quick.get(index),
+            None => profile.menu(self.group).get(self.active?),
         }
     }
 
@@ -148,8 +165,7 @@ impl Screen {
         let Some(profile) = self.profile.as_ref().filter(is_shown) else {
             return false;
         };
-        let function = self.active.and_then(|index| profile.menu(self.group).get(index));
-        let command = function.and_then(|function| function.value.as_ref());
+        let command = self.function(profile).and_then(|function| function.value.as_ref());
         !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
@@ -167,13 +183,13 @@ impl Screen {
 
     async fn picture(&mut self, profile: &Profile) -> Value {
         let functions = profile.menu(self.group);
-        let function = |index: Option<usize>| index.and_then(|index| functions.get(index));
-        let title = |function: Option<&Function>| function.map(|function| function.title.clone());
+        let used = self.function(profile);
         if self.pressed {
-            let title = title(function(self.active.or(self.selected)));
+            let pressed = used.or_else(|| functions.get(self.selected?));
+            let title = pressed.map(|function| &function.title);
             return json!({"enabled": true, "input": "center", "value": 1, "title": title});
         }
-        if let Some(function) = function(self.active) {
+        if let Some(function) = used {
             // The settings wait behind the dial for this message, so it must not take long.
             let value = match (&function.value, self.value.take()) {
                 (_, Some(value)) => value,
