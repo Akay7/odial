@@ -1,0 +1,39 @@
+# Design
+
+## Context
+
+The dial on the screen gets messages that each describe the whole picture (`src/display.rs`, `display/src/message.rs`). It does not know the configuration of the functions. `Profile::quick` has the functions for the keys, its own and those of the default profile.
+
+The owner has seen sketches of the three pictures: the list in the centre, "or hold" below the title, and the key above the title while it is held.
+
+## Decisions
+
+### 1. odial says which keys to name, the display draws them
+
+New optional parts of the messages:
+
+- menu with nothing selected: `"keys": [["Shift", "Volume"], ["Ctrl", "Undo"]]`
+- menu with a selection, and an open function: `"key": "Shift"`
+
+They are left out if there is nothing to name. Displays of earlier versions skip what they do not know, and a display of this version takes a missing part as "none". The names are the same on both systems and come from one place, `Modifier::label`, which the settings window uses, too.
+
+Not chosen: sending the keys of all functions with each menu. The display would have to know when to show which.
+
+### 2. Only what works is named
+
+`HeldKeys` tells whether the desktop answers at all: on Windows always, on Linux as soon as KWin has offered the protocol, and not after the connection has ended. `daemon::operate` passes a change on to `Machine` before the effects of the touches, so that the first menu after the swipe is right. It does not wait for the change: nothing on the screen has to change by itself for it.
+
+### 3. Pictures
+
+The words "Hold and turn" and "or hold" are smaller than titles and in the colour of the title, a little transparent if the contrast allows that: at least 4.5 to 1, as for all texts. A key is a rounded rectangle with its name, in the same colour, with a weak filling. Every style uses its own colours, `minimal` puts its label behind everything in the centre. In the compact size, "Hold and turn" may be left out if the list would become too small to read.
+
+### 4. The settings window
+
+The hint below the keys has the title from the field above, so it changes while the user types. On Linux, KDE Plasma 6.6 is named where no key is chosen yet, because that is what the user reads before choosing one.
+
+The tip is below the buttons of the menu, where nothing follows, so that nothing moves. It is not in groups, and not where every function is only for pressing.
+
+## Risks
+
+- Somebody who knows the keys sees the list each time the menu opens. It is where nothing was before, and is gone with the first step on the ring.
+- A held key on KDE Plasma works only while KWin answers. If the connection ends while the menu is open, the list stays until the next touch.
