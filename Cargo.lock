@@ -2220,9 +2220,11 @@ dependencies = [
  "iced_test",
  "nix 0.32.0",
  "odial",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml_edit",
+ "windows",
  "zbus 6.7.0",
 ]
 

@@ -18,7 +18,10 @@ fn turning_right_goes_forward() {
     let [zoom, undo, tab] = &presets::all()[3..] else { panic!() };
     assert_eq!(zoom.clockwise, keys(&["KEY_LEFTCTRL", "KEY_EQUAL"]));
     assert_eq!(zoom.counterclockwise, keys(&["KEY_LEFTCTRL", "KEY_MINUS"]));
+    #[cfg(target_os = "linux")]
     assert_eq!(undo.clockwise, keys(&["KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_Z"]));
+    #[cfg(target_os = "windows")]
+    assert_eq!(undo.clockwise, keys(&["KEY_LEFTCTRL", "KEY_Y"]));
     assert_eq!(undo.counterclockwise, keys(&["KEY_LEFTCTRL", "KEY_Z"]));
     assert_eq!(tab.clockwise, keys(&["KEY_LEFTCTRL", "KEY_PAGEDOWN"]));
     assert_eq!(tab.counterclockwise, keys(&["KEY_LEFTCTRL", "KEY_PAGEUP"]));

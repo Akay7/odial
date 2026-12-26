@@ -113,7 +113,7 @@ fn app_in(frame: HWND) -> Option<HWND> {
 }
 
 /// The process of a window. Also one of an administrator tells its name.
-fn program_of(window: HWND) -> Option<Owned<HANDLE>> {
+pub(super) fn program_of(window: HWND) -> Option<Owned<HANDLE>> {
     let mut process = 0;
     // SAFETY: only the number of the process is written.
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
@@ -123,7 +123,7 @@ fn program_of(window: HWND) -> Option<Owned<HANDLE>> {
     }
 }
 
-fn path_of(program: HANDLE) -> Option<String> {
+pub(super) fn path_of(program: HANDLE) -> Option<String> {
     let mut path = vec![0; LONGEST_PATH];
     let mut length = path.len() as u32;
     // SAFETY: the buffer has room for `length` letters.
@@ -168,7 +168,7 @@ fn app_id(program: HANDLE) -> Option<String> {
 }
 
 /// The program of the settings window of odial.
-fn settings_program() -> Option<String> {
+pub(super) fn settings_program() -> Option<String> {
     // SAFETY: always allowed, and there is nothing to close.
     let own = path_of(unsafe { GetCurrentProcess() })?;
     Some(Path::new(&own).with_file_name(SETTINGS_PROGRAM).display().to_string())

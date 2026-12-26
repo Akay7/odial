@@ -1,22 +1,27 @@
 //! What the window shows and what happens on a click. It reaches the disk only to load and save
 //! the file; everything else that leaves the window is an `Effect` for `main`.
+//!
+//! How things look is in `colours`, and what they are called on each system in `platform::words`.
 
 use std::fmt;
 use std::path::PathBuf;
 
 use iced::keyboard::key::Physical;
+use iced::widget::scrollable::{self, Scrollbar};
+use iced::widget::text::IntoFragment;
 use iced::widget::{
-    Column, Row, button, column, container, mouse_area, opaque, pick_list, radio, row, rule,
-    scrollable, space, stack, text, text_input, toggler,
+    self, Button, Column, Row, Scrollable, Text, TextInput, Toggler, column, container, mouse_area,
+    opaque, pick_list, radio, row, rule, space, stack, text,
 };
-use iced::{Center, Element, Fill, Theme, padding, theme};
+use iced::{Center, Element, Fill, Theme, padding, theme, window};
 use odial::config::{self, HIDE_AFTER, Size, Style};
 use odial::preview;
 
 use crate::applications::{Application, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu};
-use crate::keys::{Recorder, label};
+use crate::keys::{Recorder, is_kept_part, label};
+use crate::platform::words;
 use crate::{file, layouts, presets};
 
 /// When a function does something.
@@ -40,8 +45,8 @@ pub enum Effect {
     /// Make odial use the saved file.
     Apply,
     Close,
-    /// Keys must not reach any field.
-    Unfocus,
+    /// The window asks something. The user has to see that, and keys must not reach any field.
+    Ask,
     /// Move `SEARCH_LIST` to this position.
     Scroll(f32),
 }
@@ -101,6 +106,16 @@ pub enum Message {
     KeepEditing,
     /// Light or dark, on a desktop without KDE's colours.
     Mode(theme::Mode),
+    /// The desktop has other colours now.
+    Colours(Colours),
+    /// The installed programs, if finding them took longer than opening the window.
+    Programs(Vec<Application>),
+    /// Why odial does not react, and what the user can do about it. `None` if it can.
+    InTheWay(Option<String>),
+    /// The window is on the screen, or has got or lost the focus. Only for `platform::window`.
+    Opened(window::Id),
+    Focused(window::Id),
+    Unfocused(window::Id),
 }
 
 pub struct Window {
@@ -126,6 +141,7 @@ pub struct Window {
     unread: Option<String>,
     /// The apps in the last draft, which odial means by their places.
     drafted: Vec<App>,
+    in_the_way: Option<String>,
     colours: Colours,
 }
 
@@ -172,12 +188,11 @@ impl Window {
             Ok((original, document)) => (original, Some(document), None),
             Err(error) => (String::new(), None, Some(error)),
         };
-        let has_layout = |program: &Application| !layouts::for_program(&program.classes).is_empty();
         Self {
             path,
             original,
             document,
-            ready_made: programs.iter().map(has_layout).collect(),
+            ready_made: which_have_layouts(&programs),
             search: Search::default(),
             programs,
             menu: Menu::Normal,
@@ -188,6 +203,7 @@ impl Window {
             applying: 0,
             unread: None,
             drafted: Vec::new(),
+            in_the_way: None,
             colours: Colours::BREEZE_LIGHT,
         }
     }
@@ -215,6 +231,10 @@ impl Window {
         }
         self.drafted = document.drafted_apps();
         Some(draft)
+    }
+
+    pub fn colours(&self) -> &Colours {
+        &self.colours
     }
 
     pub fn theme(&self) -> Theme {
@@ -316,7 +336,7 @@ impl Window {
                     editor.recording = None;
                 }
                 self.is_asking = true;
-                return Some(Effect::Unfocus);
+                return Some(Effect::Ask);
             }
             Message::SaveAndClose => return self.save_and_close(),
             Message::CloseRequested | Message::CloseWithoutSaving => return Some(Effect::Close),
@@ -329,6 +349,20 @@ impl Window {
                 self.colours = if is_dark { Colours::BREEZE_DARK } else { Colours::BREEZE_LIGHT };
                 return None;
             }
+            Message::Colours(colours) => {
+                self.colours = colours;
+                return None;
+            }
+            Message::Programs(programs) => {
+                self.ready_made = which_have_layouts(&programs);
+                self.programs = programs;
+                return None;
+            }
+            Message::InTheWay(reason) => {
+                self.in_the_way = reason;
+                return None;
+            }
+            Message::Opened(_) | Message::Focused(_) | Message::Unfocused(_) => return None,
             // Such as keys, which a field behind the dialog still gets.
             _ if self.is_asking => return None,
             _ => {}
@@ -458,7 +492,14 @@ impl Window {
                 return self.change_screen(message);
             }
             message => match &mut self.page {
-                Page::Edit(editor) => editor.update(message),
+                Page::Edit(editor) => {
+                    if self.notice.as_deref() == words::KEPT_SHORTCUT {
+                        self.notice = None;
+                    }
+                    if let Some(news) = editor.update(message) {
+                        self.notice = Some(news.into());
+                    }
+                }
                 Page::NameGroup { title, .. } => {
                     if let Message::Title(text) = message {
                         *title = text;
@@ -630,17 +671,15 @@ impl Window {
         let page = container(page).padding(24).width(Fill);
         // The search has its own list to scroll.
         let is_search = matches!(self.page, Page::AddApp);
-        let content = if is_search { page } else { container(scrollable(page).height(Fill)) };
+        let content = if is_search { page } else { container(scroll(page, colours).height(Fill)) };
         let is_screen = matches!(self.page, Page::Screen { .. });
-        let apps = (!is_screen).then(|| self.view_apps(document));
         let line = || rule::horizontal(1).style(move |_| colours.rule());
-        let window = column![
-            self.view_tabs(document, is_screen),
-            line(),
-            Row::new().push(apps).push(content.width(Fill)).height(Fill),
-            line(),
-            self.view_bar(),
-        ];
+        let apps = (!is_screen).then(|| self.view_apps(document));
+        let window = column![self.view_tabs(document, is_screen), line()]
+            .push(self.in_the_way.as_deref().map(|reason| view_warning(reason, colours)))
+            .push(Row::new().push(apps).push(content.width(Fill)).height(Fill))
+            .push(line())
+            .push(self.view_bar());
         // Also a stack without the dialog, so that the window keeps its scroll positions.
         stack![window].push(self.is_asking.then(|| self.view_question())).into()
     }
@@ -659,9 +698,9 @@ impl Window {
     fn view_tabs(&self, document: &Document, is_screen: bool) -> Element<'_, Message> {
         let colours = self.colours;
         let tab = |name, mark, is_chosen, message| {
-            button(row![text(name)].push(mark).spacing(6).align_y(Center))
-                .style(move |_, status| colours.entry(is_chosen, status))
-                .on_press(message)
+            let content = row![text(name)].push(mark).spacing(6).align_y(Center);
+            let tab = entry(content, is_chosen, colours).on_press(message);
+            with_bar(tab, is_chosen, Side::Bottom, colours)
         };
         let mark = (!self.unsaved(document).is_empty()).then(|| text(MARK).size(9));
         let apps = tab("Apps", mark, !is_screen, Message::Choose(self.menu));
@@ -675,24 +714,21 @@ impl Window {
         let entry = |name: String, menu| {
             let is_chosen = has_menu && menu == self.menu.outer();
             let mark = document.is_menu_unsaved(menu).then(|| text(MARK).size(9));
-            button(row![text(name).width(Fill)].push(mark).spacing(6).align_y(Center))
-                .width(Fill)
-                .style(move |_, status| colours.entry(is_chosen, status))
-                .on_press(Message::Choose(menu))
+            let content = row![text(name).width(Fill)].push(mark).spacing(6).align_y(Center);
+            let entry = entry(content, is_chosen, colours).width(Fill);
+            with_bar(entry.on_press(Message::Choose(menu)), is_chosen, Side::Left, colours)
         };
         let apps = document.apps();
         let mut list = column![entry("All other apps".into(), Menu::Normal)].spacing(4);
         for (index, app) in apps.iter().enumerate() {
             list = list.push(entry(self.app_name(app), Menu::App(index)));
         }
-        let add = button(text("Add app"))
-            .style(move |_, status| colours.button(status))
-            .on_press(Message::AddApp);
-        container(column![scrollable(list).height(Fill), add].spacing(12))
+        let add = plain_button(text("Add app"), colours).on_press(Message::AddApp);
+        container(column![scroll(list, colours).height(Fill), add].spacing(12))
             .padding(12)
             .width(240)
             .height(Fill)
-            .style(move |_| colours.view())
+            .style(move |_| colours.list())
             .into()
     }
 
@@ -706,13 +742,12 @@ impl Window {
         let (name, change) = match self.menu {
             Menu::Normal => (format!("The menu for {outer}"), None),
             Menu::App(index) => {
-                let remove =
-                    button(text("Remove app")).style(move |_, status| colours.button(status));
+                let remove = plain_button(text("Remove app"), colours);
                 (format!("The menu for {outer}"), Some(remove.on_press(Message::RemoveApp(index))))
             }
             Menu::Group { index, .. } => {
                 let group = document.functions(self.menu.outer()).into_iter().nth(index);
-                let rename = button(text("Rename")).style(move |_, status| colours.button(status));
+                let rename = plain_button(text("Rename"), colours);
                 (
                     group.map(|group| group.title).unwrap_or_default(),
                     Some(rename.on_press(Message::Rename)),
@@ -729,19 +764,16 @@ impl Window {
         }
         for (index, function) in functions.iter().enumerate() {
             let small = |name, id: &str, message: Option<Message>| {
-                let button =
-                    button(text(name).size(13)).style(move |_, status| colours.button(status));
-                container(button.on_press_maybe(message)).id(format!("{id}-{index}"))
+                container(small_button(name, colours).on_press_maybe(message))
+                    .id(format!("{id}-{index}"))
             };
             let up = (index > 0).then(|| Message::Move(index, index - 1));
             let down = (index < last).then(|| Message::Move(index, index + 1));
-            let description = column![
-                text(function.title.clone()),
-                text(describe(function)).size(13).color(colours.quiet_text)
-            ]
-            .spacing(2)
-            .width(Fill);
-            let mark = unsaved[index].then(|| text("Not saved").size(13).color(colours.quiet_text));
+            let description =
+                column![text(function.title.clone()), hint(describe(function), colours)]
+                    .spacing(2)
+                    .width(Fill);
+            let mark = unsaved[index].then(|| hint("Not saved", colours));
             let entry = row![description].push(mark);
             let entry = entry.extend(
                 [
@@ -763,22 +795,16 @@ impl Window {
                     .style(move |_| colours.view()),
             );
         }
-        let heading = row![text(name).size(20).width(Fill)].push(change).align_y(Center);
+        let heading = row![heading(name, colours).width(Fill)].push(change).align_y(Center);
         let where_it_is = is_group.then(|| {
-            let back = button(text("Back"))
-                .style(move |_, status| colours.button(status))
-                .on_press(Message::Choose(self.menu.outer()));
-            let place = format!("A group in the menu for {outer}");
-            row![back, text(place).size(13).color(colours.quiet_text)].spacing(12).align_y(Center)
+            let back = plain_button(text("Back"), colours);
+            let back = back.on_press(Message::Choose(self.menu.outer()));
+            let place = hint(format!("A group in the menu for {outer}"), colours);
+            row![back, place].spacing(12).align_y(Center)
         });
-        let add = button(text("Add function"))
-            .style(move |_, status| colours.main_button(status))
-            .on_press(Message::AddFunction);
-        let add_group = (!is_group).then(|| {
-            button(text("Add group"))
-                .style(move |_, status| colours.button(status))
-                .on_press(Message::AddGroup)
-        });
+        let add = main_button(text("Add function"), colours).on_press(Message::AddFunction);
+        let add_group = (!is_group)
+            .then(|| plain_button(text("Add group"), colours).on_press(Message::AddGroup));
         let add = row![add].push(add_group).spacing(8);
         Column::new().push(where_it_is).push(heading).push(list).push(add).spacing(16).into()
     }
@@ -791,36 +817,39 @@ impl Window {
         let colours = self.colours;
         let is_shown = document.is_dial_shown();
         let switch = |id: &'static str, label, is_on, message: Option<fn(bool) -> Message>| {
-            let switch = toggler(is_on).label(label).spacing(10).on_toggle_maybe(message);
-            container(switch.style(move |_, status| colours.switch(status))).id(id)
+            container(switch(label, is_on, colours).on_toggle_maybe(message)).id(id)
         };
-        let hint = |hint| text(hint).size(13).color(colours.quiet_text);
         let show = column![
             switch("show", "Show the dial on the screen", is_shown, Some(Message::ShowDial)),
             hint(
-                "Without it, the dial on the touchpad works as before, but you do not see which \
-                 function you have chosen. You find this window in the program menu."
+                format!(
+                    "Without it, the dial on the touchpad works as before, but you do not see \
+                     which function you have chosen. You find this window {}.",
+                    words::PLACE
+                ),
+                colours
             ),
         ];
         let chosen = document.style();
         let styles = Style::ALL.into_iter().map(|style| {
-            button(text(describe_style(style).0))
-                .style(move |_, status| colours.option(style == chosen, status))
+            option(describe_style(style).0, style == chosen, colours)
                 .on_press_maybe(is_shown.then_some(Message::Style(style)))
                 .into()
         });
         let label =
             |label| text(label).color(if is_shown { colours.text } else { colours.quiet_text });
-        let style =
-            column![label("Style"), row(styles).spacing(6).wrap(), hint(describe_style(chosen).1),];
+        let style = column![
+            label("Style"),
+            row(styles).spacing(6).wrap(),
+            hint(describe_style(chosen).1, colours),
+        ];
         let chosen = document.size();
         let sizes = Size::ALL.into_iter().map(|size| {
             let name = match size {
                 Size::Normal => "Normal",
                 Size::Compact => "Compact",
             };
-            button(text(name))
-                .style(move |_, status| colours.option(size == chosen, status))
+            option(name, size == chosen, colours)
                 .on_press_maybe(is_shown.then_some(Message::Size(size)))
                 .into()
         });
@@ -833,13 +862,9 @@ impl Window {
             change
         )];
         if let Some(seconds) = seconds {
-            let field = text_input("", seconds).id("seconds").width(80);
+            let field = field("", seconds, colours).id("seconds").width(80);
             let field = field.on_input_maybe(is_shown.then_some(Message::Seconds));
-            let time = row![
-                label("After"),
-                field.style(move |_, status| colours.field(status)),
-                label("seconds without a touch"),
-            ];
+            let time = row![label("After"), field, label("seconds without a touch")];
             leave = leave.push(time.spacing(8).align_y(Center));
         }
         if self.is_time_wrong() {
@@ -847,8 +872,8 @@ impl Window {
         }
         column![
             column![
-                text("Dial on the screen").size(20),
-                hint("Changes on this page are saved and used at once."),
+                heading("Dial on the screen", colours),
+                hint("Changes on this page are saved and used at once.", colours),
             ]
             .spacing(6),
             show.spacing(6),
@@ -870,55 +895,60 @@ impl Window {
             let is_listed = self.ready_made[index] || !only_ready_made;
             if is_listed && program.name.to_lowercase().contains(&wanted) {
                 let is_added = apps.iter().any(|app| app.is_for(&program.classes));
-                let mark = is_added.then(|| text("Added").size(13).color(colours.quiet_text));
+                let mark = is_added.then(|| hint("Added", colours));
                 let name = text(&program.name).width(Fill);
-                let entry = button(row![name].push(mark).spacing(6).align_y(Center))
+                let content = row![name].push(mark).spacing(6).align_y(Center);
+                let entry = entry(content, false, colours)
                     .width(Fill)
-                    .style(move |_, status| colours.entry(false, status))
                     .on_press_maybe((!is_added).then_some(Message::PickApp(index)));
                 list = list.push(container(entry).id(format!("program-{index}")));
             }
         }
-        let search = text_input("Search", search).id("search").on_input(Message::Search);
-        let search = search.style(move |_, status| colours.field(status));
-        let switch = toggler(*only_ready_made)
-            .label("Only apps with a ready-made menu")
-            .spacing(10)
-            .on_toggle(Message::OnlyReadyMade)
-            .style(move |_, status| colours.switch(status));
+        let search = field("Search", search, colours).id("search").on_input(Message::Search);
+        let switch = switch("Only apps with a ready-made menu", *only_ready_made, colours)
+            .on_toggle(Message::OnlyReadyMade);
         // With room for the bar at the side.
-        let list = scrollable(container(list).padding(padding::right(16)))
+        let list = scroll(container(list).padding(padding::right(16)), colours)
             .id(SEARCH_LIST)
             .height(Fill)
             .on_scroll(|view| Message::Scrolled(view.absolute_offset().y));
-        let heading = text("Which apps get their own menu?").size(20);
+        let heading = heading("Which apps get their own menu?", colours);
         column![heading, search, container(switch).id("ready-made"), list].spacing(16).into()
     }
 
-    /// Like the dialogs of KDE, with the same words and the same order.
+    /// Like the dialogs of the desktop, with the same words and the same order.
     fn view_question(&self) -> Element<'_, Message> {
         let colours = self.colours;
+        // On Windows, the buttons fill a part of their own.
+        let upper = colours.dialog_text();
+        let is_wide = upper.is_some();
         let choice = |id: &'static str, name, message| {
-            let is_main = id == "ask-save";
-            let button =
-                button(container(text(name)).center_x(Fill)).width(90).style(move |_, status| {
-                    if is_main { colours.main_button(status) } else { colours.button(status) }
-                });
+            let name = container(text(name)).center_x(Fill);
+            let button = if id == "ask-save" {
+                main_button(name, colours)
+            } else {
+                plain_button(name, colours)
+            };
+            let button = if is_wide { button.width(Fill) } else { button.width(90) };
             container(button.on_press(message)).id(id)
         };
-        let choices = row![
-            space::horizontal(),
-            choice("ask-save", "Save", Message::SaveAndClose),
-            choice("ask-discard", "Discard", Message::CloseWithoutSaving),
-            choice("ask-cancel", "Cancel", Message::KeepEditing),
-        ];
-        let dialog = column![
-            text("Unsaved changes").size(20),
-            text("Do you want to save your changes or discard them?"),
-            choices.spacing(6),
-        ];
-        let dialog = container(dialog.spacing(18)).padding(18).width(420);
-        let dialog = dialog.style(move |_| colours.dialog());
+        let choices = Row::new()
+            .push((!is_wide).then(space::horizontal))
+            .push(choice("ask-save", "Save", Message::SaveAndClose))
+            .push(choice("ask-discard", words::DISCARD, Message::CloseWithoutSaving))
+            .push(choice("ask-cancel", "Cancel", Message::KeepEditing));
+        let question = column![heading("Unsaved changes", colours), text(words::ASKS)];
+        let dialog = match upper {
+            Some(style) => container(column![
+                container(question.spacing(12)).padding(24).width(Fill).style(move |_| style),
+                rule::horizontal(1).style(move |_| colours.rule()),
+                container(choices.spacing(8)).padding(24),
+            ])
+            // Its line stays free.
+            .padding(1),
+            None => container(question.push(choices.spacing(6)).spacing(18)).padding(18),
+        };
+        let dialog = dialog.width(420).style(move |_| colours.dialog());
         opaque(container(dialog).center(Fill).style(move |_| colours.shade()))
     }
 
@@ -929,9 +959,7 @@ impl Window {
         let can_save = is_changed && !self.is_unfinished();
         let has_button = !matches!(self.page, Page::Screen { .. });
         let save = has_button.then(|| {
-            button(text("Save"))
-                .style(move |_, status| colours.main_button(status))
-                .on_press_maybe(can_save.then_some(Message::Save))
+            main_button(text("Save"), colours).on_press_maybe(can_save.then_some(Message::Save))
         });
         let unsaved = || {
             let document = self.document.as_ref().filter(|document| document.is_changed())?;
@@ -946,8 +974,104 @@ impl Window {
         let news = self.notice.clone().or_else(unsaved).unwrap_or_default();
         let bar = row![text(news).width(Fill)].push(save);
         // As high with a button as without.
-        container(bar.spacing(12).height(31).align_y(Center)).padding(12).into()
+        let height = colours.sizes().bar;
+        container(bar.spacing(12).height(height).align_y(Center)).padding(12).into()
     }
+}
+
+// Parts of the window, with the colours and sizes of the desktop
+
+fn plain_button<'a>(
+    content: impl Into<Element<'a, Message>>,
+    colours: Colours,
+) -> Button<'a, Message> {
+    let button = widget::button(content).padding(colours.sizes().button);
+    button.style(move |_, status| colours.button(status))
+}
+
+/// For the main thing to do.
+fn main_button<'a>(
+    content: impl Into<Element<'a, Message>>,
+    colours: Colours,
+) -> Button<'a, Message> {
+    plain_button(content, colours).style(move |_, status| colours.main_button(status))
+}
+
+fn small_button<'a>(name: &'a str, colours: Colours) -> Button<'a, Message> {
+    plain_button(text(name).size(colours.sizes().small_button), colours)
+}
+
+/// One of several things, of which one is chosen.
+fn option<'a>(name: &'a str, is_chosen: bool, colours: Colours) -> Button<'a, Message> {
+    plain_button(text(name), colours).style(move |_, status| colours.option(is_chosen, status))
+}
+
+/// An entry in a list, or a tab.
+fn entry<'a>(
+    content: impl Into<Element<'a, Message>>,
+    is_chosen: bool,
+    colours: Colours,
+) -> Button<'a, Message> {
+    plain_button(content, colours).style(move |_, status| colours.entry(is_chosen, status))
+}
+
+/// Where the bar of a chosen entry is.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Bottom,
+}
+
+/// With a bar if it is chosen, on a desktop that marks it in this way.
+fn with_bar<'a>(
+    entry: Button<'a, Message>,
+    is_chosen: bool,
+    side: Side,
+    colours: Colours,
+) -> Element<'a, Message> {
+    let Some(style) = colours.bar() else { return entry.into() };
+    let bar = container(space()).style(move |_| style);
+    let bar = is_chosen.then(|| match side {
+        Side::Left => container(bar.width(3).height(16)).center_y(Fill),
+        Side::Bottom => container(bar.width(16).height(3)).center_x(Fill).align_bottom(Fill),
+    });
+    // Also a stack without the bar, so that the entry is the same one afterwards.
+    stack![entry].push(bar).into()
+}
+
+fn heading<'a>(name: impl IntoFragment<'a>, colours: Colours) -> Text<'a> {
+    text(name).size(colours.sizes().heading).font(colours.sizes().heading_font)
+}
+
+/// Something that is less important.
+fn hint<'a>(content: impl IntoFragment<'a>, colours: Colours) -> Text<'a> {
+    text(content).size(colours.sizes().small_text).color(colours.quiet_text)
+}
+
+fn field<'a>(empty: &str, content: &str, colours: Colours) -> TextInput<'a, Message> {
+    let field = widget::text_input(empty, content).padding(colours.sizes().field);
+    field.style(move |_, status| colours.field(status))
+}
+
+fn switch<'a>(name: &'a str, is_on: bool, colours: Colours) -> Toggler<'a, Message> {
+    let switch = widget::toggler(is_on).label(name).size(colours.sizes().switch).spacing(10);
+    switch.style(move |_, status| colours.switch(status))
+}
+
+fn scroll<'a>(
+    content: impl Into<Element<'a, Message>>,
+    colours: Colours,
+) -> Scrollable<'a, Message> {
+    let width = colours.sizes().scroller;
+    let bar = Scrollbar::new().width(width).scroller_width(width);
+    let list = Scrollable::with_direction(content, scrollable::Direction::Vertical(bar));
+    list.style(move |theme, status| colours.scroll(scrollable::default(theme, status)))
+}
+
+/// Above every page, because the bar below them has other news.
+fn view_warning(reason: &str, colours: Colours) -> Element<'_, Message> {
+    let warning = container(text(reason)).padding([10, 12]).width(Fill);
+    container(warning.style(move |_| colours.warning())).padding(padding::all(12).bottom(0)).into()
 }
 
 /// The name of a style, and how it looks.
@@ -986,42 +1110,35 @@ fn whole_seconds(entered: &str) -> Option<u32> {
     entered.trim().parse().ok().filter(|seconds| *seconds > 0)
 }
 
+/// Which of the programs have a layout.
+fn which_have_layouts(programs: &[Application]) -> Vec<bool> {
+    let has_layout = |program: &Application| !layouts::for_program(&program.classes).is_empty();
+    programs.iter().map(has_layout).collect()
+}
+
 fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
     let mut list = Column::new().spacing(8);
     for (index, preset) in presets::all().iter().enumerate() {
-        let content = column![
-            text(preset.title.clone()),
-            text(describe(preset)).size(13).color(colours.quiet_text)
-        ]
-        .spacing(2);
-        let entry =
-            button(content).width(Fill).padding(12).style(move |_, status| colours.button(status));
+        let content =
+            column![text(preset.title.clone()), hint(describe(preset), colours)].spacing(2);
+        let entry = plain_button(content, colours).width(Fill).padding(12);
         list = list.push(entry.on_press(Message::PickPreset(index)));
     }
-    let own = button(text("Own function"))
-        .style(move |_, status| colours.main_button(status))
-        .on_press(Message::OwnFunction);
-    let cancel = button(text("Cancel"))
-        .style(move |_, status| colours.button(status))
-        .on_press(Message::Cancel);
+    let own = main_button(text("Own function"), colours).on_press(Message::OwnFunction);
+    let cancel = plain_button(text("Cancel"), colours).on_press(Message::Cancel);
     let buttons = row![own, cancel].spacing(8);
-    column![text("What should the dial do?").size(20), list, buttons].spacing(16).into()
+    column![heading("What should the dial do?", colours), list, buttons].spacing(16).into()
 }
 
 fn view_group_name(is_new: bool, title: &str, colours: Colours) -> Element<'_, Message> {
-    let heading = if is_new { "New group" } else { "Rename group" };
-    let name = text_input("Name", title).id("title").on_input(Message::Title);
-    let name = name.style(move |_, status| colours.field(status));
-    column![text(heading).size(20), name, done_and_cancel(colours)].spacing(16).into()
+    let title = field("Name", title, colours).id("title").on_input(Message::Title);
+    let name = if is_new { "New group" } else { "Rename group" };
+    column![heading(name, colours), title, done_and_cancel(colours)].spacing(16).into()
 }
 
 fn done_and_cancel<'a>(colours: Colours) -> Element<'a, Message> {
-    let done = button(text("Done"))
-        .style(move |_, status| colours.main_button(status))
-        .on_press(Message::Done);
-    let cancel = button(text("Cancel"))
-        .style(move |_, status| colours.button(status))
-        .on_press(Message::Cancel);
+    let done = main_button(text("Done"), colours).on_press(Message::Done);
+    let cancel = plain_button(text("Cancel"), colours).on_press(Message::Cancel);
     row![done, cancel].spacing(8).into()
 }
 
@@ -1135,7 +1252,8 @@ impl Editor {
         }
     }
 
-    fn update(&mut self, message: Message) {
+    /// Returns what the user should know about it.
+    fn update(&mut self, message: Message) -> Option<&'static str> {
         match message {
             Message::Title(title) => self.title = title,
             Message::ForPressing(is_for_pressing) => {
@@ -1161,9 +1279,12 @@ impl Editor {
             Message::Record(slot) => self.recording = Some((slot, Recorder::default())),
             Message::CancelRecording => self.recording = None,
             Message::FocusLost => {
-                if let Some((_, recorder)) = &mut self.recording {
-                    *recorder = Recorder::default();
+                let (_, recorder) = self.recording.as_mut()?;
+                if words::KEPT_SHORTCUT.is_some() && recorder.holds_meta() {
+                    self.recording = None;
+                    return words::KEPT_SHORTCUT;
                 }
+                *recorder = Recorder::default();
             }
             Message::KeyPressed(key) => {
                 if let Some((_, recorder)) = &mut self.recording {
@@ -1171,15 +1292,18 @@ impl Editor {
                 }
             }
             Message::KeyReleased(key) => {
-                if let Some((slot, recorder)) = &mut self.recording
-                    && let Some(keys) = recorder.release(key)
-                {
-                    self.actions[*slot as usize].action = Some(Action::Keys(keys));
-                    self.recording = None;
+                let (slot, recorder) = self.recording.as_mut()?;
+                let keys = recorder.release(key)?;
+                let slot = *slot;
+                self.recording = None;
+                if words::KEPT_SHORTCUT.is_some() && is_kept_part(&keys) {
+                    return words::KEPT_SHORTCUT;
                 }
+                self.actions[slot as usize].action = Some(Action::Keys(keys));
             }
             _ => {}
         }
+        None
     }
 
     fn is_changed(&self) -> bool {
@@ -1232,12 +1356,11 @@ impl Editor {
     }
 
     fn view(&self, colours: Colours, is_behind: bool) -> Element<'_, Message> {
-        let heading = if self.index.is_some() { "Change function" } else { "Own function" };
-        let title = text_input("Name", &self.title).id("title").on_input(Message::Title);
-        let title = title.style(move |_, status| colours.field(status));
+        let title = field("Name", &self.title, colours).id("title").on_input(Message::Title);
         let when = |name, is_for_pressing| {
             let choice =
                 radio(name, is_for_pressing, Some(self.is_for_pressing), Message::ForPressing);
+            let choice = choice.size(colours.sizes().choice);
             let choice = choice.style(move |_, status| colours.radio(status));
             container(choice).id(if is_for_pressing { "for-pressing" } else { "for-turning" })
         };
@@ -1246,8 +1369,9 @@ impl Editor {
         for slot in slots {
             actions = actions.push(self.view_action(*slot, colours, is_behind));
         }
+        let name = if self.index.is_some() { "Change function" } else { "Own function" };
         column![
-            text(heading).size(20),
+            heading(name, colours),
             title,
             row![when("Turning the ring", false), when("Pressing the centre", true)].spacing(24),
             actions,
@@ -1265,6 +1389,8 @@ impl Editor {
             Message::ActionKind(slot, kind)
         })
         .width(140)
+        .padding(colours.sizes().button)
+        .handle(colours.handle())
         .style(move |_, status| colours.choice(status))
         .menu_style(move |_| colours.menu());
         // An open list would be above the dialog. In another widget, it is a new one.
@@ -1274,8 +1400,7 @@ impl Editor {
                 Some((recorded, recorder)) if *recorded == slot => {
                     let keys = label(recorder.keys());
                     let hint = if keys.is_empty() { "Press the keys now".into() } else { keys };
-                    let cancel = button(text("Cancel recording").size(13))
-                        .style(move |_, status| colours.button(status));
+                    let cancel = small_button("Cancel recording", colours);
                     row![text(hint).width(Fill), cancel.on_press(Message::CancelRecording)]
                 }
                 _ => {
@@ -1283,8 +1408,7 @@ impl Editor {
                         Some(Action::Keys(names)) => label(names),
                         _ => "No keys yet".into(),
                     };
-                    let record = button(text("Record keys").size(13))
-                        .style(move |_, status| colours.button(status));
+                    let record = small_button("Record keys", colours);
                     let record = container(record.on_press(Message::Record(slot)));
                     row![text(keys).width(Fill), record.id(format!("record-{}", slot.id()))]
                 }
@@ -1293,10 +1417,10 @@ impl Editor {
             .align_y(Center)
             .into(),
             (ActionKind::Command, Some(Action::Command(command))) => {
-                text_input("Command, for example konsole", command)
+                let example = format!("Command, for example {}", words::EXAMPLE_COMMAND);
+                field(&example, command, colours)
                     .id(format!("command-{}", slot.id()))
                     .on_input(move |command| Message::Command(slot, command))
-                    .style(move |_, status| colours.field(status))
                     .into()
             }
             _ => space().into(),

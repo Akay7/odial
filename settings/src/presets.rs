@@ -1,6 +1,9 @@
 //! The ready-made functions.
 
 use crate::document::{Action, Document, Function, Menu};
+use crate::platform::keys::REDO;
+
+pub(crate) const UNDO: &[&str] = &["LEFTCTRL", "Z"];
 
 /// Turning sends a shortcut. The names of the keys are without `KEY_`, and the icon is one of
 /// Breeze's actions.
@@ -34,12 +37,7 @@ pub fn all() -> Vec<Function> {
         Document::parse("").expect("odial accepts an empty configuration").functions(Menu::Normal);
     presets.extend([
         shortcuts("Zoom", "zoom-in", &["LEFTCTRL", "EQUAL"], &["LEFTCTRL", "MINUS"]),
-        shortcuts(
-            "Undo and redo",
-            "edit-undo",
-            &["LEFTCTRL", "LEFTSHIFT", "Z"],
-            &["LEFTCTRL", "Z"],
-        ),
+        shortcuts("Undo and redo", "edit-undo", REDO, UNDO),
         shortcuts(
             "Switch tab",
             "tab-duplicate",
