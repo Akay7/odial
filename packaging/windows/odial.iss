@@ -52,7 +52,7 @@ WinVersionTooLowError=odial needs Windows 11 24H2 or newer.
 WizardSelectTasks=The dial of ASUS
 SelectTasksDesc=Only one program can react to the dial on the touchpad.
 SelectTasksLabel2=Setup has found the dial of ASUS. odial waits as long as that is switched on.%n%nThis only concerns the service "ASUS Dial Service". The touchpad works as before, and uninstalling odial switches the dial of ASUS on again.
-FinishedLabel=odial is installed. Swipe from the icon in the corner of the touchpad a little towards its centre to switch the dial on.%n%n"Dial settings" in the Start menu gives each app its own dial menu.
+FinishedLabel=odial is installed. Swipe from the icon in the corner of the touchpad a little towards its centre to switch the dial on.%n%n"odial settings" in the Start menu gives each app its own dial menu.
 ConfirmUninstall=Remove %1 from this computer? The dial menus of each account are kept.
 
 [Tasks]
@@ -72,7 +72,7 @@ Source: "{#Root}\LICENSES\GPL-3.0-or-later.txt"; DestDir: "{app}\LICENSES"; Flag
 Source: "{#Root}\display\icons\LICENSE"; DestDir: "{app}\LICENSES"; DestName: "Fluent-icons-MIT.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{commonprograms}\Dial settings"; Filename: "{app}\odial-settings.exe"; Comment: "Sets up the dial menu of each app"
+Name: "{commonprograms}\odial settings"; Filename: "{app}\odial-settings.exe"; Comment: "Sets up the dial menu of each app"
 
 [Registry]
 ; Windows starts it for every account that signs in, with ordinary rights.
@@ -246,7 +246,7 @@ begin
       // Then it is ended with the others.
       if IsUnattended then
         break;
-      if SuppressibleMsgBox('The window "Dial settings" is still open. It may have a question about changes that are not saved.' + #13#10#13#10 +
+      if SuppressibleMsgBox('The window "odial settings" is still open. It may have a question about changes that are not saved.' + #13#10#13#10 +
         'Answer it, then choose Retry.', mbConfirmation, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then begin
         Result := False;
         exit;
@@ -254,7 +254,7 @@ begin
     end;
   end;
   if not IsUnattended and IsRunning('odial-settings.exe', False) then
-    Result := SuppressibleMsgBox('The window "Dial settings" is open in another account. Changes there that are not saved get lost.',
+    Result := SuppressibleMsgBox('The window "odial settings" is open in another account. Changes there that are not saved get lost.',
       mbConfirmation, MB_OKCANCEL, IDOK) = IDOK;
 end;
 
@@ -301,7 +301,7 @@ begin
   RanBefore := IsRunning('odial.exe', True);
   // First, because this is where the user can still change their mind.
   if not CloseSettings(IsUnattended) then begin
-    Result := 'Nothing was changed, because the window "Dial settings" is still open. Close it and try again.';
+    Result := 'Nothing was changed, because the window "odial settings" is still open. Close it and try again.';
     exit;
   end;
   // Again, because saving in that window starts odial.

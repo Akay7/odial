@@ -15,6 +15,7 @@ use odial::files;
 use odial::platform::files::CONFIG_HELP;
 use odial::platform::log;
 use odial::preview::Draft;
+use odial_settings::NAME;
 use odial_settings::applications::in_time;
 use odial_settings::link::Link;
 use odial_settings::platform::window as native;
@@ -129,7 +130,7 @@ fn run(path: PathBuf, is_usual: bool, platform_specific: PlatformSpecific) -> ic
     };
     iced::application(boot, update, Window::view)
         .settings(native::settings())
-        .title("odial settings")
+        .title(NAME)
         .theme(Window::theme)
         .window(settings)
         .subscription(subscription)

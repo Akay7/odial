@@ -22,7 +22,7 @@ odial is installed, updated and removed as a whole, but it consists of three pro
 |---|---|---|---|
 | `odial` | The driver: reads the dial, presses keys, scrolls and starts commands | From login on | Yes |
 | `odial-display` | Draws the dial on the screen | From login on | No |
-| `odial-settings` | The window **Dial settings** | Only while it is open | No |
+| `odial-settings` | The window **odial settings** | Only while it is open | No |
 
 They are separate so that only the driver gets access to the devices. Drawing windows takes a lot of code, and none of it needs that access. The driver also works without the other two: you then do not see the dial on the screen, and edit the configuration file yourself.
 
@@ -121,7 +121,7 @@ Do step 1 again to switch the dial off. To let it also switch off by itself when
 
 ## Configure
 
-Click on the dial on the screen, hold its centre on the touchpad for a second, or open **Dial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then ask whether to add it. This also works while the game has the mouse. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
+Click on the dial on the screen, hold its centre on the touchpad for a second, or open **odial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then ask whether to add it. This also works while the game has the mouse. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
 
 **Reset to default** brings back the menu that odial came with, for all other apps and for each app with a ready-made menu. What you added there is gone then. On the page of a ready-made function, such as Volume, the same button only resets this function, with its key. Without a default there is no such button. As with every change to a menu, nothing is final before **Save**.
 
@@ -212,7 +212,7 @@ It replaces `dialpad_ui.py` of the Python project, which does not work with odia
 
 - `journalctl --user -u odial` shows what odial is doing. For more detail, run `ODIAL_LOG=odial=debug odial` in a terminal after stopping the service. The installed odial never logs touches, because any program could read them that way.
 - **"may not open /dev/input/…" or "cannot create a virtual device":** you started a copy of the program instead of the installed one, the installed file lost its group, or the udev rules are missing or not active yet. `ls -l $(which odial)` must start with `-rwxr-sr-x` and show `root odial`. Install odial again as above and reboot.
-- **Nothing appears on the screen:** see whether **Dial settings** → **Dial on the screen** has it switched off, or the menu of the app that you use. If not, `systemctl --user status odial-display` shows whether the display runs and why not.
+- **Nothing appears on the screen:** see whether **odial settings** → **Dial on the screen** has it switched off, or the menu of the app that you use. If not, `systemctl --user status odial-display` shows whether the display runs and why not.
 - **The touchpad stays off:** odial switches it off in KDE while you use the dial. Starting odial again switches it back on. You can also do it in System Settings → Mouse & Touchpad.
 
 ## Remove
@@ -251,7 +251,7 @@ You need a ProArt PX13 with Windows 11 24H2 or newer. `winver` shows your versio
 3. Open it. Windows says that it protected your PC, because the file has no signature. Choose **More info**, then **Run anyway**. After that, Windows asks for an administrator.
 4. If the dial of ASUS is on, Setup offers to switch it off. Leave that selected: odial waits as long as the dial of ASUS is on. [More about that](#the-dial-of-asus).
 
-Then odial runs. Swipe from the icon in the corner of the touchpad a little towards its centre, and the dial lights up. **Dial settings** is in the Start menu.
+Then odial runs. Swipe from the icon in the corner of the touchpad a little towards its centre, and the dial lights up. **odial settings** is in the Start menu.
 
 **The checksum** shows that the download is complete and the same file as in the release. Download the file that ends with `.sha256` too, open PowerShell and type this. It must say `True`:
 
@@ -269,7 +269,7 @@ If a virus scanner complains about odial, please [report it](https://github.com/
 ### Accounts and the start on Windows
 
 - odial starts for every account that signs in, without the rights of an administrator. Each account has its own configuration.
-- If you do not want that for your account, switch off **Start odial when I sign in** in **Dial settings**, under **Dial on the screen**. Or do it in PowerShell, `on` instead of `off` undoes it:
+- If you do not want that for your account, switch off **Start odial when I sign in** in **odial settings**, under **Dial on the screen**. Or do it in PowerShell, `on` instead of `off` undoes it:
 
   ```powershell
   cd "C:\Program Files\odial"
@@ -279,8 +279,8 @@ If a virus scanner complains about odial, please [report it](https://github.com/
   **Startup Apps** in Windows still shows odial as on then, because it is about all accounts.
 
 - An administrator can switch it off for all accounts under **Startup Apps**. Search for that in the Start menu, or open **Apps**, **Startup** in the settings of Windows.
-- **Dial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. If it is switched off for all accounts, a button there opens **Startup Apps**. Switching it on in **Dial settings** also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
-- `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **Dial settings**:
+- **odial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. If it is switched off for all accounts, a button there opens **Startup Apps**. Switching it on in **odial settings** also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
+- `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **odial settings**:
 
   ```powershell
   cd "C:\Program Files\odial"
@@ -332,7 +332,7 @@ Leave the service `AsusDialPadService` on. It belongs to the driver of the touch
 What is written above about [using](#use) and [configuring](#configure) odial also applies here, except for this:
 
 - **Switching the dial on and off:** the driver of ASUS has a dial of its own, which the swipe from the corner icon switches together with the light, and odial goes along with it: its dial is on while the light is. So the dial never goes off by itself, and the setting `idle_timeout` has no effect. If the touchpad has another driver, odial switches the dial and the light itself, as on Linux.
-- **Settings:** a click on the dial on the screen or **Dial settings** in the Start menu opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The style with the colours of the desktop is called "Windows colours".
+- **Settings:** a click on the dial on the screen or **odial settings** in the Start menu opens the same window as on Linux, with the look of Windows 11 and the programs of your Start menu. The style with the colours of the desktop is called "Windows colours".
 - **The file** is `%APPDATA%\odial\config.toml`. The first **Save** creates it, and `default.toml` in `C:\Program Files\odial` explains every setting. After changing it yourself, check and apply it:
 
   ```powershell
@@ -363,14 +363,14 @@ What is written above about [using](#use) and [configuring](#configure) odial al
 
 ### If something is wrong on Windows
 
-- **Dial settings** says so if the dial of ASUS keeps odial from working.
+- **odial settings** says so if the dial of ASUS keeps odial from working.
 - The folder `%LOCALAPPDATA%\odial` has a log for each program. `odial.log` says what odial is doing, `odial-session.log` whether it was started, and `odial-display.log` why nothing appears on the screen. This shows the end of the first one:
 
   ```powershell
   Get-Content "$env:LOCALAPPDATA\odial\odial.log" -Tail 20 -Encoding UTF8
   ```
 
-- If odial does not run, sign out and in again, or start it as shown [above](#accounts-and-the-start-on-windows). Also see whether **Start odial when I sign in** is switched on in **Dial settings**.
+- If odial does not run, sign out and in again, or start it as shown [above](#accounts-and-the-start-on-windows). Also see whether **Start odial when I sign in** is switched on in **odial settings**.
 
 ### Remove from Windows
 

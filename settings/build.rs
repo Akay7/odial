@@ -2,5 +2,5 @@
 mod resources;
 
 fn main() {
-    resources::build_in("odial-settings", "Dial settings", "..");
+    resources::build_in("odial-settings", "odial settings", "..");
 }

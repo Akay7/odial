@@ -7,7 +7,7 @@ One installer SHALL install all programs for all accounts of the computer, with 
 
 #### Scenario: Fresh installation
 - **WHEN** the user runs the installer and accepts
-- **THEN** the dial works without signing out, and "Dial settings" is found in the Start menu
+- **THEN** the dial works without signing out, and "odial settings" is found in the Start menu
 
 #### Scenario: Account without administrator rights
 - **WHEN** a user without administrator rights runs the installer and an administrator types their password into the prompt

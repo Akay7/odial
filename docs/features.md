@@ -51,6 +51,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 50 | Clearer page for a function (`clearer-function-page`) | In the settings, the keys of a function are round choices, and the button that ends the page says what it does, with a sentence about when the dial uses the changes | in progress |
 | 51 | Reset to default (`reset-to-default`) | In the settings, a ready-made menu or function can be brought back as odial came with it | in progress |
 | 52 | Telling when the start is off (`tell-when-start-is-off`) | On Windows, the settings say so if odial does not start at sign-in, because the user or an administrator has switched that off | in progress |
+| 53 | One name for the settings (`rename-settings-window`) | The settings window is called "odial settings" in the program menu, in the Start menu and in Setup, as in its title bar, and no longer "Dial settings" | in progress |
 
 ## Windows 11 on the ProArt PX13
 

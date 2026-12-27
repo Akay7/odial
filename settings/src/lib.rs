@@ -2,6 +2,9 @@
 //!
 //! What it needs from the system is in `linux` and `windows`, which offer the same as `platform`.
 
+/// What the window is called everywhere. The entries in the program menus and `build.rs` have it too.
+pub const NAME: &str = "odial settings";
+
 pub mod applications;
 pub mod colours;
 pub mod document;

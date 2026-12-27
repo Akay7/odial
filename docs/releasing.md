@@ -34,7 +34,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 | Do | What must be seen |
 |---|---|
 | Open Setup as an ordinary user, while the dial of ASUS is on | The warning that the file has no signature, then the question for an administrator, then the offer to switch off the dial of ASUS, which is selected |
-| Finish Setup | The last page says how to switch the dial on, and nothing about a problem. **Dial settings** is in the Start menu with the icon of odial |
+| Finish Setup | The last page says how to switch the dial on, and nothing about a problem. **odial settings** is in the Start menu with the icon of odial |
 | Look into the Task Manager, "Details", with the columns "User name" and "Elevated" | `odial.exe` twice and `odial-display.exe` once, for you and not elevated |
 | Look into **Startup Apps** in the settings of Windows | odial is there, by that name |
 | Restart and sign in | odial runs, no terminal opens, and the dial of ASUS does not appear |
@@ -86,7 +86,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 | Switch **Start odial when I sign in** off, then open Setup while odial still runs | odial runs again, and the switch is still off |
 | Open Setup in the second account, with the password of an administrator | odial runs for that account, and not for the administrator |
 | Open Setup with "Run as administrator" | The last page says that odial starts at the next sign-in |
-| Switch the start off under **Startup Apps**, as administrator, restart, and switch it on again | odial does not run in any account, and then does again. **Dial settings** shows no switch while it is off, but says why, with a button that opens **Startup Apps**. At the bottom of the menus it says that odial does not start |
+| Switch the start off under **Startup Apps**, as administrator, restart, and switch it on again | odial does not run in any account, and then does again. **odial settings** shows no switch while it is off, but says why, with a button that opens **Startup Apps**. At the bottom of the menus it says that odial does not start |
 
 **Removing**
 
@@ -94,7 +94,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 |---|---|
 | Uninstall while the dial is on | The light goes off, `C:\Program Files\odial` is gone, and the dial of ASUS works as before, at the latest after signing in again |
 | Install again | All menus are there |
-| Install without the offer | The dial of ASUS goes on working. odial waits, and **Dial settings** says why |
+| Install without the offer | The dial of ASUS goes on working. odial waits, and **odial settings** says why |
 | Uninstall from the second account, with the password of an administrator, while the dial is on | odial is gone. The light may stay on, and a swipe switches it off |
 
 ## The weekly run

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Dial settings
+Name=odial settings
 Comment=Set up the dial menu of each app
 Exec=/usr/local/bin/odial-settings
 Icon=input-touchpad

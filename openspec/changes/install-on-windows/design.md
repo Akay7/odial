@@ -101,7 +101,7 @@ SetupMutex=odial-setup,Global\odial-setup
 
 - **Files** in `C:\Program Files\odial`, all with `ignoreversion`: the three programs, `default.toml` (from `config/default-windows.toml`), and `LICENSE`, `THIRD-PARTY.txt` and `LICENSES` with `Apache-2.0.txt`, `GPL-3.0-or-later.txt` and `Fluent-icons-MIT.txt`. No `OFL-1.1.txt`: the font Cantarell comes with a library that is only used for Wayland.
 - **The folder** cannot be chosen in the window. It gets its access rights from `Program Files`. A folder such as `C:\odial` could be changed by every user. `/DIR=` still works, so `PrepareToInstall` refuses everything that is not below `Program Files`, with status 7.
-- **`[Icons]`**: `{commonprograms}\Dial settings`, without a folder of its own.
+- **`[Icons]`**: `{commonprograms}\odial settings`, without a folder of its own.
 - **`[Registry]`**: decision 4, with `uninsdeletevalue`. Uninstalling also deletes what Windows keeps for it under `StartupApproved`. Otherwise an odial that is installed later would stay switched off without a reason that anybody sees.
 - **Cancelling** is not possible while files are copied, because Inno Setup does not bring replaced files back. It can still fail there, for example if another program has a file open. Then it takes back what it has added, also the start at sign-in, and what was replaced stays replaced. So `DeinitializeSetup` starts odial again if it ran before, and says that Setup has to be opened once more. A user can also choose to skip a file, against the advice in that window.
 - **`WinVersionTooLowError`** says "odial needs Windows 11 24H2 or newer".

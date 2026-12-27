@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $app = Join-Path $env:ProgramFiles 'odial'
-$shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Dial settings.lnk'
+$shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\odial settings.lnk'
 $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $uninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
@@ -205,7 +205,7 @@ function Test-First {
         $about = (Get-Item -LiteralPath "$app\$_").VersionInfo
         "$($about.FileDescription) $($about.ProductVersion)"
     }
-    $expected = "odial $version", "odial display $version", "Dial settings $version"
+    $expected = "odial $version", "odial display $version", "odial settings $version"
     Expect 'Windows knows the names and versions of the programs' $expected $names
     $notices = Get-Content -LiteralPath "$app\THIRD-PARTY.txt" -Encoding UTF8
     $first = $notices | Where-Object { $_ -like 'Rust standard library*' } | Select-Object -First 1
