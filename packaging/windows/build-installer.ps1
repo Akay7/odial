@@ -69,7 +69,8 @@ try {
         # Nothing of an earlier version may be published with it.
         if (Test-Path -LiteralPath $folder) { Remove-Item -Recurse -Force -LiteralPath $folder }
         New-Item -ItemType Directory $folder | Out-Null
-        & $Iscc /Qp "/DVersion=$version" "/DPrograms=$programs" "/DNotices=$notices" $Options `
+        # Not quiet, because it would not show warnings then.
+        & $Iscc "/DVersion=$version" "/DPrograms=$programs" "/DNotices=$notices" $Options `
             "/O$folder" "/F$Name" packaging\windows\odial.iss | Out-Host
         Assert-Success 'ISCC'
         Join-Path $folder "$Name.exe"

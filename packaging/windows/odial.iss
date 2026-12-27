@@ -125,7 +125,8 @@ end;
 // Runs a program of Windows. The result is its status, or -1 if it did not start.
 function Run(const Name, Parameters: String): Integer;
 begin
-  if not Exec(ExpandConstant('{sys}\') + Name, Parameters, '', SW_HIDE, ewWaitUntilTerminated, Result) then
+  // Not the 32-bit one, which Exec takes in this 32-bit Setup since version 7 of Inno Setup.
+  if not ExecWithNativeSysDir(ExpandConstant('{sys}\') + Name, Parameters, '', SW_HIDE, ewWaitUntilTerminated, Result) then
     Result := -1;
   Log(Format('%s %s: %d', [Name, Parameters, Result]));
 end;

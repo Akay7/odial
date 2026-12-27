@@ -52,7 +52,7 @@ Only looked at, nothing was changed.
 
 ## Goals / Non-Goals
 
-**Goals:** the installer that is published is the very file that was checked. Setup only replaces files when nothing of odial runs any more, and says so if not all of them could be replaced. What was changed for ASUS can always be undone.
+**Goals:** the installer that is published is the very file that GitHub has checked. Setup only replaces files when nothing of odial runs any more, and says so if not all of them could be replaced. What was changed for ASUS can always be undone.
 
 **Non-Goals:** a signature, winget, the Microsoft Store, updates by itself, Windows on ARM, other languages than English. A new `PATH`: the README names the full path of `odial.exe`.
 
@@ -69,7 +69,7 @@ https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x
 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
 ```
 
-The trial on the laptop was done with 6.7.4. The change to the newest version came before the first release, so that no user has to update from one to the other. According to its list of changes, version 7 can update what version 6 has installed. `odial.iss` uses nothing that was removed or got another meaning, and compiles without a change and without warnings. Setup itself stays a 32-bit program, which is the default of both versions; the programs that it installs are for 64 bits. Its logs have UTC times from now on, like those of odial.
+The trial on the laptop was done with 6.7.4. The change to the newest version came before the first release, so that no user has to update from one to the other. Setup itself stays a 32-bit program, which is the default of both versions; the programs that it installs are for 64 bits. In such a Setup, `Exec` now starts the 32-bit `taskkill.exe` and `sc.exe` for `{sys}`. They do the same, but `ExecWithNativeSysDir` starts those that were tried. Nothing else in `odial.iss` was removed or got another meaning, and it compiles without warnings. The lines in the log of Setup still have the local time; only the dates of files in it are in UTC.
 
 It installs into `target/inno-setup` with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`, so no administrator is needed.
 

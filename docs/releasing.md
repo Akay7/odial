@@ -15,15 +15,13 @@ A version tag publishes a GitHub release and sends the same version to the [open
 
 If the tag does not match the versions, or a check, the package build or the installer for Windows fails, nothing is published, also not for the other system. Try the version check beforehand with `packaging/check-version.sh v0.2.0`.
 
-The first release with the installer: remove the two lines at the beginning of "Windows" in the README, which say that there is none yet.
-
 ## Check on the laptop with Linux
 
 The system tests simulate the touchpad. What they cannot show needs a short look on a real one before the tag: the light goes on and off, the swipe and the ring feel right, and the pointer stays still while the dial turns.
 
 ## Check on the laptop with Windows
 
-GitHub's computers have no touchpad, no dial of ASUS and nobody who answers a window. So the following is done by hand before a tag, on a ProArt PX13 with the programs of ASUS. Take the installer of the commit from its run on GitHub: "Actions", the run, "Artifacts", `windows-installer`. It is the file that the release publishes.
+GitHub's computers have no touchpad, no dial of ASUS and nobody who answers a window. So the following is done by hand before a tag, on a ProArt PX13 with the programs of ASUS. Take the installer of the commit from its run on GitHub: "Actions", the run, "Artifacts", `windows-installer`. The tag builds the installer again from the same commit, and publishes that one after the same checks.
 
 It needs an administrator, a second account without administrator rights, and a mouse. What is not as described is a reason not to publish.
 
