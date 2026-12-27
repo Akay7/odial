@@ -105,6 +105,7 @@ fn the_defaults_of_earlier_versions_still_are_the_defaults() {
         // Since 0.5.0, the dial does not switch off by itself. An older copy goes on as it was.
         let idle_timeout =
             file.contains("\nidle_timeout = 120").then_some(Duration::from_secs(120));
+        assert_eq!(old.settings.idle_timeout, idle_timeout);
         let settings = Settings { idle_timeout: new.settings.idle_timeout, ..old.settings };
         assert_eq!(settings, new.settings);
         // Files name their style since 0.4.0, and each system has another usual one.
