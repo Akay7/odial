@@ -9,12 +9,15 @@ use odial::config::{
 const FIRST: &str = include_str!("configs/0.1.0.toml");
 const GROUPS: &str = include_str!("configs/0.3.0.toml");
 const STYLES: &str = include_str!("configs/0.4.0.toml");
+const MODIFIERS: &str = include_str!("configs/0.5.0.toml");
 const CURRENT: &str = include_str!("configs/current.toml");
 const LATER: &str = include_str!("configs/later.toml");
-const DEFAULTS: [&str; 3] = [
+const DEFAULTS: [&str; 5] = [
     include_str!("configs/default-0.1.0.toml"),
     include_str!("configs/default-0.3.0.toml"),
     include_str!("configs/default-0.4.0.toml"),
+    include_str!("configs/default-0.5.0.toml"),
+    include_str!("configs/default-windows-0.5.0.toml"),
 ];
 
 const PRESS: &str = "title = \"T\"\npress = { scroll = 1 }\n";
@@ -99,12 +102,17 @@ fn files_of_earlier_versions_keep_their_meaning() {
 fn the_defaults_of_earlier_versions_still_are_the_defaults() {
     for file in DEFAULTS {
         let (old, new) = (parse(file), parse(""));
-        // The dial no longer switches off by itself, but a copied file goes on as it was.
-        assert_eq!(old.settings.idle_timeout, Some(Duration::from_secs(120)));
+        // Since 0.5.0, the dial does not switch off by itself. An older copy goes on as it was.
+        let idle_timeout =
+            file.contains("\nidle_timeout = 120").then_some(Duration::from_secs(120));
         let settings = Settings { idle_timeout: new.settings.idle_timeout, ..old.settings };
         assert_eq!(settings, new.settings);
-        // The file of 0.4.0 names its style, which is not the usual one on Windows.
-        let style = if file.contains("style = ") { Style::Classic } else { new.display.style };
+        // Files name their style since 0.4.0, and each system has another usual one.
+        let style = match file.lines().find(|line| line.starts_with("style = ")) {
+            Some(line) if line.contains("\"windows\"") => Style::Windows,
+            Some(_) => Style::Classic,
+            None => new.display.style,
+        };
         assert_eq!(old.display, Display { style, ..new.display });
         assert_eq!(titles(&parse(file), "any"), ["Scroll", "Volume", "Brightness"]);
         assert_eq!(old.ignored, [""; 0]);
@@ -125,8 +133,9 @@ fn check_styles(config: &Config) {
 
 #[test]
 fn every_setting_of_this_version_is_known() {
-    // The first is the file of 0.4.0, which stays as it is.
-    for (file, ignored) in [(STYLES, swipe_is_gone(9)), (CURRENT, vec![])] {
+    // The first two are those of 0.4.0 and 0.5.0, which stay as they are.
+    let files = [(STYLES, swipe_is_gone(9)), (MODIFIERS, vec![]), (CURRENT, vec![])];
+    for (file, ignored) in files {
         let config = parse(file);
         check_common(&config);
         check_groups(&config);
@@ -134,7 +143,8 @@ fn every_setting_of_this_version_is_known() {
         assert_eq!(config.ignored, ignored);
     }
     let modifier = |file| parse(file).default.functions[0].modifier;
-    assert_eq!((modifier(STYLES), modifier(CURRENT)), (None, Some(Modifier::Shift)));
+    let shift = Some(Modifier::Shift);
+    assert_eq!([STYLES, MODIFIERS, CURRENT].map(modifier), [None, shift, shift]);
 }
 
 #[test]
