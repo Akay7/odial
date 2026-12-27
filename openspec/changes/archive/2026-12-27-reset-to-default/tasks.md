@@ -11,6 +11,6 @@
 
 ## 3. Checks and review
 
-- [ ] 3.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
-- [ ] 3.2 On the PX13 with Windows, with the owner: reset a function and a menu
+- [x] 3.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
+- [x] 3.2 On the PX13 with Windows, with the owner: reset a function and a menu
 - [x] 3.3 Independent review done and findings resolved

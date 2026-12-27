@@ -619,3 +619,137 @@ Below the keys of a function, the window SHALL say what holding the chosen key d
 #### Scenario: Menu without keys
 - **WHEN** the user opens a menu in which no function has a key
 - **THEN** there is a tip below its buttons, and it is gone as soon as a function has a key
+
+### Requirement: Finishing a page
+The page for a function and the page for the name of a group SHALL end with a button that puts what was entered into the menu, and one that drops it. The first SHALL say "Add to menu" for something new and "Keep changes" otherwise.
+
+#### Scenario: Existing function
+- **WHEN** the user opens Volume to change it
+- **THEN** the page ends with "Keep changes" and "Cancel"
+
+#### Scenario: New function
+- **WHEN** the user adds an own function
+- **THEN** the page ends with "Add to menu" and "Cancel"
+
+#### Scenario: Something else is chosen first
+- **WHEN** the user has changed something on the page and chooses another app
+- **THEN** the page stays, and the window names the two buttons of this page
+
+### Requirement: What a finished page changes
+Below the buttons that end such a page, the window SHALL say that the dial then uses the changes as long as the window is open, and that saving makes them permanent. For a group without functions, it SHALL say instead that the dial shows the group as soon as it has a function, and that it can only be saved then.
+
+#### Scenario: Function
+- **WHEN** the user opens Volume to change it
+- **THEN** the page says that the dial uses the changes while the window is open, and that Save makes them permanent
+
+#### Scenario: New group
+- **WHEN** the user adds a group
+- **THEN** the page for its name says that the dial shows the group as soon as it has a function
+
+### Requirement: Choices and buttons differ
+On the page for a function, what is chosen SHALL look different from the buttons that do something. The keys SHALL look like the choice between turning and pressing.
+
+#### Scenario: Key and button
+- **WHEN** Volume has the key Ctrl and its page is open
+- **THEN** Ctrl has a filled circle, and only "Keep changes" is a button in the colour for the main thing to do
+
+### Requirement: Resetting a menu
+The menu for all other applications, and that of an application with a layout, SHALL have a button that brings back the functions which they have at first. It SHALL only work if the functions differ from those. Whether the dial is shown for the application, its name and what it is recognised by SHALL stay. The menu of any other application, one that is only for some windows of a program, and a group SHALL NOT have the button.
+
+#### Scenario: All other apps
+- **WHEN** the user has given Volume the key Ctrl and added "Undo and redo", and resets the menu for all other apps
+- **THEN** it has the built-in functions again, without a key, and "Undo and redo" is gone
+
+#### Scenario: Known app
+- **WHEN** the user has deleted Zoom from the menu for Firefox, and resets it
+- **THEN** it has the functions of its layout, in their order
+
+#### Scenario: Unknown app
+- **WHEN** the user opens the menu of an app without a layout
+- **THEN** there is no such button
+
+#### Scenario: Not saved yet
+- **WHEN** the user resets a menu and closes the window without saving
+- **THEN** the file is as it was before
+
+### Requirement: Comments after a reset
+Resetting a menu SHALL keep the comments above its first function that have an empty line below them, and all comments at the top of the file. Those of the functions that it replaces SHALL go with them.
+
+#### Scenario: Note at the top of the file
+- **WHEN** the file begins with the comment "My dial", the functions for all other apps follow, and the user resets them
+- **THEN** the file still begins with this comment
+
+#### Scenario: Comment about a function
+- **WHEN** a comment is right above the first function of an app, below its other settings, and the user resets the menu of this app
+- **THEN** the comment is gone
+
+### Requirement: Resetting a function
+The page of a function SHALL have a button that brings back its default, if there is a ready-made function with the title that it had when the page was opened: first one of the menu's own default, and else one of the list. It SHALL bring back everything that this version of odial knows about the function, and SHALL only work if something of that differs. Settings that it does not know SHALL stay, as with every other change of a function. The menu SHALL only change when the page is finished.
+
+#### Scenario: Volume
+- **WHEN** Volume has another shortcut, another title is entered and Ctrl is chosen, and the user resets it
+- **THEN** the page shows Volume with its built-in shortcuts and without a key
+
+#### Scenario: Function of a layout
+- **WHEN** the user resets Zoom in the menu of an app whose layout has its own Zoom
+- **THEN** it gets the shortcuts of that layout, and not those of the list
+
+#### Scenario: Cancelled
+- **WHEN** the user resets a function and cancels
+- **THEN** the function is as it was before
+
+#### Scenario: Own function
+- **WHEN** the user opens a function with a title that no ready-made one has
+- **THEN** there is no such button
+
+### Requirement: Start that is switched off
+On Windows, the settings window SHALL say on the pages for the menus that odial does not start at sign-in, if the user has switched that off for their account or an administrator for all accounts. A message about something that the user has just done, or about changes that are not saved, SHALL come first. If nobody has switched it off, or if no installer has set up the start, the window SHALL NOT say anything about it there.
+
+#### Scenario: Switched off for the account
+- **WHEN** the user has switched the start off and opens the window later
+- **THEN** the window says at the bottom that odial does not start at sign-in, and names the page where this can be changed
+
+#### Scenario: Something else to say
+- **WHEN** the start is switched off and the user changes a menu
+- **THEN** the window says what is not saved, and says it about the start again after saving and choosing another menu
+
+#### Scenario: Built without the installer
+- **WHEN** Windows does not start odial because it was never installed
+- **THEN** the window says nothing about the start
+
+### Requirement: Explaining a start that is switched off
+The page for the dial on the screen SHALL say below the switch for the start what it means that it is off, also if Windows shows its own switch as on. If an administrator has switched the start off for all accounts, the page SHALL say this in place of the switch, and SHALL have a button that opens the page of Windows with this setting, which Windows calls Startup Apps.
+
+#### Scenario: Own switch
+- **WHEN** the switch is off
+- **THEN** the page says that odial does not start at sign-in, even if Startup Apps shows it as on, and that it starts when the user saves a change in this window
+
+#### Scenario: Switched off in Windows
+- **WHEN** odial is switched off under Startup Apps, and the user opens the page
+- **THEN** the page has no switch, says that the start is switched off for all accounts, and names Startup Apps
+
+#### Scenario: Going there
+- **WHEN** the user clicks on "Open Startup Apps", switches odial on there and comes back
+- **THEN** the page has the switch of the account again, and odial starts at the next sign-in if that is on
+
+### Requirement: Switching the start on again
+Switching the start on in the settings window SHALL also start odial if it does not run. Switching it off SHALL NOT end it.
+
+#### Scenario: odial does not run
+- **WHEN** odial does not run and the user switches its start on in the window
+- **THEN** the dial works without signing out
+
+### Requirement: Asked to close by another program
+On Windows, the settings window SHALL react to another program that asks all of its windows to close, such as the installer, as to a click on its cross. If it stays open after that, it SHALL go on showing the results of what the user does, and SHALL close with its cross. This SHALL also apply while the window is opening.
+
+#### Scenario: Nothing to save
+- **WHEN** the installer asks the window to close and there are no unsaved changes
+- **THEN** the window closes by itself
+
+#### Scenario: Kept open
+- **WHEN** the window asks about unsaved changes because of the installer, and the user cancels both
+- **THEN** a switch in the window still moves when the user clicks on it, and the window closes with its cross
+
+#### Scenario: Still opening
+- **WHEN** the installer asks the window to close before it is there
+- **THEN** the window opens, and closes when it is asked again

@@ -7,6 +7,6 @@
 
 ## 2. Checks and review
 
-- [ ] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and the job `windows-installer`
-- [ ] 2.2 On the PX13 with Windows, with the owner, after uninstalling the odial that has the old name: the Start menu has "odial settings" and not the old name. See whether a search for "dial" finds it
+- [x] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and the job `windows-installer`
+- [x] 2.2 On the PX13 with Windows, with the owner, after uninstalling the odial that has the old name: the Start menu has "odial settings" and not the old name. See whether a search for "dial" finds it
 - [x] 2.3 Independent review done and findings resolved

@@ -11,6 +11,6 @@
 
 ## 2. Checks and review
 
-- [ ] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
-- [ ] 2.2 On the PX13 with Windows, with the owner: switch the start off in the window, and then under Startup Apps; each time the window says so. The button opens Startup Apps, and odial starts when the switch of the window goes on
+- [x] 2.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass on both systems, and `tests/vm/run.sh`
+- [x] 2.2 On the PX13 with Windows, with the owner: switch the start off in the window, and then under Startup Apps; each time the window says so. The button opens Startup Apps, and odial starts when the switch of the window goes on
 - [x] 2.3 Independent review done and findings resolved

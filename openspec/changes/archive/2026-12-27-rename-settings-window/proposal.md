@@ -7,7 +7,7 @@ The settings window is called "Dial settings" in the program menu, but "odial se
 ## What Changes
 
 - The settings window is called **odial settings** everywhere: in the program menu of Linux and the Start menu of Windows, in what Windows shows for the program, in Setup, and in the documentation. Its title bar has this name already.
-- On Linux, a search for "dial" still finds it, because the entry has this as a keyword. An entry in the Start menu cannot have keywords. Whether Windows finds it by "dial" has to be tried; it does by "odial".
+- A search for "dial" still finds it: on Linux because the entry has this as a keyword, and on Windows although an entry in the Start menu cannot have keywords, as the owner has seen on the PX13.
 - The program is still `odial-settings`. Nothing changes for the configuration, or for whoever starts it by a shortcut or a command.
 
 An update of odial on Windows would leave the old entry next to the new one. No version with an installer has been published, so Setup does not clean this up. Uninstalling removes both.

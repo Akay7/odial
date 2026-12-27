@@ -25,6 +25,8 @@ Only looked at, nothing was changed.
 | Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts. On the PX13, Windows did not ask when the owner, who is an administrator, switched odial on under Startup Apps: with the usual settings, its own programs get these rights without a prompt. What a user without them sees there was not tried |
 | Python | `python3` is only the link to the Store |
 | After the owner had stopped `ASUSDialService`, same day | `AsusDialAgent.exe` was gone. **`AsusDial.exe` still ran**, in the session of the user, and so did `AsusDialPadService`. So decision 6 does need its step 4 |
+| After uninstalling, on 27 December 2026 | The service ran again at once, `AsusDialAgent.exe` two seconds later and `AsusDial.exe` after six, without signing in again. The dial of ASUS appeared when the owner swiped |
+| Closing a minimised settings window by Setup | It comes back and asks about changes, as when it is open. Without changes it closes |
 | The prompt for administrators | The user belongs to the administrators and has a limited token (`TokenElevationTypeLimited`), so the prompt is on |
 
 ### Found in the documentation and source of Inno Setup 6.7.4
@@ -45,8 +47,7 @@ Only looked at, nothing was changed.
 
 | Question | What it decides | Found out by |
 |---|---|---|
-| Does `AsusDial.exe` still react to the dial without its service? Do both programs come back when it starts, or only at the next sign-in? | What uninstalling says. The README says "sign out and in again" for the second case | Task 4.1 |
-| Does the settings window also ask its question when `taskkill` closes it while it is minimised? While it is open, it does | Decision 5 | Task 3.6 |
+| Does `AsusDial.exe` still react to the dial without its service? Setup ends it, but whoever switches the service off by the commands in the README does not | Whether the README has to say "sign out and in again" there | Task 4.1 |
 | What does a user without administrator rights see who switches odial off under Startup Apps? For an administrator it works without a prompt, see above. Windows shows it as `odial`, by `odial`, with its icon | The README, and what the settings window says about it (`tell-when-start-is-off`) | Task 3.8 |
 
 ## Goals / Non-Goals

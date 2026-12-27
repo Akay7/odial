@@ -27,8 +27,8 @@ use windows::Win32::System::Threading::{
     STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, SMTO_NORMAL,
-    SendMessageTimeoutW, WM_CLOSE,
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsIconic, PostMessageW, SMTO_NORMAL,
+    SW_MINIMIZE, SendMessageTimeoutW, ShowWindowAsync, WM_CLOSE,
 };
 use windows::core::{BOOL, HSTRING, Owned, PWSTR};
 
@@ -199,6 +199,18 @@ fn check(test: &str, is_time: impl Fn(&Running, &str) -> bool) {
 fn it_still_closes_after_its_hidden_windows_were_asked_to() {
     // It is marked when the program knows that it is open.
     check("open", |_, path| find_usual_of(path).is_some());
+}
+
+#[test]
+fn it_also_closes_while_it_is_minimised() {
+    check("minimised", |_, path| {
+        let Some(window) = find_usual_of(path) else { return false };
+        // SAFETY: both only fail if the window is gone.
+        unsafe {
+            let _ = ShowWindowAsync(window, SW_MINIMIZE);
+            IsIconic(window).as_bool()
+        }
+    });
 }
 
 #[test]

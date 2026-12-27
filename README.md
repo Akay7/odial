@@ -315,7 +315,7 @@ Set-Service ASUSDialService -StartupType Automatic
 Start-Service ASUSDialService
 ```
 
-If it does not appear, sign out and in again. With odial still installed, odial waits from then on.
+It appears again after a few seconds. If not, sign out and in again. With odial still installed, odial waits from then on.
 
 This shows how it is now, without an administrator:
 
