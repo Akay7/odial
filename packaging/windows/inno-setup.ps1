@@ -9,10 +9,10 @@ param(
     # A file that was downloaded before. Without one, it is downloaded.
     [string]$File,
     # To see that a wrong one is noticed.
-    [string]$Checksum = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+    [string]$Checksum = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 )
-$version = '6.7.4'
-$address = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+$version = '7.1.1'
+$address = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

@@ -143,7 +143,7 @@ The job `windows-installer` runs three scripts for every push to `main` and ever
 To build the installer yourself, you need Rust with the MSVC toolchain, Python and Inno Setup. This changes nothing on the computer, except in `target`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -Iscc "C:\Program Files\Inno Setup 7\ISCC.exe"
 ```
 
 - **Another version of Inno Setup:** download it from its [releases on GitHub](https://github.com/jrsoftware/issrc/releases), look at the signature in the properties of the file, and put version, address and checksum (`Get-FileHash`) into `inno-setup.ps1`. Then read its list of changes for the parts that `odial.iss` uses.

@@ -62,12 +62,14 @@ Only looked at, nothing was changed.
 
 One script, `packaging/windows/odial.iss`, for a normal window as Windows users know it. It is free for this use. WiX (MSI) needs more parts for the same, and starting a program as the ordinary user is harder there.
 
-GitHub's Windows images have Inno Setup 6.7.1, but that changes with the image. `packaging/windows/inno-setup.ps1` downloads version 6.7.4 from the project's GitHub release and compares it with a SHA-256 in the script before it runs it:
+GitHub's Windows images have Inno Setup 6.7.1, but that changes with the image. `packaging/windows/inno-setup.ps1` downloads version 7.1.1 from the project's GitHub release and compares it with a SHA-256 in the script before it runs it:
 
 ```
-https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
-a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
 ```
+
+The trial on the laptop was done with 6.7.4. The change to the newest version came before the first release, so that no user has to update from one to the other. According to its list of changes, version 7 can update what version 6 has installed. `odial.iss` uses nothing that was removed or got another meaning, and compiles without a change and without warnings. Setup itself stays a 32-bit program, which is the default of both versions; the programs that it installs are for 64 bits. Its logs have UTC times from now on, like those of odial.
 
 It installs into `target/inno-setup` with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`, so no administrator is needed.
 
