@@ -8,7 +8,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 |---|---|---|---|
 | 1 | Configuration | One TOML file for settings, touchpad layout and per-app functions, with built-in defaults | done |
 | 2 | Touch input | Reliable single-finger tracking; two-finger scrolling never triggers the dial | done |
-| 3 | Dial gestures | Corner hold turns the dial on and off, ring rotation, function menu, centre press, switch-off when idle | done |
+| 3 | Dial gestures | Corner hold turns the dial on and off (until 43), ring rotation, function menu, centre press, switch-off when idle | done |
 | 4 | Hardware | Finds the touchpad, switches the DialPad light, sends keys and scrolling | done |
 | 5 | KDE integration | Functions follow the active window; the pointer stays still while the dial is used | done |
 | 6 | Daemon | The `odial` command that ties it together, and the feed for the on-screen dial | done |
@@ -41,10 +41,35 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 33 | Asking to add an app | The settings window asks in a dialog whether to add the app that was used last if it has no menu, with its name filled in | done |
 | 34 | Files of other versions | A setting that odial does not know is skipped and named instead of stopping it, so that going back to an earlier version works | done |
 | 35 | Minimised settings | The dial leaves the screen as usual while the settings window is minimised, and stays while it is shown | done |
+| 43 | Switching by the swipe alone (`switch-by-swipe`) | Only the swipe switches the dial, on both systems, and it brings the dial to the screen at once. Holding the icon and the switch-off after two minutes are gone; `idle_timeout` can bring the latter back | done |
+| 44 | Values at once (`show-values-at-once`) | The number for the volume and the brightness follows the finger on Windows, and the picture changes faster on both systems | done |
+| 45 | Menu for Edge (`menu-for-edge`) | Microsoft Edge has the ready-made menu of Chrome and Chromium, on both systems | done |
+| 46 | Holding the centre on Windows (`settings-by-holding-on-windows`) | Holding the centre brings the settings to the front also on Windows, the dial leaves the screen while they are minimised, and the app in use can be added | done |
+| 47 | Turning with a key held (`add-modifier-keys`) | A function can have the key Shift, Ctrl or Alt: hold it and turn, for example for the volume, whatever the dial shows. Both systems tell whether one is held, without access to the keyboard | done |
+| 48 | Explaining the keys (`explain-modifier-keys`) | The centre of the dial names the keys that can be held for functions, and the settings window says what a key does | done |
+| 49 | Pausing at the lock picture (`pause-at-lock-picture`) | On Windows, the dial also does nothing while the lock picture is shown after sleeping, even if Windows does not count that as locked | done |
+| 50 | Clearer page for a function (`clearer-function-page`) | In the settings, the keys of a function are round choices, and the button that ends the page says what it does, with a sentence about when the dial uses the changes | done |
+| 51 | Reset to default (`reset-to-default`) | In the settings, a ready-made menu or function can be brought back as odial came with it | done |
+| 52 | Telling when the start is off (`tell-when-start-is-off`) | On Windows, the settings say so if odial does not start at sign-in, because the user or an administrator has switched that off | done |
+| 53 | One name for the settings (`rename-settings-window`) | The settings window is called "odial settings" in the program menu, in the Start menu and in Setup, as in its title bar, and no longer "Dial settings" | done |
+| 54 | Closing by Setup (`survive-closing-by-setup`) | On Windows, the settings window does not hang any more if Setup asks it to close and the user keeps it open | done |
+
+## Windows 11 on the ProArt PX13
+
+Each stage is a change in `openspec/changes`, or in its folder `archive` once it is done. "Done" means built, tested and reviewed. What nobody has tried by hand yet is in [windows-trials.md](windows-trials.md).
+
+| Stage | Feature | What it gives the user | Needs | Status |
+|---|---|---|---|---|
+| 36 | Preparing (`prepare-for-windows`) | Nothing by itself: the programs compile on Windows, and `odial --check` works | | done |
+| 37 | Touchpad (`read-windows-touchpad`) | Touches, the light, keys, scrolling and commands, and `odial --value` for volume and brightness. `odial` itself uses them from the next stage on, which knows who is at the screen | 36 | done |
+| 38 | Desktop (`follow-windows-desktop`) | Functions follow the active window, the pointer stays still, and only whoever is at the screen controls the dial, beside the driver of ASUS | 36 | done |
+| 39 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, and draws it from the next stage on | 36 | done |
+| 40 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, by default in the colours and with the font of Windows, sharp on every screen, and with icons for the built-in and ready-made functions | 39 | done |
+| 41 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu. They open with `odial-settings` or a click on the dial | 38, 39, 40 | done |
+| 42 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | done |
 
 ## Later
 
-- Modifier keys held while rotating, such as Shift + rotate for volume (needs read access to the keyboard)
 - Required co-activator key for the corner icon
 - X11, GNOME, Sway, Hyprland and Niri
 - Checked layouts for other ASUS models, and I2C access where `hidraw` is missing

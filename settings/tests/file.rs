@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use odial_settings::file::{load, save};
@@ -26,6 +27,7 @@ fn a_file_changed_by_someone_else_is_not_overwritten() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "new");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn links_and_permissions_stay() {
     let dir = tempfile::tempdir().unwrap();
@@ -39,6 +41,7 @@ fn links_and_permissions_stay() {
     assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failure_is_told_and_keeps_the_old_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -54,8 +57,9 @@ fn a_failure_is_told_and_keeps_the_old_file() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn unusual_files_are_not_lost() {
+fn links_to_files_still_to_come_stay() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     // A link to a file that is still to come.
@@ -71,14 +75,20 @@ fn unusual_files_are_not_lost() {
     save(&first, "", "new").unwrap();
     assert!(first.is_symlink() && second.is_symlink());
     assert_eq!(fs::read_to_string(dir.path().join("third.toml")).unwrap(), "new");
+}
 
+#[test]
+fn unusual_files_are_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("other.toml");
     let neighbour = dir.path().join("other.toml.new");
     fs::write(&neighbour, "mine").unwrap();
     save(&path, "", "new").unwrap();
     assert_eq!(fs::read_to_string(&neighbour).unwrap(), "mine");
 
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
     assert!(save(&path, "new", "newer").unwrap_err().contains("write-protected"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "new");
 }

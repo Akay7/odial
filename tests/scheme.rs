@@ -1,8 +1,10 @@
+#![cfg(target_os = "linux")]
+
 use std::fs;
 use std::path::PathBuf;
 use std::slice::from_ref;
 
-use odial::scheme::kde;
+use odial::linux::scheme::kde;
 
 /// The scheme of openSUSE, shortened, with other groups around it.
 const OPENSUSE: &str = "\

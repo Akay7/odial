@@ -44,15 +44,34 @@ fn classic_is_exactly_the_picture_of_before() {
     let painter = Painter::new();
     let look = Look::of(Style::Classic, Size::Normal, || None);
     for (name, view) in [
-        ("menu", View::Menu { slices: slices([false; 4]), selected: None }),
-        ("selected", View::Menu { slices: slices([false; 4]), selected: Some(1) }),
-        ("icons", View::Menu { slices: slices([true, false, true, false]), selected: Some(2) }),
+        (
+            "menu",
+            View::Menu { slices: slices([false; 4]), selected: None, keys: Vec::new(), key: None },
+        ),
+        (
+            "selected",
+            View::Menu {
+                slices: slices([false; 4]),
+                selected: Some(1),
+                keys: Vec::new(),
+                key: None,
+            },
+        ),
+        (
+            "icons",
+            View::Menu {
+                slices: slices([true, false, true, false]),
+                selected: Some(2),
+                keys: Vec::new(),
+                key: None,
+            },
+        ),
         ("pressed", View::Pressed { title: Some("Volume".into()) }),
         ("function", function(None)),
         ("value", function(Some("40"))),
         ("full", function(Some("100"))),
     ] {
-        let same = painter.paint(&view, &look, 2).data() == before(name).data();
+        let same = painter.paint(&view, &look, 2.0).data() == before(name).data();
         assert!(same, "{name}");
     }
 }

@@ -6,23 +6,8 @@ Defines how single-finger touches on the touchpad operate the dial, and what the
 
 ## Requirements
 
-### Requirement: Switching by the corner icon
-The system SHALL switch the dial on or off when a touch that started on the corner icon has stayed on it for the activation time. One touch SHALL switch at most once, and leaving the icon SHALL cancel it.
-
-#### Scenario: Hold
-- **WHEN** a finger rests on the icon for the activation time without any further touchpad event
-- **THEN** the dial switches on, and the same gesture later switches it off
-
-#### Scenario: Short touch or slide
-- **WHEN** the finger lifts early, leaves the icon other than by a swipe to the centre, or slides onto it from elsewhere
-- **THEN** nothing is switched
-
-#### Scenario: Kept on the icon
-- **WHEN** the finger stays on the icon long after the dial switched
-- **THEN** the dial does not switch again
-
 ### Requirement: Idle switch-off
-The system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial off when no finger has touched for the idle timeout, if one is configured and no settings window keeps the dial. A touch in progress SHALL prevent it.
 
 #### Scenario: Idle
 - **WHEN** the idle timeout passes after the last finger lifted
@@ -123,7 +108,7 @@ Switching the dial off for any reason SHALL release the pointer if it is held, S
 - **THEN** the pointer is released and the dial switches off
 
 ### Requirement: Switching by a swipe
-Unless it is switched off in the configuration, the system SHALL switch the dial on or off when a touch that started on the corner icon covers a fifth of the way to the centre of the touchpad within one second, at no more than 30 degrees from that direction and at least 12 degrees below the horizontal. The rest of that touch SHALL do nothing.
+Unless the touchpad driver of ASUS switches the dial, as `asus-dial` describes, the system SHALL switch the dial on or off when a touch that started on the corner icon covers a fifth of the way to the centre of the touchpad within one second, at no more than 30 degrees from that direction and at least 12 degrees below the horizontal. The rest of that touch SHALL do nothing. No other gesture SHALL switch the dial.
 
 #### Scenario: Swipe to the centre
 - **WHEN** a finger goes quickly from the icon to the centre of the touchpad
@@ -137,11 +122,15 @@ Unless it is switched off in the configuration, the system SHALL switch the dial
 - **WHEN** a finger leaves the icon along the top or the right edge, turns back early, takes longer than a second, is joined by another finger, or comes from elsewhere
 - **THEN** nothing is switched
 
+#### Scenario: Finger resting on the icon
+- **WHEN** a finger stays on the icon, however long, and lifts
+- **THEN** nothing is switched
+
 ### Requirement: Opening and closing the dial
-Switching on SHALL leave the dial closed. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins the touch that opened the dial, it SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
+Switching on SHALL leave the dial closed, unless a swipe has done it. A closed dial SHALL open when the centre is pressed, without a selection, or when a finger touches the ring or reaches it from the centre; such a touch of the ring SHALL already select or turn. If a second finger joins one of these touches, the dial SHALL close again. Closing SHALL forget the selection and the open function, and SHALL leave the dial switched on.
 
 #### Scenario: Only switched on
-- **WHEN** the dial has been switched on and no finger has touched it yet
+- **WHEN** the dial is on because that of the touchpad driver was when odial started or the screen was unlocked, and no finger has touched it yet
 - **THEN** it is closed
 
 #### Scenario: Opened with the centre
@@ -266,3 +255,70 @@ While the dial is on, a touch that started on the centre button and has stayed o
 #### Scenario: Dial off
 - **WHEN** the dial is off and a finger holds the place of the centre
 - **THEN** nothing happens
+
+### Requirement: Appearing with the swipe
+A swipe that switches the dial on SHALL also open it, with nothing selected. A second finger that joins the rest of that touch SHALL NOT close it.
+
+#### Scenario: Switched on by a swipe
+- **WHEN** a swipe has switched the dial on
+- **THEN** the dial is open and shows its functions, and hides if nobody touches it for the configured time
+
+#### Scenario: Second finger
+- **WHEN** another finger touches while the finger of the swipe is still down
+- **THEN** the dial stays open
+
+### Requirement: Turning with a held key
+While the dial is on and exactly one of Shift, Ctrl and Alt is held, turning on the ring SHALL use the function that has this key, with its own threshold, whatever the dial shows. The dial SHALL then show this function as if it was open, and the menu SHALL select nothing. If no function has the held key, or if several keys are held, the dial SHALL work as without them.
+
+#### Scenario: From the menu
+- **WHEN** the menu is on the screen, Volume has the key Shift, and the user holds Shift and turns
+- **THEN** the volume changes, the dial shows Volume with its value, and nothing is selected in the menu
+
+#### Scenario: From another function
+- **WHEN** Scroll is open, and the user holds Shift and turns
+- **THEN** the volume changes instead
+
+#### Scenario: Closed dial
+- **WHEN** the dial is on but closed, and the user holds Shift and turns
+- **THEN** the dial appears with Volume, and the volume changes from the first step on
+
+#### Scenario: Pressed during a touch
+- **WHEN** the finger already turns Scroll and the user then presses Shift
+- **THEN** the next steps change the volume, and degrees collected for Scroll do not count for it
+
+#### Scenario: Two keys
+- **WHEN** the user holds Ctrl and Shift, and only Shift has a function
+- **THEN** the dial works as without a key
+
+### Requirement: Letting the key go
+When the key is released, the dial SHALL show again what it showed before the key was used, and SHALL leave the screen if it was closed. The rest of the touch SHALL do nothing without a key. A dial that has been shown for a key SHALL hide after the usual time without a touch, also while the key is still held.
+
+#### Scenario: Back to the menu
+- **WHEN** the user has turned with Shift over a menu with a selected function, and releases Shift
+- **THEN** the menu is back with the same selection
+
+#### Scenario: Finger still on the ring
+- **WHEN** Shift is released before the finger, and the finger goes on turning
+- **THEN** nothing is selected and no action runs until the next touch
+
+#### Scenario: Finger first
+- **WHEN** the finger lifts and touches the ring again while Shift is held all the time
+- **THEN** the function for Shift stays on the screen and goes on
+
+### Requirement: Which menu has the function
+The function for a key SHALL come from the menu of the active application, including its groups. If none there has the key, it SHALL come from the menu for all other applications.
+
+#### Scenario: Application without the key
+- **WHEN** Volume in the menu for all other applications has the key Shift, and an application with its own menu without this key is active
+- **THEN** holding Shift and turning changes the volume there, too
+
+#### Scenario: Application with the key
+- **WHEN** Zoom in the menu of the active application has the key Shift as well
+- **THEN** holding Shift and turning uses Zoom
+
+### Requirement: Centre with a held key
+The centre SHALL work as without a key, and on what the dial showed before the key was used.
+
+#### Scenario: Press
+- **WHEN** a function is selected in the menu, and the user presses the centre while holding Shift
+- **THEN** the selected function opens

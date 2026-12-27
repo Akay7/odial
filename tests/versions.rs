@@ -2,18 +2,22 @@
 
 use std::time::Duration;
 
-use evdev::KeyCode;
-use odial::config::{Action, Config, Display, Layout, Position, Size, Style, Window};
+use odial::config::{
+    Action, Config, Display, Key, Layout, Modifier, Position, Settings, Size, Style, Window,
+};
 
 const FIRST: &str = include_str!("configs/0.1.0.toml");
 const GROUPS: &str = include_str!("configs/0.3.0.toml");
 const STYLES: &str = include_str!("configs/0.4.0.toml");
+const MODIFIERS: &str = include_str!("configs/0.5.0.toml");
 const CURRENT: &str = include_str!("configs/current.toml");
 const LATER: &str = include_str!("configs/later.toml");
-const DEFAULTS: [&str; 3] = [
+const DEFAULTS: [&str; 5] = [
     include_str!("configs/default-0.1.0.toml"),
     include_str!("configs/default-0.3.0.toml"),
     include_str!("configs/default-0.4.0.toml"),
+    include_str!("configs/default-0.5.0.toml"),
+    include_str!("configs/default-windows-0.5.0.toml"),
 ];
 
 const PRESS: &str = "title = \"T\"\npress = { scroll = 1 }\n";
@@ -34,12 +38,17 @@ fn titles(config: &Config, class: &str) -> Vec<String> {
     config.profile_for(&window).functions.iter().map(|f| f.title.clone()).collect()
 }
 
+/// The report for `swipe = false`, which earlier versions had.
+fn swipe_is_gone(line: usize) -> Vec<String> {
+    let note = "`swipe` has no effect any more, because only the swipe switches the dial";
+    vec![format!("line {line}: {note}")]
+}
+
 /// What all files have in common.
 fn check_common(config: &Config) {
     let settings = &config.settings;
-    assert_eq!(settings.activation_time, Duration::from_millis(500));
     assert_eq!(settings.idle_timeout, Some(Duration::from_secs(60)));
-    assert_eq!((settings.threshold, settings.menu_slices, settings.swipe), (45.0, 6, false));
+    assert_eq!((settings.threshold, settings.menu_slices), (45.0, 6));
     let layout = Layout {
         icon_width: 200.0,
         icon_height: 210.0,
@@ -53,7 +62,7 @@ fn check_common(config: &Config) {
     let undo = &config.default.functions[0];
     assert_eq!((undo.title.as_str(), undo.threshold), ("Undo", Some(30.0)));
     assert_eq!(undo.icon.as_deref(), Some("/usr/share/icons/undo.svg"));
-    let keys = vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_Y];
+    let keys = vec![Key::KEY_LEFTCTRL, Key::KEY_Y];
     assert_eq!(undo.clockwise, Some(Action::Keys(keys)));
     assert_eq!(undo.counterclockwise, Some(Action::Scroll(-2)));
     assert_eq!((undo.value.as_deref(), undo.unit.as_deref()), (Some("echo 7"), Some("%")));
@@ -81,11 +90,11 @@ fn files_of_earlier_versions_keep_their_meaning() {
     let groups = parse(GROUPS);
     check_common(&groups);
     check_groups(&groups);
-    for config in [&first, &groups] {
+    for (config, line) in [(&first, 8), (&groups, 9)] {
         let old = Display { position: Position::BottomRight, margin: 8, ..Default::default() };
         assert_eq!(config.display, old);
         assert!(config.apps[0].profile.show);
-        assert_eq!(config.ignored, [""; 0]);
+        assert_eq!(config.ignored, swipe_is_gone(line));
     }
 }
 
@@ -93,7 +102,19 @@ fn files_of_earlier_versions_keep_their_meaning() {
 fn the_defaults_of_earlier_versions_still_are_the_defaults() {
     for file in DEFAULTS {
         let (old, new) = (parse(file), parse(""));
-        assert_eq!((old.settings, old.display), (new.settings, new.display));
+        // Since 0.5.0, the dial does not switch off by itself. An older copy goes on as it was.
+        let idle_timeout =
+            file.contains("\nidle_timeout = 120").then_some(Duration::from_secs(120));
+        assert_eq!(old.settings.idle_timeout, idle_timeout);
+        let settings = Settings { idle_timeout: new.settings.idle_timeout, ..old.settings };
+        assert_eq!(settings, new.settings);
+        // Files name their style since 0.4.0, and each system has another usual one.
+        let style = match file.lines().find(|line| line.starts_with("style = ")) {
+            Some(line) if line.contains("\"windows\"") => Style::Windows,
+            Some(_) => Style::Classic,
+            None => new.display.style,
+        };
+        assert_eq!(old.display, Display { style, ..new.display });
         assert_eq!(titles(&parse(file), "any"), ["Scroll", "Volume", "Brightness"]);
         assert_eq!(old.ignored, [""; 0]);
     }
@@ -113,14 +134,18 @@ fn check_styles(config: &Config) {
 
 #[test]
 fn every_setting_of_this_version_is_known() {
-    // The first is the file of 0.4.0, which stays as it is.
-    for file in [STYLES, CURRENT] {
+    // The first two are those of 0.4.0 and 0.5.0, which stay as they are.
+    let files = [(STYLES, swipe_is_gone(9)), (MODIFIERS, vec![]), (CURRENT, vec![])];
+    for (file, ignored) in files {
         let config = parse(file);
         check_common(&config);
         check_groups(&config);
         check_styles(&config);
-        assert_eq!(config.ignored, [""; 0]);
+        assert_eq!(config.ignored, ignored);
     }
+    let modifier = |file| parse(file).default.functions[0].modifier;
+    let shift = Some(Modifier::Shift);
+    assert_eq!([STYLES, MODIFIERS, CURRENT].map(modifier), [None, shift, shift]);
 }
 
 #[test]
@@ -200,6 +225,33 @@ fn unknown_settings_are_skipped_wherever_they_can_be() {
 }
 
 #[test]
+fn a_function_with_an_unknown_key_works_from_the_menu() {
+    let turning = "title = \"T\"\nclockwise = { scroll = 1 }\nmodifier = \"hyper\"\n";
+    for text in [
+        format!("[[default.function]]\n{turning}"),
+        format!("[[default.function]]\ntitle = \"T\"\n[[default.function.function]]\n{turning}"),
+    ] {
+        let config = parse(&text);
+        assert_eq!(titles(&config, "any"), ["T"]);
+        assert!(config.default.quick.is_empty());
+        let line = text.lines().count();
+        assert_eq!(config.ignored, [format!("line {line}: the modifier `hyper` is not known")]);
+    }
+}
+
+#[test]
+fn a_function_that_no_longer_turns_goes_without_its_key() {
+    let config = parse(&format!(
+        "[[default.function]]\n{PRESS}modifier = \"shift\"\nclockwise = {{ gamepad = \"B\" }}\n"
+    ));
+    assert_eq!(titles(&config, "any"), ["T"]);
+    assert!(config.default.quick.is_empty());
+    let note = "the modifier is left out, because it needs what is not known";
+    assert_eq!(config.ignored[0], format!("line 4: {note}"));
+    assert!(config.ignored[1].contains("gamepad") && config.ignored.len() == 2);
+}
+
+#[test]
 fn a_default_menu_with_nothing_known_is_the_built_in_one() {
     for text in
         ["[[default.function]]\ntitle = \"T\"\npress = { oops = 1 }\n", "[default]\noops = 1\n"]
@@ -221,7 +273,7 @@ fn mistakes_beside_something_new_are_still_refused() {
     let app = "[[app]]\nmatch = [\"a\"]\n";
     for (text, name) in [
         ("[settings]\nidle_timeout = -1\n".to_string(), "idle_timeout"),
-        ("[settings]\nswipe = 3\nvibration = 1\n".into(), "swipe"),
+        ("[settings]\nmenu_slices = \"3\"\nvibration = 1\n".into(), "menu_slices"),
         ("[display]\nstyle = 3\n".into(), "style"),
         (format!("[[default.function]]\n{PRESS}clockwise = {{}}\nnew = 1\n"), "an action needs"),
         ("[[default.function]]\ntitle = \"Empty\"\n".into(), "Empty"),
@@ -238,8 +290,8 @@ fn mistakes_beside_something_new_are_still_refused() {
         assert!(!message.contains("wheel"), "{text}: {message}");
     }
     // As if there were nothing new: with the place in the file.
-    let message = rejection("vibration = 1\n[settings]\nswipe = 3\n");
-    assert!(message.contains("line 3") && message.contains("swipe = 3"), "{message}");
+    let message = rejection("vibration = 1\n[settings]\nthreshold = \"3\"\n");
+    assert!(message.contains("line 3") && message.contains("threshold = "), "{message}");
 }
 
 #[test]

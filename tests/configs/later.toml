@@ -2,12 +2,10 @@
 language = "en"
 
 [settings]
-activation_time = 0.5
 idle_timeout = 60
 hide_after = 0
 threshold = 45
 menu_slices = 6
-swipe = false
 vibration = { strength = 3 }
 
 [layout]

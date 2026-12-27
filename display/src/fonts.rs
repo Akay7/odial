@@ -1,10 +1,9 @@
 //! Fonts for the texts in the picture. Thousands can be installed, and keeping a list of them
-//! takes far more memory than everything else, so this asks fontconfig for one at a time.
+//! takes far more memory than everything else, so this asks the system for one at a time.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use memmap2::Mmap;
@@ -14,34 +13,22 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, MetadataProvider};
 
+use crate::platform::fonts::find;
+
 /// Good for the system that the display runs on.
 pub fn system() -> Box<dyn FontResolver> {
     match find('a') {
         Some(main) => Box::new(OneByOne { known: Mutex::new(Known::new(main)) }),
-        // Without fontconfig there is no way around looking at all of them.
+        // Then there is no way around looking at all of them.
         None => Box::new(FontdbResolver::new(all_fonts)),
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Face {
-    path: PathBuf,
+pub(crate) struct Face {
+    pub path: PathBuf,
     /// Its place in a file with several.
-    index: u32,
-}
-
-/// The font for the letter that is closest to the desktop's `sans-serif`.
-fn find(letter: char) -> Option<Face> {
-    let pattern = format!("sans-serif:charset={:x}", u32::from(letter));
-    let format = "--format=%{index} %{file}\n";
-    let output = Command::new("fc-match").args(["--sort", format, &pattern]).output().ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    let mut faces = text.lines().filter_map(|line| {
-        let (index, path) = line.split_once(' ')?;
-        // The upper half numbers the variants of a variable font.
-        Some(Face { path: path.into(), index: index.parse::<u32>().ok()? & 0xffff })
-    });
-    faces.find(|face| face.draws(letter))
+    pub index: u32,
 }
 
 impl Face {
@@ -55,7 +42,7 @@ impl Face {
 
     /// Some fonts claim letters without having shapes for them. One such letter would make the
     /// whole text disappear.
-    fn draws(&self, letter: char) -> bool {
+    pub fn draws(&self, letter: char) -> bool {
         let shape = || {
             let data = self.data()?;
             let font = FontRef::from_index(&data, self.index).ok()?;
@@ -145,7 +132,8 @@ impl FontResolver for OneByOne {
 }
 
 fn all_fonts() -> Database {
-    const COMMON: [&str; 5] = ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Cantarell", "Arial"];
+    const COMMON: [&str; 6] =
+        ["Noto Sans", "DejaVu Sans", "Liberation Sans", "Cantarell", "Segoe UI", "Arial"];
 
     let mut fonts = Database::new();
     fonts.load_system_fonts();

@@ -1,18 +1,24 @@
 //! Settings, touchpad layout and per-app functions, read from TOML.
 
 use std::collections::HashSet;
-use std::str::FromStr;
+use std::iter;
 use std::time::Duration;
 
-use evdev::KeyCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toml::de::DeTable;
 use tracing::warn;
 
 use crate::skip;
 
+pub use key::Key;
+
+mod key;
+
 /// The shipped example, which is also the source of the built-in default profile.
+#[cfg(not(target_os = "windows"))]
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+#[cfg(target_os = "windows")]
+pub const DEFAULT_CONFIG: &str = include_str!("../config/default-windows.toml");
 
 /// The default of `hide_after`, in seconds.
 pub const HIDE_AFTER: f64 = 5.0;
@@ -77,7 +83,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             show: true,
-            style: Style::Classic,
+            style: if cfg!(target_os = "windows") { Style::Windows } else { Style::Classic },
             size: Size::Normal,
             position: Position::Center,
             margin: 40,
@@ -111,14 +117,25 @@ impl Size {
 pub enum Style {
     Classic,
     Dusk,
-    /// With the colours that the user has chosen in KDE.
+    /// With the colours that the user has chosen for the desktop.
     Kde,
+    /// The same. Every system accepts both names, so that a file works on all of them.
+    Windows,
     Light,
     Minimal,
 }
 
 impl Style {
-    pub const ALL: [Self; 5] = [Self::Classic, Self::Dusk, Self::Kde, Self::Light, Self::Minimal];
+    /// All names, for reading a configuration.
+    pub const ALL: [Self; 6] =
+        [Self::Classic, Self::Dusk, Self::Kde, Self::Windows, Self::Light, Self::Minimal];
+
+    /// The usual name for the colours of the desktop on this system.
+    pub const DESKTOP: Self = if cfg!(target_os = "windows") { Self::Windows } else { Self::Kde };
+
+    /// Those that differ, to choose from.
+    pub const LOOKS: [Self; 5] =
+        [Self::Classic, Self::Dusk, Self::DESKTOP, Self::Light, Self::Minimal];
 
     /// As in the configuration.
     pub fn name(self) -> &'static str {
@@ -126,8 +143,17 @@ impl Style {
             Self::Classic => "classic",
             Self::Dusk => "dusk",
             Self::Kde => "kde",
+            Self::Windows => "windows",
             Self::Light => "light",
             Self::Minimal => "minimal",
+        }
+    }
+
+    /// The one of `LOOKS` that looks the same.
+    pub fn look(self) -> Self {
+        match self {
+            Self::Kde | Self::Windows => Self::DESKTOP,
+            other => other,
         }
     }
 }
@@ -148,8 +174,6 @@ pub enum Position {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// How long the corner icon is held to switch the dial on or off.
-    pub activation_time: Duration,
     /// Time without touch before the dial switches off; `None` means never.
     pub idle_timeout: Option<Duration>,
     /// Time without a touch of the dial before it leaves the screen; `None` means never.
@@ -158,8 +182,6 @@ pub struct Settings {
     pub threshold: f64,
     /// The menu ring is divided into at least this many slices.
     pub menu_slices: usize,
-    /// Whether a swipe from the corner icon to the centre switches the dial too.
-    pub swipe: bool,
 }
 
 /// Where the corner icon and the dial are, in touchpad units.
@@ -176,7 +198,7 @@ pub struct Layout {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct App {
-    /// Lowercase text to find in the window class or executable path.
+    /// What `fits` says about the window class and executable, in lower case.
     pub patterns: Vec<String>,
     /// Lowercase text to find in the window title.
     pub titles: Vec<String>,
@@ -187,6 +209,9 @@ pub struct App {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub functions: Vec<Function>,
+    /// The functions for held keys, at most one for each: those above and in their groups that
+    /// have a `modifier`, and for the other keys those of the default profile.
+    pub quick: Vec<Function>,
     /// Whether the dial appears on the screen, if it does at all.
     pub show: bool,
 }
@@ -203,22 +228,55 @@ pub struct Function {
     /// Shell command that prints the current value for the on-screen dial.
     pub value: Option<String>,
     pub unit: Option<String>,
+    /// While this key is held, turning uses the function without opening it.
+    pub modifier: Option<Modifier>,
     /// Its own functions, if it is a group.
     #[serde(rename = "function")]
     pub functions: Option<Vec<Function>>,
 }
 
+/// A key that is held while turning. It does not matter on which side of the keyboard it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Modifier {
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+impl Modifier {
+    pub const ALL: [Self; 3] = [Self::Shift, Self::Ctrl, Self::Alt];
+
+    /// As in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shift => "shift",
+            Self::Ctrl => "ctrl",
+            Self::Alt => "alt",
+        }
+    }
+
+    /// As it is printed on the key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shift => "Shift",
+            Self::Ctrl => "Ctrl",
+            Self::Alt => "Alt",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawAction")]
 pub enum Action {
-    Keys(Vec<KeyCode>),
+    Keys(Vec<Key>),
     /// Wheel steps; positive scrolls up.
     Scroll(i32),
     Command(String),
 }
 
 /// The active window, as far as the desktop reports it.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     pub class: String,
     pub executable: String,
@@ -233,6 +291,16 @@ pub struct Active {
     pub is_settings: bool,
     /// There are settings windows, but all are minimised.
     pub are_settings_hidden: bool,
+}
+
+impl Active {
+    /// How it is when this window becomes active, or the settings window if there is none.
+    pub fn after(&self, window: Option<Window>) -> Self {
+        // The user sets up the dial there, for the window that they came from.
+        let is_settings = window.is_none();
+        let window = window.unwrap_or_else(|| self.window.clone());
+        Self { window, is_settings, ..*self }
+    }
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.
@@ -259,24 +327,15 @@ pub(crate) struct RawConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RawSettings {
-    activation_time: f64,
     idle_timeout: f64,
     hide_after: f64,
     threshold: f64,
     menu_slices: usize,
-    swipe: bool,
 }
 
 impl Default for RawSettings {
     fn default() -> Self {
-        Self {
-            activation_time: 1.0,
-            idle_timeout: 120.0,
-            hide_after: HIDE_AFTER,
-            threshold: 90.0,
-            menu_slices: 4,
-            swipe: true,
-        }
+        Self { idle_timeout: 0.0, hide_after: HIDE_AFTER, threshold: 90.0, menu_slices: 4 }
     }
 }
 
@@ -334,10 +393,10 @@ impl TryFrom<RawAction> for Action {
 
 /// Only keys and mouse buttons: others, such as `BTN_TOUCH`, would make the desktop take
 /// the virtual device for a touchpad or joystick.
-fn parse_key(name: &str) -> Result<KeyCode, String> {
-    let key = KeyCode::from_str(name).map_err(|_| format!("unknown key `{name}`"))?;
-    let is_mouse_button = (KeyCode::BTN_LEFT.0..=KeyCode::BTN_TASK.0).contains(&key.0);
-    if is_mouse_button || name.starts_with("KEY_") && key != KeyCode::KEY_RESERVED {
+fn parse_key(name: &str) -> Result<Key, String> {
+    let key: Key = name.parse().map_err(|_| format!("unknown key `{name}`"))?;
+    let is_mouse_button = (Key::BTN_LEFT.code()..=Key::BTN_TASK.code()).contains(&key.code());
+    if is_mouse_button || name.starts_with("KEY_") && key != Key::KEY_RESERVED {
         Ok(key)
     } else {
         Err(format!("`{name}` is not a key or mouse button"))
@@ -369,9 +428,7 @@ impl Window {
 
     /// Whether an entry with these patterns is for this window. Everything is in lower case.
     pub fn fits(&self, patterns: &[String], titles: &[String]) -> bool {
-        patterns
-            .iter()
-            .any(|pattern| is_in(pattern, &self.class) || is_in(pattern, &self.executable))
+        patterns.iter().any(|pattern| fits(pattern, &self.class, &self.executable))
             || titles.iter().any(|title| self.title.contains(title))
     }
 }
@@ -400,6 +457,7 @@ impl Config {
         }
         let default = Profile::new(default.functions, true, "the default profile")?;
         let mut apps: Vec<_> = raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?;
+        apps.iter_mut().for_each(|app| app.profile.add_keys_of(&default));
         // The settings window names an application by its place in the file. One that is left out
         // is for no window, and has the functions of all others.
         for place in skipped.apps {
@@ -445,6 +503,12 @@ impl Config {
         Self { apps: other.apps.clone(), default: other.default.clone(), ..self.clone() }
     }
 
+    /// Whether a function in any of the menus is for a held key.
+    pub fn uses_keys(&self) -> bool {
+        let profiles = self.apps.iter().map(|app| &app.profile).chain([&self.default]);
+        profiles.into_iter().any(|profile| !profile.quick.is_empty())
+    }
+
     /// The configured layout or the one known for this touchpad. If there are both, the known
     /// one is only used if `known_first` is set.
     pub fn layout_for(&self, vendor: u16, product: u16, known_first: bool) -> Option<Layout> {
@@ -463,12 +527,10 @@ impl TryFrom<RawSettings> for Settings {
             return invalid(format!("`menu_slices` must be between 1 and {MAX_MENU_SLICES}"));
         }
         Ok(Self {
-            activation_time: duration("activation_time", raw.activation_time)?,
             idle_timeout: zero_is_never("idle_timeout", raw.idle_timeout)?,
             hide_after: zero_is_never("hide_after", raw.hide_after)?,
             threshold: threshold(raw.threshold)?,
             menu_slices: raw.menu_slices,
-            swipe: raw.swipe,
         })
     }
 }
@@ -492,6 +554,20 @@ impl Layout {
     }
 }
 
+/// Whether a pattern from `match` fits a window. All three are in lower case. It is looked for
+/// everywhere, or it is a whole name after `=`: the class, the file of the program with or without
+/// `.exe`, or the application id, which is behind the name of the program on Windows.
+pub fn fits(pattern: &str, class: &str, executable: &str) -> bool {
+    let Some(name) = pattern.strip_prefix('=') else {
+        return is_in(pattern, class) || is_in(pattern, executable);
+    };
+    let name = name.trim_start();
+    let file = executable.rsplit(['/', '\\']).next().unwrap_or_default();
+    let program = file.strip_suffix(".exe").unwrap_or(file);
+    let id = class.strip_prefix(program).and_then(|rest| rest.strip_prefix(' '));
+    !name.is_empty() && ([class, file, program].contains(&name) || id == Some(name))
+}
+
 impl TryFrom<RawApp> for App {
     type Error = ConfigError;
 
@@ -500,7 +576,9 @@ impl TryFrom<RawApp> for App {
         if all.peek().is_none() {
             return invalid("an [[app]] entry needs `match` or `title`");
         }
-        if all.any(|pattern| pattern.trim().is_empty()) {
+        // In a title, the sign for a whole name has no meaning.
+        let is_nothing = |pattern: &String| pattern.trim() == "=";
+        if all.any(|pattern| pattern.trim().is_empty()) || raw.patterns.iter().any(is_nothing) {
             return invalid(
                 "an [[app]] entry has an empty `match` or `title`, which would match every window",
             );
@@ -530,9 +608,29 @@ impl Profile {
         group.unwrap_or(&self.functions)
     }
 
+    /// The functions of the menu, each followed by its own if it is a group.
+    pub fn all(&self) -> impl Iterator<Item = &Function> {
+        self.functions
+            .iter()
+            .flat_map(|function| iter::once(function).chain(function.functions.iter().flatten()))
+    }
+
+    /// The function for a held key, by its place in `quick`.
+    pub fn function_for(&self, modifier: Modifier) -> Option<usize> {
+        self.quick.iter().position(|function| function.modifier == Some(modifier))
+    }
+
+    fn add_keys_of(&mut self, default: &Self) {
+        for function in &default.quick {
+            if function.modifier.is_some_and(|key| self.function_for(key).is_none()) {
+                self.quick.push(function.clone());
+            }
+        }
+    }
+
     fn new(functions: Vec<Function>, show: bool, owner: &str) -> Result<Self, ConfigError> {
         check_list(&functions, owner)?;
-        let profile = Self { functions, show };
+        let mut profile = Self { functions, quick: Vec::new(), show };
         let is_menu = profile.is_menu();
         for function in &profile.functions {
             let title = &function.title;
@@ -546,7 +644,26 @@ impl Profile {
                 None => function.check(is_menu, owner)?,
             }
         }
+        profile.quick = profile.find_keys(owner)?;
         Ok(profile)
+    }
+
+    /// Its own functions that have a key.
+    fn find_keys(&self, owner: &str) -> Result<Vec<Function>, ConfigError> {
+        let mut found: Vec<Function> = Vec::new();
+        for function in self.all() {
+            let Some(modifier) = function.modifier else { continue };
+            if let Some(other) = found.iter().find(|other| other.modifier == Some(modifier)) {
+                return invalid(format!(
+                    "`{}` and `{}` of {owner} have the same modifier, `{}`",
+                    other.title,
+                    function.title,
+                    modifier.name()
+                ));
+            }
+            found.push(function.clone());
+        }
+        Ok(found)
     }
 }
 
@@ -582,7 +699,8 @@ impl Function {
             || self.press.is_some()
             || self.threshold.is_some()
             || self.value.is_some()
-            || self.unit.is_some();
+            || self.unit.is_some()
+            || self.modifier.is_some();
         if has_more {
             return invalid(format!("{name} can only have a title, an icon and functions"));
         }
@@ -604,6 +722,9 @@ impl Function {
         }
         match (self.turns(), self.press.is_some()) {
             (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
+            (false, true) if self.modifier.is_some() => {
+                invalid("`modifier` is for turning, so it needs `clockwise` or `counterclockwise`")
+            }
             (true, true) if in_menu => invalid(
                 "in a menu a press opens the function, so it cannot have `press` as well as rotation",
             ),

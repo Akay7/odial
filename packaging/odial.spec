@@ -69,6 +69,9 @@ echo uinput > %{buildroot}%{_modulesloaddir}/odial.conf
 
 %check
 %{cargo_test} --workspace
+# As it is installed: together with odial-settings, odial would ask the desktop through the
+# system's libwayland-client.
+%{cargo_test} -p odial --test keystate
 
 %pre -f odial.pre
 %systemd_user_pre odial.service odial-display.service

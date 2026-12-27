@@ -1,14 +1,16 @@
 //! Opens the settings window.
 
 use std::fs::File;
+use std::io;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+use std::thread;
 use std::time::Duration;
-use std::{env, io, thread};
 
 use crate::files;
 
-const PROGRAM: &str = "odial-settings";
+use crate::platform::started::{Started, settings_program};
+
 /// Longer than someone needs to look at the lock.
 const LOOK_TIME: Duration = Duration::from_millis(20);
 
@@ -17,17 +19,14 @@ pub struct Opener {
     /// Locked by every settings window while it is open, whoever opened it.
     lock: PathBuf,
     /// The window that was opened last, in case there is no lock.
-    window: Option<Child>,
+    window: Option<Started>,
     /// The program that brings an open window to the front.
-    raising: Option<Child>,
+    raising: Option<Started>,
 }
 
 impl Default for Opener {
-    /// Uses the program next to this one, where both are installed, or else one in `PATH`.
     fn default() -> Self {
-        let beside = env::current_exe().ok().map(|path| path.with_file_name(PROGRAM));
-        let program = beside.filter(|path| path.is_file()).unwrap_or_else(|| PROGRAM.into());
-        Self::new(program, files::settings_lock())
+        Self::new(settings_program(), files::settings_lock())
     }
 }
 
@@ -46,19 +45,18 @@ impl Opener {
         }
         if is_open {
             if self.raising.is_none() {
-                self.raising = Some(self.start(&["--raise"], Stdio::null())?);
+                self.raising = Some(self.start(&["--raise"], None)?);
             }
             return Ok(());
         }
-        // The window gets the lock with its input, so that it counts as open from now on and
-        // until it ends. It takes one of its own, but that needs a moment.
-        let input = self.take_lock().map_or_else(|_| Stdio::null(), Stdio::from);
-        self.window = Some(self.start(&[], input)?);
+        // So that the window counts as open from now on and until it ends. It takes a lock of its
+        // own, but that needs a moment.
+        self.window = Some(self.start(&[], self.take_lock().ok())?);
         Ok(())
     }
 
-    fn start(&self, arguments: &[&str], input: Stdio) -> io::Result<Child> {
-        let started = Command::new(&self.program).args(arguments).stdin(input).spawn();
+    fn start(&self, arguments: &[&str], lock: Option<File>) -> io::Result<Started> {
+        let started = Started::new(Command::new(&self.program).args(arguments), lock);
         started.map_err(|error| {
             let text = format!("cannot open the settings, {}: {error}", self.program.display());
             io::Error::new(error.kind(), text)
@@ -66,10 +64,8 @@ impl Opener {
     }
 
     pub fn is_open(&mut self) -> bool {
-        let is_child = |window: &mut Child| matches!(window.try_wait(), Ok(None));
-        // The system keeps a program that has ended until someone asks for it.
-        self.raising.take_if(|raising| !is_child(raising));
-        self.window.as_mut().is_some_and(is_child) || files::is_settings_open(&self.lock)
+        self.raising.take_if(|raising| !raising.is_running());
+        self.window.as_mut().is_some_and(Started::is_running) || files::is_settings_open(&self.lock)
     }
 
     fn take_lock(&self) -> io::Result<File> {

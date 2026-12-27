@@ -4,31 +4,30 @@
 //! Every message describes the whole picture, so it does not matter if the display misses
 //! some or starts late, and only the newest state is worth sending.
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixDatagram;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::sync::mpsc;
-use tracing::debug;
+use tokio::time::{Instant, sleep_until};
+use tracing::{debug, trace};
 
-use crate::config::{Function, Profile};
+use crate::config::{Function, Modifier, Profile};
 use crate::dial::Feedback;
+use crate::platform::link::ToDisplay;
+use crate::platform::output;
 
-/// More pictures than one in this time would not be seen.
-const PACE: Duration = Duration::from_millis(50);
+/// More pictures than one in this time would not be seen. Less than the 16 ms that many screens
+/// have for one, because Windows ends a pause up to 16 ms late.
+const PACE: Duration = Duration::from_millis(12);
 /// The longest message that the display reads.
 pub const MAX_MESSAGE: usize = 16 * 1024;
 /// Gives the desktop time to act on a step before the new value is read.
 const SETTLE_TIME: Duration = Duration::from_millis(50);
+/// A value that costs no program is shown at once instead, and read again for so long after the
+/// last change.
+const FOLLOW_TIME: Duration = Duration::from_millis(200);
 const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
@@ -41,14 +40,14 @@ pub enum Update {
     Front {
         is_settings: bool,
     },
+    /// Whether the desktop tells which keys are held. Otherwise no function has one on the screen.
+    KeysTold(bool),
     Feedback(Feedback),
 }
 
-/// Keeps the display at `socket` up to date until the sender is gone. It only counts if it
-/// belongs to `user`.
+/// Keeps the display up to date until the sender is gone.
 pub async fn feed(
-    socket: PathBuf,
-    user: u32,
+    mut display: ToDisplay,
     menu_slices: usize,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
@@ -61,24 +60,30 @@ pub async fn feed(
         group: None,
         selected: None,
         active: None,
+        quick: None,
         other_active: None,
+        are_keys_told: false,
         value: None,
     };
     while let Some(update) = updates.recv().await {
         screen.apply(update);
+        let mut changed = Instant::now();
         loop {
+            let start = Instant::now();
             while let Ok(update) = updates.try_recv() {
                 screen.apply(update);
+                changed = start;
             }
-            let result = match connect(&socket, user) {
-                Ok(display) => display.send(&encode(screen.message().await)).map(drop),
+            let result = match display.reach() {
+                Ok(()) => display.send(&encode(screen.message().await)).map(|()| screen.is_quick()),
                 // Nobody is listening, which is fine.
                 Err(error) => {
-                    debug!("no on-screen dial at {}: {error}", socket.display());
-                    Ok(())
+                    debug!("no on-screen dial at {error}");
+                    Ok(false)
                 }
             };
-            tokio::time::sleep(PACE).await;
+            // Reading a value counts, too.
+            sleep_until(start + PACE).await;
             match result {
                 // The display is behind. Try again, with what is true by then.
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
@@ -86,21 +91,12 @@ pub async fn feed(
                     debug!("the display missed a message: {error}");
                     break;
                 }
-                Ok(()) => break,
+                // The value may have been read before the desktop has acted on the last step.
+                Ok(true) if start < changed + FOLLOW_TIME => {}
+                Ok(_) => break,
             }
         }
     }
-}
-
-/// Fails if no program of `user` is listening, even if one has left its socket behind.
-fn connect(socket: &Path, user: u32) -> io::Result<UnixDatagram> {
-    if fs::metadata(socket)?.uid() != user {
-        return Err(io::Error::other("it belongs to another user"));
-    }
-    let display = UnixDatagram::unbound()?;
-    display.set_nonblocking(true)?;
-    display.connect(socket)?;
-    Ok(display)
 }
 
 struct Screen {
@@ -113,8 +109,11 @@ struct Screen {
     group: Option<usize>,
     selected: Option<usize>,
     active: Option<usize>,
+    /// The function for a held key, which is shown instead of what the three above say.
+    quick: Option<usize>,
     /// Whether another window than the settings is active, if the desktop tells it.
     other_active: Option<bool>,
+    are_keys_told: bool,
     /// What the open function's command has printed, until something may have changed it.
     value: Option<Option<String>>,
 }
@@ -127,6 +126,7 @@ impl Screen {
         match update {
             Update::Profile(profile) => {
                 self.profile = Some(profile);
+                self.quick = None;
                 self.group = None;
                 self.selected = None;
                 self.active = None;
@@ -136,18 +136,42 @@ impl Screen {
                 self.open = false;
             }
             Update::MenuSlices(slices) => self.menu_slices = slices,
+            Update::KeysTold(are_told) => self.are_keys_told = are_told,
             Update::Front { is_settings } => self.other_active = Some(!is_settings),
             Update::Feedback(Feedback::View { group, selected, active }) => {
                 self.group = group;
                 self.open = true;
                 self.selected = selected;
                 self.active = active;
+                self.quick = None;
+            }
+            Update::Feedback(Feedback::Quick(index)) => {
+                self.open = true;
+                self.quick = Some(index);
             }
             Update::Feedback(Feedback::Press(pressed)) => self.pressed = pressed,
             Update::Feedback(Feedback::Closed) => self.open = false,
             // Only its effect on the function's value is shown, and that is read every time.
             Update::Feedback(Feedback::Step { .. }) => {}
         }
+    }
+
+    /// The function that turning uses.
+    fn function<'p>(&self, profile: &'p Profile) -> Option<&'p Function> {
+        match self.quick {
+            Some(index) => profile.quick.get(index),
+            None => profile.menu(self.group).get(self.active?),
+        }
+    }
+
+    /// Whether it shows a value that can be read often.
+    fn is_quick(&self) -> bool {
+        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
+        let Some(profile) = self.profile.as_ref().filter(is_shown) else {
+            return false;
+        };
+        let command = self.function(profile).and_then(|function| function.value.as_ref());
+        !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
     async fn message(&mut self) -> Value {
@@ -164,33 +188,64 @@ impl Screen {
 
     async fn picture(&mut self, profile: &Profile) -> Value {
         let functions = profile.menu(self.group);
-        let function = |index: Option<usize>| index.and_then(|index| functions.get(index));
-        let title = |function: Option<&Function>| function.map(|function| function.title.clone());
+        let used = self.function(profile);
         if self.pressed {
-            let title = title(function(self.active.or(self.selected)));
+            let pressed = used.or_else(|| functions.get(self.selected?));
+            let title = pressed.map(|function| &function.title);
             return json!({"enabled": true, "input": "center", "value": 1, "title": title});
         }
-        if let Some(function) = function(self.active) {
+        if let Some(function) = used {
             // The settings wait behind the dial for this message, so it must not take long.
             let value = match (&function.value, self.value.take()) {
                 (_, Some(value)) => value,
                 (Some(command), None) => read_value(command).await,
                 (None, None) => None,
             };
-            self.value = Some(value.clone());
+            // One that is read quickly is followed for a moment instead.
+            let is_quick = function.value.as_deref().is_some_and(output::is_quick);
+            self.value = (!is_quick).then(|| value.clone());
             let (title, unit) = (&function.title, &function.unit);
+            // Its key is not named: whoever has opened it does not need that, or holds it already.
             return json!({"enabled": true, "title": title, "value": value, "unit": unit});
         }
         let padded = |text: fn(&Function) -> Option<&String>| -> Vec<_> {
             let slices = functions.len().max(self.menu_slices);
             functions.iter().map(text).chain(std::iter::repeat(None)).take(slices).collect()
         };
-        json!({
+        let mut message = json!({
             "enabled": true,
             "titles": padded(|function| Some(&function.title)),
             "icons": padded(|function| function.icon.as_ref()),
             "selected": self.selected,
-        })
+        });
+        match self.selected.and_then(|index| functions.get(index)) {
+            Some(function) => {
+                if let Some(key) = self.key_of(function) {
+                    message["key"] = key.into();
+                }
+            }
+            None => {
+                let keys = self.keys_of(profile);
+                if !keys.is_empty() {
+                    message["keys"] = json!(keys);
+                }
+            }
+        }
+        message
+    }
+
+    /// What is printed on the key of a function, if it has one that works.
+    fn key_of(&self, function: &Function) -> Option<&'static str> {
+        function.modifier.filter(|_| self.are_keys_told).map(Modifier::label)
+    }
+
+    /// The keys that work with this profile, each with the title of its function.
+    fn keys_of<'p>(&self, profile: &'p Profile) -> Vec<(&'static str, &'p str)> {
+        let find = |key| {
+            let function = &profile.quick[profile.function_for(key)?];
+            Some((self.key_of(function)?, function.title.as_str()))
+        };
+        Modifier::ALL.into_iter().filter_map(find).collect()
     }
 }
 
@@ -211,7 +266,7 @@ fn encode(mut message: Value) -> Vec<u8> {
     encoded.into_bytes()
 }
 
-/// Cuts every text in the message to `length` characters.
+/// Cuts every text in the message to `length` characters, which is more than the name of a key has.
 fn shorten(value: &mut Value, length: usize) {
     match value {
         Value::String(text) => *text = text.chars().take(length).collect(),
@@ -222,36 +277,21 @@ fn shorten(value: &mut Value, length: usize) {
 }
 
 async fn read_value(command: &str) -> Option<String> {
-    tokio::time::sleep(SETTLE_TIME).await;
-    let child = Command::new("sh")
-        .args(["-c", command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
-    let child = match child {
-        Ok(child) => child,
-        Err(error) => {
-            debug!("cannot start value command {command:?}: {error}");
+    if !output::is_quick(command) {
+        tokio::time::sleep(SETTLE_TIME).await;
+    }
+    let output = match output::read(command, VALUE_TIMEOUT).await {
+        Ok(output) if output.status.success() => output,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            debug!("value command {command:?} takes too long");
             return None;
         }
-    };
-    let group = child.id().and_then(|id| i32::try_from(id).ok()).map(Pid::from_raw);
-    let output = match tokio::time::timeout(VALUE_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(result) => {
+        result => {
             debug!("value command {command:?} failed: {result:?}");
             return None;
         }
-        Err(_) => {
-            debug!("value command {command:?} takes too long");
-            if let Some(group) = group {
-                let _ = killpg(group, Signal::SIGKILL);
-            }
-            return None;
-        }
     };
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let text = output::text(&output.stdout).trim().to_owned();
+    trace!("{command:?} says {text:?}");
     (!text.is_empty()).then_some(text)
 }

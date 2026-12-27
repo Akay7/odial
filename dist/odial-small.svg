@@ -1,0 +1,8 @@
+<!-- The icon of odial on Windows in small sizes, see odial.svg. The light edge separates the dial
+     from a dark taskbar. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <circle cx="128" cy="128" r="124" fill="#f2f5fa"/>
+  <path d="M 65.3 186.9 A 86.0 86.0 0 0 1 128.0 42.0" fill="none" stroke="#23262d" stroke-width="50"/>
+  <path d="M 128.0 42.0 A 86.0 86.0 0 1 1 58.4 178.5" fill="none" stroke="#5cc8ff" stroke-width="50"/>
+  <circle cx="128" cy="128" r="62" fill="#343943"/>
+</svg>

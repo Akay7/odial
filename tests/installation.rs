@@ -108,6 +108,7 @@ fn the_settings_are_found_among_the_programs() {
     for line in [
         "[Desktop Entry]",
         "Type=Application",
+        "Name=odial settings",
         "Exec=/usr/local/bin/odial-settings",
         "Keywords=dial;dialpad;touchpad;asus;",
         // The same as the application id of the window, so that it gets the right icon.

@@ -1,9 +1,10 @@
-The Rust standard library, and the crates in it on Linux. It is part of every Rust program, but
-cargo does not list it.
+The Rust standard library, and the crates in it on Linux and Windows. It is part of every Rust
+program, but cargo does not list it.
 
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
 The standard library itself, backtrace, and the crates cfg-if, rustc-demangle, hashbrown,
-gimli, addr2line, object, libc, memchr, miniz_oxide and adler2, under the MIT licence:
+gimli, addr2line, object, libc, memchr, miniz_oxide, adler2 and windows-link, under the MIT
+licence:
 
 Copyright (c) The Rust Project Developers (see https://thanks.rust-lang.org)
 Copyright (c) 2014 Alex Crichton
@@ -19,6 +20,7 @@ Copyright (c) 2017 Frommi
 Copyright (c) 2017-2024 oyvindln
 Copyright (c) 2020 Frommi
 Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
+Copyright (c) Microsoft Corporation
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this
 software and associated documentation files (the "Software"), to deal in the Software
