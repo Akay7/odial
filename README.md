@@ -278,7 +278,7 @@ If a virus scanner complains about odial, please [report it](https://github.com/
 
   **Startup Apps** in Windows still shows odial as on then, because it is about all accounts.
 
-- An administrator can switch it off for all accounts under **Startup Apps**. Search for that in the Start menu, or open **Apps**, **Startup** in the settings of Windows.
+- An administrator can switch it off for all accounts under **Startup Apps**. In an account without these rights, Windows asks for the password of an administrator there. Search for that in the Start menu, or open **Apps**, **Startup** in the settings of Windows.
 - **odial settings** says at the bottom of its window if odial does not start when you sign in, and under **Dial on the screen** why. If it is switched off for all accounts, a button there opens **Startup Apps**. Switching it on in **odial settings** also starts odial. An update leaves this setting as it is, and if odial runs while you update, it runs again afterwards.
 - `.\odial --stop` in the same folder ends odial until the next sign-in. This starts it again before that, and so does every change that you save in **odial settings**:
 
@@ -307,6 +307,8 @@ Removing odial puts the service back as it was, unless somebody has changed it m
 Set-Service ASUSDialService -StartupType Disabled
 Stop-Service ASUSDialService
 ```
+
+Then click on another window: odial's dial does not react while this PowerShell is in front, as with every [program that runs as administrator](#use-and-configure-on-windows). If the dial of ASUS still appears, sign out and in again.
 
 **To have it back**, with or without odial, also as administrator:
 

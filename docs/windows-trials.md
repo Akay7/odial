@@ -25,7 +25,7 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] Start odial after a restart, and use it after a night of sleep. Each time the dial is on if its light is, and a swipe switches both.
 - [ ] Type `Start-Sleep 5; Get-Process odial | Sort-Object CPU | Select-Object -Last 1 | Stop-Process` in PowerShell, and rest a finger on the dial within the five seconds. When odial ends, another mouse moves the pointer at once although the finger is still there, and after about three seconds the dial works again.
 - [ ] In PowerShell as administrator, type `Start-Service ASUSDialService` while odial's dial is on, and later `Stop-Service ASUSDialService`. Within three seconds odial's dial goes off and `odial.log` names the service, then it works again; while the service is stopped, nothing of ASUS appears when you swipe or turn.
-- [ ] If you have a second account, change to it with "Switch user" while the dial is on. The dial does nothing in the first account until you are back there.
+- [x] If you have a second account, change to it with "Switch user" while the dial is on. The dial does nothing in the first account until you are back there.
 
 ## Starting and ending (`connect-windows-programs`)
 
@@ -62,7 +62,7 @@ What differs from this also has to be corrected in the README, section "Windows"
 
 ## Installer (`install-on-windows`)
 
-Do this before the first release, from top to bottom. The Setup is the file `windows-installer` of the last run of the checks on GitHub. The whole list is in [releasing.md](releasing.md).
+All of this was tried before 0.5.0. The whole list for a release is in [releasing.md](releasing.md).
 
 - [x] Look at the three programs in the Explorer, in the light and in the dark mode. Each one has the icon of odial, also in small sizes.
 - [x] End the odial that you have used so far, and open Setup with a double click. It asks for an administrator, offers to switch the dial of ASUS off, and says on its last page how to start. odial runs after it, and the Task Manager shows it without the rights of an administrator.
@@ -70,5 +70,11 @@ Do this before the first release, from top to bottom. The Setup is the file `win
 - [x] Switch odial off under **Startup Apps** and restart: it does not run. Switch it on again, and it is back after the next restart.
 - [x] Open the settings, change something without saving, and open Setup again. It waits for your answer. With "Cancel", nothing is changed and odial still runs. It does not offer again to switch the dial of ASUS off.
 - [x] Type `& "C:\Program Files\odial\odial.exe" --session; $LASTEXITCODE` in a PowerShell that runs as administrator. It says why it does not start, and the number is 2.
-- [ ] Install, use and update odial from a second account without the rights of an administrator.
+- [x] Install, use and update odial from a second account without the rights of an administrator.
 - [x] Remove odial in the settings of Windows. The dial of ASUS works again, at the latest after signing in again, and your menus in `%APPDATA%\odial` are still there.
+
+## Linux
+
+The work for Windows moved code that Linux uses, too. The tests pass there, also in the virtual machine, but nobody has tried 0.5.0 on a real touchpad with Linux.
+
+- [ ] Switch the dial on and off with the swipe, turn the ring, and use a function while you hold its key. The light, the dial on the screen and the pointer behave as in 0.4.0.

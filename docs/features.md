@@ -66,7 +66,7 @@ Each stage is a change in `openspec/changes`, or in its folder `archive` once it
 | 39 | Programs (`connect-windows-programs`) | `odial --session` runs odial and its display and starts them again after a failure, `odial --reload` and `odial --stop` reach them, and the log is in files. The display gets everything, and draws it from the next stage on | 36 | done |
 | 40 | On-screen dial (`show-dial-on-windows`) | The dial on the screen, by default in the colours and with the font of Windows, sharp on every screen, and with icons for the built-in and ready-made functions | 39 | done |
 | 41 | Settings window (`open-settings-on-windows`) | The settings with the look of Windows 11 and the programs of the Start menu. They open with `odial-settings` or a click on the dial | 38, 39, 40 | done |
-| 42 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | in progress |
+| 42 | Installer (`install-on-windows`) | One setup file, starting at sign-in, a switch for that in the settings window, and switching off the dial of ASUS | all | done |
 
 ## Later
 

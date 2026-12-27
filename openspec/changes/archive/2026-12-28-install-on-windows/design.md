@@ -22,10 +22,11 @@ Only looked at, nothing was changed.
 | `AsusDialPadService` | In the driver store, beside the filter driver, so an update of that driver can switch it on again. Automatic, not delayed, can be stopped |
 | `AsusDialAgent.exe` | In the folder of `ASUSDialService` and started by it, but in the session of the user |
 | `AsusDial.exe` | Part of the Store app `B9ECED6F.ASUSDialASUSControlPanel`, runs as the user. The app has no start at sign-in of its own, so something of ASUS starts it |
-| Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts. On the PX13, Windows did not ask when the owner, who is an administrator, switched odial on under Startup Apps: with the usual settings, its own programs get these rights without a prompt. What a user without them sees there was not tried |
+| Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts. On the PX13, Windows did not ask when the owner, who is an administrator, switched odial on under Startup Apps: with the usual settings, its own programs get these rights without a prompt. In an account without them, Windows asks for the password of an administrator |
 | Python | `python3` is only the link to the Store |
 | After the owner had stopped `ASUSDialService`, same day | `AsusDialAgent.exe` was gone. **`AsusDial.exe` still ran**, in the session of the user, and so did `AsusDialPadService`. So decision 6 does need its step 4 |
 | After uninstalling, on 27 December 2026 | The service ran again at once, `AsusDialAgent.exe` two seconds later and `AsusDial.exe` after six, without signing in again. The dial of ASUS appeared when the owner swiped |
+| Setup 0.5.0 in a second account without administrator rights, while the first one was still signed in | After the password of an administrator, Setup warned about the window that was open in the first account, ended odial there, and started the new one in the second account. In the first account, odial is missing until the next sign-in, as decision 5 says |
 | Closing a minimised settings window by Setup | It comes back and asks about changes, as when it is open. Without changes it closes |
 | The prompt for administrators | The user belongs to the administrators and has a limited token (`TokenElevationTypeLimited`), so the prompt is on |
 
@@ -47,8 +48,7 @@ Only looked at, nothing was changed.
 
 | Question | What it decides | Found out by |
 |---|---|---|
-| Does `AsusDial.exe` still react to the dial without its service? Setup ends it, but whoever switches the service off by the commands in the README does not | Whether the README has to say "sign out and in again" there | Task 4.1 |
-| What does a user without administrator rights see who switches odial off under Startup Apps? For an administrator it works without a prompt, see above. Windows shows it as `odial`, by `odial`, with its icon | The README, and what the settings window says about it (`tell-when-start-is-off`) | Task 3.8 |
+| Does `AsusDial.exe` still react to the dial without its service? Setup ends it, but whoever switches the service off by the commands in the README does not | Nothing any more: the README says "sign out and in again" there, in case it does | Not tried |
 
 ## Goals / Non-Goals
 
