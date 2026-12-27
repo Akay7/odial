@@ -14,6 +14,9 @@ pub fn window_settings() -> anyhow::Result<PlatformSpecific> {
     Ok(PlatformSpecific { application_id, ..Default::default() })
 }
 
+/// Has to be called on the thread of the window, before it opens.
+pub fn prepare() {}
+
 /// The font and the size of the text.
 pub fn settings() -> Settings {
     Settings::default()

@@ -4,6 +4,7 @@
 pub mod applications;
 pub mod asus;
 pub mod changes;
+pub mod closing;
 pub mod icon;
 pub mod keys;
 pub mod link;

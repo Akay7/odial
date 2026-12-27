@@ -80,7 +80,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 | Open Setup again while odial runs | No offer about the dial of ASUS. odial runs again at the end |
 | The same with the settings window open, without changes, also minimised | The window closes by itself |
 | The same with a change that is not saved | The window asks. After "Save", Setup goes on, and the change is there |
-| The same, and choose "Cancel" in Setup | odial still runs, and nothing was replaced |
+| The same, and choose "Cancel" in Setup and in the window | odial still runs, and nothing was replaced. The window still works: a switch moves, and the cross closes it |
 | The same with the window open in the second account | Setup says that changes there get lost, and "Cancel" stops it |
 | Stop odial with `odial --stop`, then open Setup | odial does not run afterwards, and the last page says why |
 | Switch **Start odial when I sign in** off, then open Setup while odial still runs | odial runs again, and the switch is still off |

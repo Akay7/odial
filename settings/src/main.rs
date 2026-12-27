@@ -87,6 +87,7 @@ fn run(path: PathBuf, is_usual: bool, platform_specific: PlatformSpecific) -> ic
     // `boot` only runs once, but could run again as far as the compiler knows.
     let once = Mutex::new(Some((programs, link.recalled)));
     let boot = move || {
+        native::prepare();
         let once = once.lock().ok().and_then(|mut once| once.take());
         let (programs, recalled) = once.unzip();
         let mut tasks = Vec::new();

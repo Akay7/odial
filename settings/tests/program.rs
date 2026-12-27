@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "../../tests/shared/job.rs"]
+mod job;
 #[path = "../../tests/shared/program.rs"]
 mod program;
 
@@ -13,19 +15,15 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
+use job::Job;
 use tempfile::TempDir;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
-use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
     IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
     WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, Owned};
+use windows::core::BOOL;
 
 /// Set on GitHub. On a computer that somebody uses, the windows are in the way for a moment.
 /// AGENTS.md says how to run these tests.
@@ -40,7 +38,7 @@ struct Place {
     home: TempDir,
     program: PathBuf,
     started: RefCell<Vec<Child>>,
-    job: Owned<HANDLE>,
+    job: Job,
 }
 
 impl Place {
@@ -49,21 +47,7 @@ impl Place {
         let program = home.path().join("odial-settings.exe");
         let original = env!("CARGO_BIN_EXE_odial-settings");
         program::put(original, &program);
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: Windows gets the true size of what it reads, and the handle is new.
-        let job = unsafe {
-            let job = Owned::new(CreateJobObjectW(None, None).unwrap());
-            SetInformationJobObject(
-                *job,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of_val(&limits) as u32,
-            )
-            .unwrap();
-            job
-        };
-        Self { home, program, started: RefCell::default(), job }
+        Self { home, program, started: RefCell::default(), job: Job::new() }
     }
 
     fn path(&self) -> &Path {
@@ -86,8 +70,7 @@ impl Place {
             .unwrap();
         let handle = HANDLE(program.as_raw_handle());
         self.started.borrow_mut().push(program);
-        // SAFETY: both handles are open.
-        unsafe { AssignProcessToJobObject(*self.job, handle) }.unwrap();
+        self.job.add(handle);
         self.started.borrow().len() - 1
     }
 

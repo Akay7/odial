@@ -22,7 +22,7 @@ Only looked at, nothing was changed.
 | `AsusDialPadService` | In the driver store, beside the filter driver, so an update of that driver can switch it on again. Automatic, not delayed, can be stopped |
 | `AsusDialAgent.exe` | In the folder of `ASUSDialService` and started by it, but in the session of the user |
 | `AsusDial.exe` | Part of the Store app `B9ECED6F.ASUSDialASUSControlPanel`, runs as the user. The app has no start at sign-in of its own, so something of ASUS starts it |
-| Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts |
+| Startup apps | For programs in the `Run` key of all accounts, Windows keeps "switched off" in `HKLM\…\Explorer\StartupApproved\Run`. Only administrators may write there, and it counts for all accounts. On the PX13, Windows did not ask when the owner, who is an administrator, switched odial on under Startup Apps: with the usual settings, its own programs get these rights without a prompt. What a user without them sees there was not tried |
 | Python | `python3` is only the link to the Store |
 | After the owner had stopped `ASUSDialService`, same day | `AsusDialAgent.exe` was gone. **`AsusDial.exe` still ran**, in the session of the user, and so did `AsusDialPadService`. So decision 6 does need its step 4 |
 | The prompt for administrators | The user belongs to the administrators and has a limited token (`TokenElevationTypeLimited`), so the prompt is on |
@@ -46,8 +46,8 @@ Only looked at, nothing was changed.
 | Question | What it decides | Found out by |
 |---|---|---|
 | Does `AsusDial.exe` still react to the dial without its service? Do both programs come back when it starts, or only at the next sign-in? | What uninstalling says. The README says "sign out and in again" for the second case | Task 4.1 |
-| Does the settings window ask its question when `taskkill` closes it, also if it is minimised? | Decision 5 | Task 3.6 |
-| Does Windows ask an administrator before switching odial off among the startup apps? It shows it as `odial`, by `odial`, with its icon | The README, and what the settings window says about it (`tell-when-start-is-off`) | Task 3.8 |
+| Does the settings window also ask its question when `taskkill` closes it while it is minimised? While it is open, it does | Decision 5 | Task 3.6 |
+| What does a user without administrator rights see who switches odial off under Startup Apps? For an administrator it works without a prompt, see above. Windows shows it as `odial`, by `odial`, with its icon | The README, and what the settings window says about it (`tell-when-start-is-off`) | Task 3.8 |
 
 ## Goals / Non-Goals
 
@@ -137,7 +137,7 @@ The rule is a pure function. Tests of stage 4 start the real program on GitHub, 
 `PrepareToInstall` does this, also for a first installation: it finds nothing then, but Setup knows that WMI answers before it changes anything. The same steps run in `CurUninstallStepChanged(usAppMutexCheck)`, which comes after the confirmation and can still stop with `Abort`.
 
 1. **Look.** WMI (`WbemScripting.SWbemLocator`, `Win32_Process`) lists the processes with odial's three names whose `ExecutablePath` is in `{app}`, with their session. A program that somebody built themselves is in another folder and stays alone. Setup remembers whether odial ran, and looks again after the next step, because saving in the settings window starts odial.
-2. **Settings window.** `taskkill /PID` without `/F` closes it like a click on its cross. If it is still there after three seconds, it has a question for the user. Setup says so, with "Retry" and "Cancel". In the session of another account it cannot be closed kindly: Setup says that changes there get lost, with "OK" and "Cancel". Unattended, it is ended by force after ten seconds. This is the first step, so "Cancel" leaves everything as it was.
+2. **Settings window.** `taskkill /PID` without `/F` closes it like a click on its cross. It asks all windows of the program, also the hidden ones, so these have to ignore it: otherwise the window hears nothing more and hangs, as the trial has shown (`survive-closing-by-setup`). If it is still there after three seconds, it has a question for the user. Setup says so, with "Retry" and "Cancel". In the session of another account it cannot be closed kindly: Setup says that changes there get lost, with "OK" and "Cancel". Unattended, it is ended by force after ten seconds. This is the first step, so "Cancel" leaves everything as it was.
 3. **odial and the display.** `odial --stop`, by `ExecAsOriginalUser`, or by `Exec` while uninstalling. That switches light and dial off properly.
 4. **The rest.** `taskkill /F /PID` for everything that is still in the list, in one go: `--session` waits three seconds before it starts something again. This repeats until the list is empty, for ten seconds at most. Otherwise Setup names the program, starts odial again and stops.
 

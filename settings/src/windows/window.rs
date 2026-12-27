@@ -5,10 +5,10 @@ use iced::window::raw_window_handle::RawWindowHandle;
 use iced::window::settings::PlatformSpecific;
 use iced::{Event, Font, Settings, Subscription, Task, event, window};
 use odial::windows::asus as service;
-use odial::windows::{scheme, settings};
+use odial::windows::{log, scheme, settings};
 use windows::Win32::Foundation::HWND;
 
-use super::{asus, changes, icon, only, order, service as own};
+use super::{asus, changes, closing, icon, only, order, service as own};
 use crate::colours::{Colours, Sizes};
 use crate::window::Message;
 
@@ -17,6 +17,14 @@ pub fn window_settings() -> anyhow::Result<PlatformSpecific> {
     // Nothing can be dropped here. Switching it on would use COM in a way that ends the program if
     // something else has used it before.
     Ok(PlatformSpecific { drag_and_drop: false, ..Default::default() })
+}
+
+/// Has to be called on the thread of the window, before it opens.
+pub fn prepare() {
+    if !closing::only_by_visible() {
+        let text = "the window can hang if another program asks it to close";
+        log::problem("odial-settings", text);
+    }
 }
 
 /// The font and the size of the text.
