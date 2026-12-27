@@ -1422,10 +1422,13 @@ const STARTS_NOT: &str = "odial does not start when you sign in. If it runs now,
 /// At the bottom of the window, if there is nothing else to say.
 const START_OFF: &str = "odial does not start when you sign in, see Dial on the screen.";
 const OWN_START: &str = "This is only for your own account.";
-const OWN_START_OFF: &str = "While it is off, odial starts when you save a change in this window.";
+const OWN_START_OFF: &str = "While it is off, odial does not start when you sign in, even if \
+                             Startup Apps shows it as on. It starts when you save a change in \
+                             this window.";
 const NEVER_STARTS: &str = "odial does not start when you sign in.";
 const OFF_FOR_ALL: &str = "It is switched off for all accounts under Startup Apps, in the \
-                           settings of Windows. An administrator can switch it on there.";
+                           settings of Windows. An administrator can switch it on there. Until \
+                           then, odial starts when you save a change in this window.";
 const UNSAVED: &str = "There are changes that are not saved.";
 /// Beside a menu that is not saved.
 const MARK: &str = "●";

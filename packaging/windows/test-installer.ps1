@@ -324,6 +324,7 @@ function Test-UpdateWithoutStart {
     foreach ($wish in 'off', 'on') {
         & "$app\odial.exe" --autostart $wish | Out-Null
         Install
+        Expect-Logged 'Setup says so' 'odial did not run before'
         Start-Sleep -Seconds 3
         Expect "whoever has stopped it is left alone, start $wish" 0 @(Get-Running $programs).Count
     }

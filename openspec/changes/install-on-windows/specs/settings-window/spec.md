@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Start at sign-in in the settings window
-On Windows, the settings window SHALL have a switch for the start of odial at sign-in, which does the same as `odial --autostart on` and `off` for the user's own account and asks for no administrator. The switch SHALL only be there if Windows starts odial at sign-in at all.
+On Windows, the settings window SHALL have a switch for the start of odial at sign-in, which makes the same choice for the user's own account as `odial --autostart on` and `off`, and asks for no administrator. The switch SHALL only be there if Windows starts odial at sign-in at all.
 
 #### Scenario: Switched off
 - **WHEN** the user switches the start off in the window

@@ -2116,11 +2116,14 @@ fn a_start_that_is_switched_off_is_told_on_the_pages_for_the_menus() {
 #[test]
 fn the_page_of_the_dial_explains_a_start_that_is_switched_off() {
     let own = "This is only for your own account.";
-    let off = "This is only for your own account. While it is off, odial starts when you save a \
-               change in this window.";
+    // Windows only knows its own switch, and goes on showing that as on.
+    let off = "This is only for your own account. While it is off, odial does not start when you \
+               sign in, even if Startup Apps shows it as on. It starts when you save a change in \
+               this window.";
     let title = "odial does not start when you sign in.";
     let for_all = "It is switched off for all accounts under Startup Apps, in the settings of \
-                   Windows. An administrator can switch it on there.";
+                   Windows. An administrator can switch it on there. Until then, odial starts when \
+                   you save a change in this window.";
     let mut rig = Rig::new("");
     rig.click(DIAL_PAGE);
     for (start, has_switch, shown) in [

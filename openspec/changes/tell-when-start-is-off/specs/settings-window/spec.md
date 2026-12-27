@@ -18,11 +18,11 @@ On Windows, the settings window SHALL say on the pages for the menus that odial 
 - **THEN** the window says nothing about the start
 
 ### Requirement: Explaining a start that is switched off
-The page for the dial on the screen SHALL say below the switch for the start what it means that it is off. If an administrator has switched the start off for all accounts, the page SHALL say this in place of the switch, and SHALL have a button that opens the page of Windows with this setting, which Windows calls Startup Apps.
+The page for the dial on the screen SHALL say below the switch for the start what it means that it is off, also if Windows shows its own switch as on. If an administrator has switched the start off for all accounts, the page SHALL say this in place of the switch, and SHALL have a button that opens the page of Windows with this setting, which Windows calls Startup Apps.
 
 #### Scenario: Own switch
 - **WHEN** the switch is off
-- **THEN** the page says that odial then starts when the user saves a change in this window
+- **THEN** the page says that odial does not start at sign-in, even if Startup Apps shows it as on, and that it starts when the user saves a change in this window
 
 #### Scenario: Switched off in Windows
 - **WHEN** odial is switched off under Startup Apps, and the user opens the page
@@ -30,7 +30,7 @@ The page for the dial on the screen SHALL say below the switch for the start wha
 
 #### Scenario: Going there
 - **WHEN** the user clicks on "Open Startup Apps", switches odial on there and comes back
-- **THEN** the page has the switch again
+- **THEN** the page has the switch of the account again, and odial starts at the next sign-in if that is on
 
 ### Requirement: Switching the start on again
 Switching the start on in the settings window SHALL also start odial if it does not run. Switching it off SHALL NOT end it.

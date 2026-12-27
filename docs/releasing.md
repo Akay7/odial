@@ -61,7 +61,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 | Click on the dial on the screen | The window opens with the menu of the app in front |
 | Change a function without saving | The dial shows it at once, and the saved one again after closing with "Don't save" |
 | Minimise the window and click on the dial | The window is back |
-| Switch **Start odial when I sign in** off, sign out and in | odial does not run. After switching it on and signing in again, it does |
+| Switch **Start odial when I sign in** off, sign out and in | odial does not run. Switch it on: odial runs at once, and also after signing in again |
 
 **Being away**
 
@@ -82,7 +82,7 @@ The service `ASUSDialService` has to run before you begin, so start it again if 
 | The same with a change that is not saved | The window asks. After "Save", Setup goes on, and the change is there |
 | The same, and choose "Cancel" in Setup | odial still runs, and nothing was replaced |
 | The same with the window open in the second account | Setup says that changes there get lost, and "Cancel" stops it |
-| Stop odial with `odial --stop`, then open Setup | odial does not run afterwards |
+| Stop odial with `odial --stop`, then open Setup | odial does not run afterwards, and the last page says why |
 | Switch **Start odial when I sign in** off, then open Setup while odial still runs | odial runs again, and the switch is still off |
 | Open Setup in the second account, with the password of an administrator | odial runs for that account, and not for the administrator |
 | Open Setup with "Run as administrator" | The last page says that odial starts at the next sign-in |
