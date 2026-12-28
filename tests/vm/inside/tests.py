@@ -13,6 +13,7 @@ from hid import Keyboard, Mouse, Touchpad
 from screen import pixel
 
 F13, F14, F15 = 183, 184, 185
+VOLUMEDOWN, VOLUMEUP = 114, 115
 HIDE_AFTER = 3
 
 
@@ -474,6 +475,44 @@ def a_held_key_uses_its_function_at_once():
     first.activate("org.kde.kdialog")
 
 
+def media_keys_work_while_a_key_is_held():
+    """KWin has nothing for Ctrl and Volume Up, so pressing the key would do nothing."""
+    before = reads()
+    first.add_shortcut("odial-test-louder", "Volume Up")
+    first.add_shortcut("odial-test-finer", "Shift+Volume Up")
+    louder = functions("default", "VOLUMEUP") + 'modifier = "ctrl"\n'
+    first.configure(SETTINGS + louder)
+    first.reload()
+    until("odial has read it", lambda: reads() == before + 1)
+    keys.listen(VOLUMEUP)
+    for held, name, count in [
+        (Keyboard.LEFT_CTRL, "odial-test-louder", 3),
+        (Keyboard.LEFT_ALT, "odial-test-louder", 6),
+        (Keyboard.LEFT_SHIFT, "odial-test-finer", 3),
+    ]:
+        keyboard.hold(held)
+        turn()
+        until(f"{name} is carried out", lambda: first.carried_out(name) == count, 5)
+        expect("keys", [], keys.pressed())
+        keyboard.hold(0)
+
+    # Without a held key, KWin gets the key itself.
+    turning_sends(VOLUMEUP, VOLUMEUP, VOLUMEUP)
+    until("the shortcut is carried out", lambda: first.carried_out("odial-test-louder") == 9, 5)
+
+    # Nothing in KWin belongs to this key.
+    first.configure(SETTINGS + louder.replace("VOLUMEUP", "VOLUMEDOWN"))
+    first.reload()
+    until("odial has read it again", lambda: reads() == before + 2)
+    keys.listen(VOLUMEDOWN)
+    keyboard.hold(Keyboard.LEFT_CTRL)
+    turning_sends(VOLUMEDOWN, VOLUMEDOWN, VOLUMEDOWN)
+    keyboard.hold(0)
+    first.configure(CONFIG)
+    first.reload()
+    until("the old file is used", lambda: reads() == before + 3)
+
+
 def a_file_of_a_later_version_works_without_what_is_new():
     """Such as after going back to this version."""
     later = CONFIG.replace("F14", "F15") + '\n[display]\nstyle = "neon"\nopacity = 0.5\n'
@@ -532,6 +571,7 @@ TESTS = [
     a_dial_can_stay,
     a_smaller_dial_leaves_the_clicks_beside_it_alone,
     a_held_key_uses_its_function_at_once,
+    media_keys_work_while_a_key_is_held,
     a_file_of_a_later_version_works_without_what_is_new,
     another_user_at_the_screen_gets_nothing,
 ]

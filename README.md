@@ -193,8 +193,8 @@ The app gets the held key together with what the dial does, as with a real wheel
 
 - **Scrolling:** any key, but most apps scroll sideways with Shift and zoom with Ctrl.
 - **Shortcuts:** a key that belongs to the shortcut, such as Ctrl for Ctrl + Z. With Shift, the app would get Ctrl + Shift + Z.
-- **Volume and brightness:** on KDE Plasma only Shift, which makes steps of 1 %. Plasma does nothing if Ctrl or Alt is held with these keys. On Windows, any key.
-- **Commands:** any key. On KDE Plasma, `clockwise = { command = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" }` makes the volume 5 % louder, whatever is held.
+- **Volume, brightness and media player:** any key. On KDE Plasma, Shift makes steps of 1 % for the volume and the brightness, because Plasma has shortcuts for that. A shortcut of your own for the held key and, for example, Volume Up also comes first.
+- **Commands:** any key.
 
 Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is released.
 

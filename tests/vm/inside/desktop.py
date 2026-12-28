@@ -148,6 +148,22 @@ class Session:
     def close(self, name):
         self._ask_kwin(f"{self._window(name)}.closeWindow() || []")
 
+    def add_shortcut(self, name, shortcut):
+        """A global one, such as Plasma has for the volume. Here is only KWin, which has none for media keys."""
+        script = Path(f"/tmp/{name}.js")
+        script.write_text(f"""registerShortcut("{name}", "{name}", "{shortcut}", () => print("carried out {name}."));""")
+        script.chmod(0o644)
+        kwin = ("busctl", "--user", "call", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting")
+        self.run(*kwin, "loadScript", "ss", str(script), name)
+        self.run(*kwin, "start")
+        until(f"KWin has {name}", lambda: name in self.run(
+            "busctl", "--user", "call", "org.kde.kglobalaccel", "/component/kwin",
+            "org.kde.kglobalaccel.Component", "shortcutNames", check=False))
+
+    def carried_out(self, name):
+        """How often."""
+        return run("journalctl", "--boot", "--output=cat").count(f"carried out {name}.")
+
     def _window(self, name):
         return f'workspace.stackingOrder.find(window => String(window.resourceClass) === "{name}")'
 

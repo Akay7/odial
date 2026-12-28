@@ -58,6 +58,11 @@ impl Modifiers {
         tokio::spawn(follower.follow(wanted));
         Self { needed, held, are_told }
     }
+
+    /// The key that is held now, for whoever is not told by `HeldKeys`.
+    pub fn key(&self) -> watch::Receiver<Option<Modifier>> {
+        self.held.clone()
+    }
 }
 
 impl HeldKeys for Modifiers {

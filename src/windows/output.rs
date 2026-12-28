@@ -28,8 +28,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
 
 use super::brightness::Brightness;
+use super::desktop::Desktop;
 use super::keys;
-use super::modifiers::{is_held, modifier};
+use super::modifiers::{Modifiers, is_held, modifier};
 use super::value::Quantity;
 use crate::config::{Action, Config, Key, Modifier};
 use crate::output::{keys_used, run_command};
@@ -64,6 +65,9 @@ impl Output {
         let (send, change_brightness) = (Box::new(send), Box::new(change_brightness));
         Self { send, change_brightness, is_held: Box::new(is_held), named: HashSet::new() }
     }
+
+    /// Nothing to do here: for Windows, media keys mean the same whatever is held.
+    pub fn follow(&mut self, _keys: &Modifiers, _desktop: &Desktop) {}
 
     /// Names the keys that `config` uses and Windows does not have. There is nothing else to
     /// prepare here.
