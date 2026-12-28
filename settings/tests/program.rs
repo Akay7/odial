@@ -32,8 +32,9 @@ use windows::core::BOOL;
 /// AGENTS.md says how to run these tests.
 const VARIABLES: [&str; 2] = ["CI", "ODIAL_TAKE_FOCUS"];
 
-/// Longer than the program itself waits for another window.
-const LIMIT: Duration = Duration::from_secs(20);
+/// Longer than the program itself waits for another window. The first window after the start of a
+/// computer needs the longest, because all its fonts are read from the disk: 18 s have been seen.
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// Longer than a new window tries to come to the front.
 const LONG_ENOUGH: Duration = Duration::from_millis(1500);

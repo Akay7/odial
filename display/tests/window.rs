@@ -63,7 +63,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Owned, w};
 
-const LIMIT: Duration = Duration::from_secs(20);
+/// Enough to read all fonts of a busy computer from the disk.
+const LIMIT: Duration = Duration::from_secs(60);
 /// Of the dial from its middle, as a part of the width of the picture.
 const RADIUS: f64 = 110.0 / 236.0;
 

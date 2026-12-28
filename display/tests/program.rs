@@ -5,7 +5,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const LIMIT: Duration = Duration::from_secs(20);
+/// Enough to read all fonts of a busy computer from the disk.
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// Is ended at the latest when it is dropped.
 struct Running(Child);

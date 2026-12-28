@@ -31,7 +31,8 @@ use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Threading::DETACHED_PROCESS;
 use windows::core::HSTRING;
 
-const LIMIT: Duration = Duration::from_secs(20);
+/// Enough for a program to start on a busy computer.
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// A mistake, so odial ends before it uses the touchpad and the mouse.
 const REFUSED: &str = "[settings]\nthreshold = 0";

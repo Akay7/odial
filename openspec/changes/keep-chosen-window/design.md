@@ -35,4 +35,6 @@ The tests were seen failing with code that was broken on purpose, with these exc
 
 One test looks at the dial on the real screen. It is skipped if everything there stays black, because Windows switches the screen off after a while without locking it.
 
+On GitHub's computers, the first window took between 4 and 18 seconds with twice as many busy programs as processors, and later ones about 2. What the threads did meanwhile showed why: `iced` reads all fonts before the first text, and they were not in memory yet. So whatever waits for a program or a window now does so for up to a minute.
+
 What needs several tries can miss a fault that only shows now and then. That is the price for not failing by chance.

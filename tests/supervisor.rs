@@ -17,7 +17,8 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
-const LIMIT: Duration = Duration::from_secs(20);
+/// Enough for a program to start on a busy computer.
+const LIMIT: Duration = Duration::from_secs(60);
 const DELAY: Duration = Duration::from_millis(300);
 const STOP_LIMIT: Duration = Duration::from_millis(1500);
 

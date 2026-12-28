@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HSTRING, Owned, PWSTR};
 
 /// Longer than the program needs on a busy computer.
-const LIMIT: Duration = Duration::from_secs(20);
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// What winit calls the window that nobody sees, and the other one.
 const HIDDEN: &str = "Winit Thread Event Target";
