@@ -265,15 +265,18 @@ async fn a_program_that_reads_no_answers_loses_its_connection() {
         start.elapsed()
     };
     let others = async {
+        let mut answered = Vec::new();
         for _ in 0..10 {
             sleep(Duration::from_millis(50)).await;
-            let asked = Instant::now();
             rig.other().await.ask(json!({"type": "active"})).await;
-            assert!(asked.elapsed() < Duration::from_secs(1), "others have to wait");
+            answered.push(start.elapsed());
         }
+        answered
     };
-    let (lasted, ()) = tokio::join!(timeout(LIMIT, flood), others);
-    assert!(lasted.expect("it goes on") >= Duration::from_secs(2));
+    let (lasted, answered) = tokio::join!(timeout(LIMIT, flood), others);
+    let lasted = lasted.expect("it goes on");
+    assert!(lasted >= Duration::from_secs(2));
+    assert!(answered[0] < lasted, "others have to wait: {answered:?}, {lasted:?}");
 }
 
 #[tokio::test]

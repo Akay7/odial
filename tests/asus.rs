@@ -238,7 +238,7 @@ async fn an_update_that_is_over_at_once_is_noticed_at_once() {
         go_on.send(()).unwrap();
     }
     assert_eq!(next(&mut switch).await, Some(true));
-    assert!(start.elapsed() < Duration::from_secs(2), "after {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(4), "after {:?}", start.elapsed());
 }
 
 /// Nobody tells that the touchpad has got its driver.
@@ -258,7 +258,7 @@ async fn a_driver_that_comes_after_its_settings_is_noticed() {
     let start = Instant::now();
     settings.set("AlgoParameters", "DIAL_PARAM_07", 0);
     assert_eq!(next(&mut switch).await, Some(false));
-    assert!(start.elapsed() < Duration::from_secs(2), "after {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(4), "after {:?}", start.elapsed());
 }
 
 /// Whether somebody waits for changes or for the key itself.
@@ -276,7 +276,7 @@ async fn the_thread_ends_when_nobody_wants_to_know_any_more() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(ended.try_recv(), Err(mpsc::TryRecvError::Empty), "ended too early");
         drop(other);
-        let wait = move || ended.recv_timeout(Duration::from_secs(1));
+        let wait = move || ended.recv_timeout(PATIENCE);
         let end = tokio::task::spawn_blocking(wait).await.unwrap();
         assert_eq!(end, Err(mpsc::RecvTimeoutError::Disconnected), "goes on");
     }

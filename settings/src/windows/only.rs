@@ -15,6 +15,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::{HSTRING, Owned};
 
+use super::front;
+
 /// How long another window may take to open or to close.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long Windows may take to bring a window to the front.
@@ -91,10 +93,15 @@ pub fn raise() -> anyhow::Result<()> {
 
 /// Brings a new window to the front. Windows does that by itself after a click, but not after a
 /// touch on the dial. It takes a moment, so it has a thread of its own.
+///
+/// The window has been there for a while when this is called. If it was in front and is not any
+/// more, the user has chosen another one, which stays there.
 pub fn show_new(window: HWND) {
     let window = window.0 as isize;
     thread::spawn(move || {
-        if let Err(error) = bring_to_front(HWND(window as _)) {
+        let window = HWND(window as _);
+        let was_there = || is_active(window) || front::has_been();
+        if let Err(error) = bring_with(|| settings::raise(window), was_there, send_nothing) {
             log::problem("odial-settings", format_args!("{error:#}"));
         }
     });
@@ -104,21 +111,21 @@ fn bring_to_front(window: HWND) -> anyhow::Result<()> {
     bring_with(|| settings::raise(window), || is_active(window), send_nothing)
 }
 
-/// The same with others who ask Windows for it, know whether it has done so, and make this the
-/// program that got the last input.
+/// The same with others who ask Windows for it, know whether nothing is left to do, and make this
+/// the program that got the last input.
 pub fn bring_with(
     raise: impl Fn(),
-    is_active: impl Fn() -> bool,
+    is_done: impl Fn() -> bool,
     send_nothing: impl Fn() -> io::Result<()>,
 ) -> anyhow::Result<()> {
-    if is_active() {
+    if is_done() {
         return Ok(());
     }
     let start = Instant::now();
     loop {
         raise();
         sleep(RETRY_DELAY);
-        if is_active() {
+        if is_done() {
             return Ok(());
         }
         if start.elapsed() > RAISE_LIMIT {

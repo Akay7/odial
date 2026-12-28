@@ -161,7 +161,8 @@ fn title_id_and_program_of_a_window_can_be_read() {
     let named = window_named("Übung – 1", Some("odial.test"));
     let seen = window::read(named.window());
     assert_eq!((seen.title.as_str(), seen.id.as_str()), ("Übung – 1", "odial.test"));
-    assert_eq!(seen.executable, own);
+    // Windows gives the letter of the drive as it likes.
+    assert!(seen.executable.eq_ignore_ascii_case(&own), "{} and {own}", seen.executable);
     assert!(!seen.kind.is_empty());
 
     let plain = window_named("", None);

@@ -37,10 +37,15 @@ impl Opener {
 
     /// Brings the window to the front if it is already open.
     pub fn open(&mut self) -> io::Result<()> {
+        self.open_with(|| thread::sleep(LOOK_TIME))
+    }
+
+    /// The same with something else that takes long enough for others who look at the lock.
+    pub fn open_with(&mut self, wait: impl FnOnce()) -> io::Result<()> {
         let mut is_open = self.is_open();
         if is_open {
             // Whoever looks at the lock at the same time holds it for an instant.
-            thread::sleep(LOOK_TIME);
+            wait();
             is_open = self.is_open();
         }
         if is_open {

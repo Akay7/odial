@@ -28,7 +28,8 @@ const SETTLE_TIME: Duration = Duration::from_millis(50);
 /// A value that costs no program is shown at once instead, and read again for so long after the
 /// last change.
 const FOLLOW_TIME: Duration = Duration::from_millis(200);
-const VALUE_TIMEOUT: Duration = Duration::from_millis(500);
+/// A command that has not printed the value by then is ended.
+const VALUE_LIMIT: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 pub enum Update {
@@ -47,11 +48,23 @@ pub enum Update {
 
 /// Keeps the display up to date until the sender is gone.
 pub async fn feed(
+    display: ToDisplay,
+    menu_slices: usize,
+    updates: mpsc::UnboundedReceiver<Update>,
+) {
+    feed_within(VALUE_LIMIT, display, menu_slices, updates).await;
+}
+
+/// The same with another limit for the commands that print a value. On a busy computer, even the
+/// shell can need longer than the usual one, and most tests are not about that.
+pub async fn feed_within(
+    value_limit: Duration,
     mut display: ToDisplay,
     menu_slices: usize,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
     let mut screen = Screen {
+        value_limit,
         menu_slices,
         profile: None,
         on: false,
@@ -100,6 +113,7 @@ pub async fn feed(
 }
 
 struct Screen {
+    value_limit: Duration,
     menu_slices: usize,
     profile: Option<Arc<Profile>>,
     on: bool,
@@ -198,7 +212,7 @@ impl Screen {
             // The settings wait behind the dial for this message, so it must not take long.
             let value = match (&function.value, self.value.take()) {
                 (_, Some(value)) => value,
-                (Some(command), None) => read_value(command).await,
+                (Some(command), None) => read_value(command, self.value_limit).await,
                 (None, None) => None,
             };
             // One that is read quickly is followed for a moment instead.
@@ -276,11 +290,11 @@ fn shorten(value: &mut Value, length: usize) {
     }
 }
 
-async fn read_value(command: &str) -> Option<String> {
+async fn read_value(command: &str, limit: Duration) -> Option<String> {
     if !output::is_quick(command) {
         tokio::time::sleep(SETTLE_TIME).await;
     }
-    let output = match output::read(command, VALUE_TIMEOUT).await {
+    let output = match output::read(command, limit).await {
         Ok(output) if output.status.success() => output,
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             debug!("value command {command:?} takes too long");
