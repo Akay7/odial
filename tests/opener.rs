@@ -166,13 +166,9 @@ fn a_look_at_the_lock_is_no_open_window() {
     let lock = dir.path().join("lock");
     let look = fs::File::create(&lock).unwrap();
     look.lock().unwrap();
-    let looking = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_micros(500));
-        drop(look);
-    });
     let mut opener = Opener::new(program(dir.path()), lock);
-    opener.open().unwrap();
-    looking.join().unwrap();
+    assert!(opener.is_open(), "it looks like that");
+    opener.open_with(|| drop(look)).unwrap();
     wait_until(|| starts(dir.path()) == 1);
     assert_eq!(raises(dir.path()), 0);
     fs::write(dir.path().join("close"), "").unwrap();

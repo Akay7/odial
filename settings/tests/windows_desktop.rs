@@ -5,6 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::panic::resume_unwind;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -259,17 +261,21 @@ fn told(values: &[u32], events: usize) -> Vec<u32> {
     for _ in 0..events {
         event.send(()).unwrap();
     }
-    let reads = Cell::new(0);
-    let read = || {
-        let value = values[reads.get().min(values.len() - 1)];
-        reads.set(reads.get() + 1);
-        value
-    };
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = reads.clone();
+    let read = || values[counted.fetch_add(1, SeqCst).min(values.len() - 1)];
     let told = RefCell::new(Vec::new());
-    // The end of the events comes long after the second look.
+    // At the start, after each event, and once more after the last one. The events end some time
+    // after that, so that there could be another look.
+    let expected = 1 + events + events.min(1);
     let end = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(300));
+        let start = Instant::now();
+        while reads.load(SeqCst) < expected && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(100));
         drop(event);
+        assert_eq!(reads.load(SeqCst), expected, "looks");
     });
     changes::follow(&waiting, Duration::from_millis(20), read, |value| {
         told.borrow_mut().push(value);

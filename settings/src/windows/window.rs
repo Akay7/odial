@@ -8,7 +8,7 @@ use odial::windows::asus as service;
 use odial::windows::{log, scheme, settings};
 use windows::Win32::Foundation::HWND;
 
-use super::{asus, changes, closing, icon, only, order, service as own};
+use super::{asus, changes, closing, front, icon, only, order, service as own};
 use crate::colours::{Colours, Sizes};
 use crate::window::Message;
 
@@ -23,6 +23,10 @@ pub fn window_settings() -> anyhow::Result<PlatformSpecific> {
 pub fn prepare() {
     if !closing::only_by_visible() {
         let text = "the window can hang if another program asks it to close";
+        log::problem("odial-settings", text);
+    }
+    if let Err(error) = front::follow() {
+        let text = format_args!("a new window can come back to the front by itself: {error}");
         log::problem("odial-settings", text);
     }
 }

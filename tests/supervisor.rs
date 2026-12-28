@@ -20,6 +20,8 @@ use tokio::time::{sleep, timeout};
 const LIMIT: Duration = Duration::from_secs(20);
 const DELAY: Duration = Duration::from_millis(300);
 const STOP_LIMIT: Duration = Duration::from_millis(1500);
+/// How long a slow program needs until it can be reached.
+const SLOW: Duration = Duration::from_millis(500);
 
 // The stand-in
 
@@ -66,7 +68,7 @@ fn stand_in() {
         let is_deaf = file("deaf").exists();
         let serving = async {
             if file("slow").exists() {
-                sleep(Duration::from_millis(500)).await;
+                sleep(SLOW).await;
             }
             if file("mute").exists() {
                 std::future::pending().await
@@ -330,10 +332,14 @@ async fn nothing_is_started_after_stopping() {
 async fn a_program_that_has_just_started_is_stopped() {
     let mut rig = Rig::new();
     rig.write("odial.slow", "");
+    let start = Instant::now();
     rig.start();
     rig.becomes(1, 1).await;
     let took = rig.stop().await;
-    assert!(took >= Duration::from_millis(300) && took < STOP_LIMIT, "{took:?}");
+    assert!(took < STOP_LIMIT, "by force: {took:?}");
+    // It cannot be asked before that. The display can have taken a part of this time to start.
+    let all = start.elapsed();
+    assert!(all >= SLOW, "it was not asked: {all:?}");
 }
 
 #[tokio::test]

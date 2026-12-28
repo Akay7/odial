@@ -180,22 +180,42 @@ fn the_value_is_known_before_the_screen_has_it() {
     changing.join().unwrap();
 }
 
+/// The first change takes until all steps are there.
+struct Busy {
+    screen: Simulated,
+    all_sent: mpsc::Receiver<()>,
+}
+
+impl Screen for Busy {
+    fn brightness(&mut self) -> io::Result<u8> {
+        self.screen.brightness()
+    }
+
+    fn set_brightness(&mut self, percent: u8) -> io::Result<()> {
+        self.screen.set_brightness(percent)?;
+        // An error, at once, when the other end is gone.
+        let _ = self.all_sent.recv();
+        Ok(())
+    }
+}
+
 #[test]
 fn many_quick_steps_end_at_the_right_value_without_waiting_for_the_screen() {
     let screen = Simulated::at(0);
-    screen.0.lock().unwrap().delay = Duration::from_millis(30);
     let (sender, steps) = mpsc::channel();
-    let connected = screen.clone();
+    let (sending, all_sent) = mpsc::channel();
+    let mut busy = Some(Busy { screen: screen.clone(), all_sent });
     thread::spawn(move || {
         for _ in 0..15 {
             sender.send(1).unwrap();
-            thread::sleep(Duration::from_millis(3));
+            thread::sleep(Duration::from_millis(1));
         }
+        drop(sending);
     });
-    run(move || follow(&Level::default(), steps, move || Ok(connected.clone())));
+    run(move || follow(&Level::default(), steps, move || Ok(busy.take().expect("one is enough"))));
     let sets = screen.sets();
     assert_eq!(sets.last(), Some(&30));
-    assert!(sets.len() < 10, "{sets:?}");
+    assert!(sets.len() <= 2, "those that came meanwhile are one change: {sets:?}");
 }
 
 #[derive(Clone, Default)]

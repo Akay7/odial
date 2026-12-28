@@ -11,16 +11,19 @@ use std::cell::RefCell;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use job::Job;
+use odial::windows::messages::{Kind, MessageThread};
 use tempfile::TempDir;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE,
+    IsIconic, IsWindowVisible, LSFW_LOCK, LSFW_UNLOCK, LockSetForegroundWindow, PostMessageW,
+    SW_MINIMIZE, SW_SHOW, SetForegroundWindow, ShowWindow, ShowWindowAsync, WM_CLOSE,
     WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
@@ -31,6 +34,9 @@ const VARIABLES: [&str; 2] = ["CI", "ODIAL_TAKE_FOCUS"];
 
 /// Longer than the program itself waits for another window.
 const LIMIT: Duration = Duration::from_secs(20);
+
+/// Longer than a new window tries to come to the front.
+const LONG_ENOUGH: Duration = Duration::from_millis(1500);
 
 /// A folder with a copy of the program, which only finds windows of this copy. All programs end
 /// with it, also if a test fails or is stopped.
@@ -165,18 +171,77 @@ fn without_a_window_there_is_none_to_raise() {
     assert!(place.log().contains("no settings window is open"), "{}", place.log());
 }
 
-#[test]
-fn there_is_one_window_for_the_usual_file() {
+/// Only one test at a time can have a window in front. Nothing if they must not open any.
+fn alone() -> Option<MutexGuard<'static, ()>> {
+    static ALONE: Mutex<()> = Mutex::new(());
     if VARIABLES.iter().all(|name| env::var_os(name).is_none()) {
         println!("skipped: it opens windows");
-        return;
+        return None;
     }
+    // Another test may have failed.
+    Some(ALONE.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn in_front() -> HWND {
+    // SAFETY: always allowed.
+    unsafe { GetForegroundWindow() }
+}
+
+/// A window of this test that is in front, and that Windows keeps there. It has no size.
+struct InFront(MessageThread);
+
+impl InFront {
+    fn new() -> Self {
+        let own = MessageThread::start("in front", Kind::TopLevel, |_| Ok(()), |(), _| None);
+        let own = Self(own.unwrap());
+        // SAFETY: the window exists, and its thread answers.
+        let _ = unsafe { ShowWindow(own.0.window(), SW_SHOW) };
+        own.come();
+        // SAFETY: always allowed. Only the program in front can do that.
+        unsafe { LockSetForegroundWindow(LSFW_LOCK) }.unwrap();
+        own
+    }
+
+    fn come(&self) {
+        until("the window of the test in front", || {
+            // SAFETY: as above.
+            let _ = unsafe { SetForegroundWindow(self.0.window()) };
+            (in_front() == self.0.window()).then_some(())
+        });
+    }
+}
+
+impl Drop for InFront {
+    fn drop(&mut self) {
+        // SAFETY: as above. The lock can already be gone, because the user can end it by a click.
+        let _ = unsafe { LockSetForegroundWindow(LSFW_UNLOCK) };
+    }
+}
+
+/// As after a touch on the dial, which gives no program the right to come to the front.
+#[test]
+fn a_new_window_that_windows_keeps_behind_comes_to_the_front() {
+    let Some(_alone) = alone() else { return };
+    let other = InFront::new();
+    let place = Place::new();
+    let program = place.start(&[]);
+    let window = place.window(program);
+    // The lock ends if somebody uses the computer. Then this test says nothing.
+    println!("kept behind: {}", in_front() != window);
+    until("the new window in front", || (in_front() == window).then_some(()));
+    close(window);
+    assert!(place.end(program).success());
+    // Only then it can end the lock.
+    other.come();
+}
+
+#[test]
+fn there_is_one_window_for_the_usual_file() {
+    let Some(_alone) = alone() else { return };
     let place = Place::new();
     let first = place.start(&[]);
     let window = place.window(first);
-    // SAFETY: always allowed.
-    let is_active = || unsafe { GetForegroundWindow() == window };
-    until("a new window in front", || is_active().then_some(()));
+    until("a new window in front", || (in_front() == window).then_some(()));
 
     let second = place.start(&[]);
     // Windows only lets a program do that if the user has just used it, or what has started it. So
@@ -184,8 +249,7 @@ fn there_is_one_window_for_the_usual_file() {
     let raises = |program| {
         let status = place.end(program);
         assert!(status.success(), "{status}: {}", place.log());
-        // SAFETY: always allowed.
-        assert_eq!(unsafe { GetForegroundWindow() }, window, "another window is in front");
+        assert_eq!(in_front(), window, "another window is in front");
     };
     raises(second);
     assert_eq!((place.status(first), place.look(first)), (None, Some(window)));
@@ -202,14 +266,22 @@ fn there_is_one_window_for_the_usual_file() {
     let other = place.path().join("other.toml");
     let another = place.start(&["--config", other.to_str().unwrap()]);
     let other_window = place.window(another);
+    until("the other window in front", || (in_front() == other_window).then_some(()));
     raises(place.start(&[]));
+    // It may still be opening. But it was in front, so it does not come back by itself.
+    let start = Instant::now();
+    while start.elapsed() < LONG_ENOUGH {
+        assert_eq!(in_front(), window, "not any more after {:?}", start.elapsed());
+        sleep(Duration::from_millis(10));
+    }
     raises(place.start(&["--raise"]));
     close(other_window);
     assert!(place.end(another).success());
     assert_eq!(place.status(first), None);
 
-    // While the first one is closing.
+    // While the first one is closing. As long as its window is there, it would only be raised.
     close(window);
+    until("the end of the window", || place.look(first).is_none().then_some(()));
     let next = place.start(&[]);
     assert!(place.end(first).success());
     close(place.window(next));

@@ -428,6 +428,8 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
         input(2, 11),
         input(1, 12),
     ]);
+    // Before the last report, however late this test hears of it.
+    let start = Instant::now();
     // The number after the last one means that Windows has nothing for the message.
     for index in 0..=4 {
         post(&reader, WM_INPUT, 1, index);
@@ -435,7 +437,6 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))]);
     let moved = [Touch::Move(point(12, 20))];
     assert_eq!(next(&mut reader).await.unwrap(), moved, "not the one of the other device");
-    let start = Instant::now();
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel]);
     let silence = start.elapsed();
     assert!(silence > Duration::from_millis(200), "too early: {silence:?}");
@@ -449,23 +450,32 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
 /// Otherwise a touch would end in the middle of a turn.
 #[tokio::test]
 async fn reports_that_go_on_are_no_silence() {
-    const ENOUGH: Duration = Duration::from_millis(600);
+    // Longer than a silence.
+    const ENOUGH: Duration = Duration::from_millis(500);
     let mut reader = reader_with(&[finger_at(10), finger_at(12)]);
-    // A computer that is too busy for this test makes a real silence. Then once more.
+    // A computer that is too busy for this test can make a real silence. Then once more.
     for _ in 0..20 {
-        let (start, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
-        let mut touches = Vec::new();
-        while start.elapsed() < ENOUGH {
-            post(&reader, WM_INPUT, 1, 1 + touches.len() as isize % 2);
-            touches.extend(next(&mut reader).await.unwrap());
-            longest = longest.max(last.elapsed());
-            last = Instant::now();
+        let (start, mut count) = (Instant::now(), 0);
+        // When the last report was sent that the reader has seen for sure.
+        let mut seen = start;
+        loop {
+            let sent = Instant::now();
+            post(&reader, WM_INPUT, 1, 1 + count % 2);
+            match next(&mut reader).await.unwrap()[..] {
+                [Touch::Down(_)] if count == 0 => {}
+                [Touch::Move(_)] if count > 0 => {}
+                [Touch::Cancel] => {
+                    let silence = seen.elapsed();
+                    assert!(silence > Duration::from_millis(200), "after only {silence:?}");
+                    break;
+                }
+                ref touches => panic!("number {count}: {touches:?}"),
+            }
+            (seen, count) = (sent, count + 1);
+            if start.elapsed() > ENOUGH && count > 4 {
+                return end(reader);
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        if longest < Duration::from_millis(125) {
-            let is_move = |touch: &Touch| matches!(touch, Touch::Move(_));
-            assert!(touches.len() > 4 && touches[1..].iter().all(is_move), "{touches:?}");
-            return end(reader);
         }
         post(&reader, WM_INPUT, 1, 0);
         while !matches!(next(&mut reader).await.unwrap()[..], [Touch::Up | Touch::Cancel]) {}
