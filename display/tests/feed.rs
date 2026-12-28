@@ -5,12 +5,15 @@ use std::time::Duration;
 
 use odial::config::{Config, Profile};
 use odial::dial::Feedback;
-use odial::display::{Update, feed};
+use odial::display::{Update, feed_within};
 use odial_display::message::View;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 
 use self::place::Place;
+
+/// Enough for everything that should happen, also on a busy computer.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Sends the updates, which all wait before the first message, and returns what the display shows.
 async fn shown(profile: &str, updates: Vec<Update>) -> View {
@@ -21,7 +24,8 @@ async fn shown(profile: &str, updates: Vec<Update>) -> View {
     for update in updates {
         sender.send(update).unwrap();
     }
-    let feed = tokio::spawn(feed(place.way(), 4, queue));
+    // A busy computer can need longer for a value than odial usually waits.
+    let feed = tokio::spawn(feed_within(PATIENCE / 2, place.way(), 4, queue));
     let arriving = async {
         loop {
             match place.latest() {
@@ -30,9 +34,9 @@ async fn shown(profile: &str, updates: Vec<Update>) -> View {
             }
         }
     };
-    let view = timeout(Duration::from_secs(10), arriving).await.expect("nothing arrived");
+    let view = timeout(PATIENCE, arriving).await.expect("nothing arrived");
     drop(sender);
-    timeout(Duration::from_secs(10), feed).await.unwrap().unwrap();
+    timeout(PATIENCE, feed).await.unwrap().unwrap();
     view
 }
 
@@ -78,15 +82,7 @@ async fn every_kind_of_picture_arrives() {
     let value = Some("40".into());
     let (title, unit) = ("a } b".into(), Some("%".into()));
     let expected = View::Function { title, value, unit };
-    let mut arrived = View::Off;
-    // odial leaves the value out if the computer is too busy to give it in time.
-    for _ in 0..5 {
-        arrived = shown(profile, vec![on(), view(Some(0), Some(0))]).await;
-        if arrived == expected {
-            break;
-        }
-    }
-    assert_eq!(arrived, expected);
+    assert_eq!(shown(profile, vec![on(), view(Some(0), Some(0))]).await, expected);
 }
 
 #[cfg(target_os = "linux")]

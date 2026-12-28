@@ -14,7 +14,8 @@ use odial::output::run_command;
 use odial::platform::output::{read, text};
 use tokio::process::Command;
 
-const PATIENCE: Duration = Duration::from_secs(10);
+/// Enough for everything that should happen, also on a busy computer.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Tells tests that another one starts where to write. Without it they do nothing.
 const REPORT: &str = "ODIAL_TEST_REPORT";
@@ -44,15 +45,24 @@ async fn wait_for(file: &Path, expected: &str) {
     }
 }
 
-/// Writes a script that says "started" in a file of that name, and after three seconds "late" in
+/// Writes a script that says "started" in a file of that name, and after some seconds "late" in
 /// another one. It ends by itself, so that it does no harm if nobody stops it.
-fn slow_script(directory: &Path) -> String {
+fn slow_script(directory: &Path, seconds: u64) -> String {
     let (name, text) = either(
-        ("slow.sh", "cd \"$(dirname \"$0\")\"; echo started > started; sleep 3; echo late > late"),
+        (
+            "slow.sh",
+            format!(
+                "cd \"$(dirname \"$0\")\"; echo started > started; sleep {seconds}; echo late > late"
+            ),
+        ),
         (
             "slow.cmd",
-            "@cd /d \"%~dp0\"\r\n@echo started> started\r\n@ping -n 4 127.0.0.1 >nul\r\n\
-             @echo late> late\r\n",
+            // It waits for a second between two of them.
+            format!(
+                "@cd /d \"%~dp0\"\r\n@echo started> started\r\n\
+                 @ping -n {} 127.0.0.1 >nul\r\n@echo late> late\r\n",
+                seconds + 1
+            ),
         ),
     );
     let path = directory.join(name);
@@ -65,7 +75,7 @@ fn slow_script(directory: &Path) -> String {
 #[tokio::test]
 async fn commands_run_without_being_waited_for() {
     let dir = tempfile::tempdir().unwrap();
-    let script = slow_script(dir.path());
+    let script = slow_script(dir.path(), 3);
     run_command(&script);
     assert!(!dir.path().join("late").exists(), "it was waited for");
     wait_for(&dir.path().join("started"), "started").await;
@@ -152,19 +162,26 @@ async fn more_than_plain_letters_are_understood() {
 /// Such as a program that a value command starts if it does not run yet.
 #[tokio::test]
 async fn what_a_command_leaves_behind_goes_on() {
-    let dir = tempfile::tempdir().unwrap();
-    let script = slow_script(dir.path());
     // It must not keep the output open, or it counts as the command itself. On Windows `start`
     // passes it on, even with `>nul`.
     let hidden = "powershell -NoProfile -Command Start-Process -WindowStyle Hidden";
-    let command = either(
-        format!("{script} > /dev/null & echo 45"),
-        format!("{hidden} '{}'& echo 45", script.trim_matches('"')),
-    );
-    let output = read(&command, PATIENCE).await.unwrap();
-    assert_eq!(text(&output.stdout).trim(), "45");
-    assert!(!dir.path().join("late").exists(), "it was waited for");
-    wait_for(&dir.path().join("late"), "late").await;
+    // On a busy computer, PowerShell can end after the script. Then once more with a longer one.
+    for seconds in [3, 8, 20] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = slow_script(dir.path(), seconds);
+        let command = either(
+            format!("{script} > /dev/null & echo 45"),
+            format!("{hidden} '{}'& echo 45", script.trim_matches('"')),
+        );
+        let output = read(&command, PATIENCE).await.unwrap();
+        assert_eq!(text(&output.stdout).trim(), "45");
+        let was_waited_for = dir.path().join("late").exists();
+        wait_for(&dir.path().join("late"), "late").await;
+        if !was_waited_for {
+            return;
+        }
+    }
+    panic!("it was waited for");
 }
 
 #[tokio::test]
@@ -179,14 +196,15 @@ async fn a_slow_command_is_stopped_with_everything_that_it_started() {
         |script| format!("{script} | {}", either("cat", "findstr x")),
         |script| either(format!("{script} &"), format!("start \"\" /b cmd /d /c {script}")),
     ];
-    let mut dirs = Vec::new();
+    let (mut dirs, mut longest) = (Vec::new(), 0);
     for command in commands {
         // A busy computer can need longer until the script begins. Then once more with more time,
         // but less than the script needs: to stop it before it has begun says nothing.
-        for limit in [1, 2, 2, 2, 2, 0] {
+        for limit in [1, 2, 4, 8, 0] {
             assert!(limit > 0, "it never begins");
             let dir = tempfile::tempdir().unwrap();
-            let command = command(&slow_script(dir.path()));
+            longest = longest.max(limit + 2);
+            let command = command(&slow_script(dir.path(), limit + 2));
             // That it did not wait for the end is seen below: there is no "late".
             let error = read(&command, Duration::from_secs(limit)).await.unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{command}: {error}");
@@ -197,7 +215,7 @@ async fn a_slow_command_is_stopped_with_everything_that_it_started() {
             }
         }
     }
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(Duration::from_secs(longest + 1)).await;
     for dir in dirs {
         assert!(!dir.path().join("late").exists(), "a child went on");
     }

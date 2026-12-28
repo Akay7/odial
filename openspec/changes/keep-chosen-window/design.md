@@ -27,10 +27,12 @@ They need the focus, so they run on GitHub, see AGENTS.md.
 
 The other tests were found by the review, and by repeating all tests on GitHub's computers while these had other work to do. Where possible, they do not measure time any more, but wait for what has to happen. Where the time itself is tested, a slow computer can only make it longer, the test tries again, or there is at least one second left.
 
-How often the display gets a message is measured with a clock that Tokio only moves on when nobody has anything to do. A first version measured it with the real one and tried several times. With twice as many busy programs as processors that failed every time, because each pause takes three times as long there.
+How often the display gets a message is measured with a clock that Tokio only moves on when nobody has anything to do. A first version measured it with the real one and tried several times. With twice as many busy programs as processors that failed every time, because each pause takes three times as long there. The simulated clock does not notice when odial itself is slow, so another test looks with the real one whether a value of Windows is shown quickly at least now and then.
 
 odial gives a command half a second to print its value. On such a computer, that is not always enough for `cmd` to start. The limit is right for the dial, which waits for the value. So `display::feed_within` lets the tests set another one, and one test uses the usual one.
 
-The tests were seen failing with code that was broken on purpose, with three exceptions: the step in `program.rs` that starts the program while the window closes, the one in `asus.rs`, which only waits longer now, and the one for Linux in `display.rs`.
+The tests were seen failing with code that was broken on purpose, with these exceptions: the step in `program.rs` that starts the program while the window closes, those in `asus.rs` and `pipe.rs`, which only leave more time now, and the one for Linux in `display.rs`.
+
+One test looks at the dial on the real screen. It is skipped if everything there stays black, because Windows switches the screen off after a while without locking it.
 
 What needs several tries can miss a fault that only shows now and then. That is the price for not failing by chance.

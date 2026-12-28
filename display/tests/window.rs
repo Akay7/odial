@@ -53,12 +53,13 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, GUITHREADINFO, GWL_EXSTYLE,
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SWP_NOACTIVATE, SWP_NOSIZE,
-    SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SendMessageW, SetWindowPos, WINDOW_EX_STYLE,
+    WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{BOOL, HSTRING, Owned, w};
 
@@ -716,6 +717,15 @@ fn colour_at(x: i32, y: i32) -> [u8; 3] {
     [red, green, blue]
 }
 
+/// Whether nothing at all can be seen on the main screen. Windows switches it off after a while,
+/// without locking it.
+fn is_dark() -> bool {
+    // SAFETY: always allowed.
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let part = |whole: i32, number: i32| whole * (2 * number + 1) / 16;
+    (0..64).all(|spot| colour_at(part(width, spot % 8), part(height, spot / 8)) == [0; 3])
+}
+
 /// The colour of the selected part, as the style wants it.
 fn expected(painter: &Painter, style: Style, size: Size, scale: f64) -> [u8; 3] {
     let look = Look::of(style, size, scheme::chosen);
@@ -754,11 +764,19 @@ async fn it_can_be_seen_on_the_screen_that_is_used() {
         let expected = expected(&painter, style, Size::Compact, scale);
         let (x, y) = selected_part(shown.at.right - shown.at.left);
         let (x, y) = (shown.at.left + x, shown.at.top + y);
-        until(&format!("the dial is {style:?}, {expected:?}"), || {
+        let start = Instant::now();
+        let is_seen = until(&format!("the dial is {style:?}, {expected:?}"), || {
             let seen = colour_at(x, y);
-            seen.iter().zip(expected).all(|(one, other)| one.abs_diff(other) <= 2).then_some(())
+            let is_it = seen.iter().zip(expected).all(|(one, other)| one.abs_diff(other) <= 2);
+            // Not at once, because the desktop itself can be black.
+            let is_off = || start.elapsed() > Duration::from_secs(5) && is_dark();
+            if is_it { Some(true) } else { is_off().then_some(false) }
         })
         .await;
+        if !is_seen {
+            eprintln!("skipped: the screen is off");
+            return;
+        }
         // SAFETY: always allowed.
         let active = unsafe { GetForegroundWindow() };
         assert_ne!(owner(active).0, std::process::id(), "it has taken the focus");

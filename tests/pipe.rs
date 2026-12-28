@@ -243,7 +243,8 @@ async fn without_a_program_nobody_is_there() {
     let start = Instant::now();
     let error = pipe::connect(&names(), Program::Odial).await.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    assert!(start.elapsed() < Duration::from_secs(1), "nobody has to wait for that");
+    // As long as for a program that is busy.
+    assert!(start.elapsed() < Duration::from_secs(2), "nobody has to wait for that");
 }
 
 #[tokio::test]

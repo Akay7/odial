@@ -1,6 +1,8 @@
 //! What odial tells the display. `Place` is where that listens, and `Screen` stands in for it.
 
+use std::io::Write;
 use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use odial::config::{Config, Modifier, Profile};
@@ -50,6 +52,7 @@ struct Rig {
     screen: Option<Screen>,
     feed: JoinHandle<()>,
     place: Place,
+    _watchdog: std::sync::mpsc::Sender<()>,
 }
 
 impl Rig {
@@ -68,7 +71,7 @@ impl Rig {
         let screen = with_screen.then(|| place.listen());
         let (updates, receiver) = mpsc::unbounded_channel();
         let feed = feed(place.way(), receiver);
-        let rig = Self { updates: Some(updates), screen, feed, place };
+        let rig = Self { updates: Some(updates), screen, feed, place, _watchdog: watchdog() };
         rig.send(Update::Profile(profile(&rig.menu())));
         rig.send(Update::Switch(true));
         rig.view(None, None);
@@ -131,6 +134,20 @@ impl Rig {
         }
         times
     }
+}
+
+/// Ends the tests if one of them takes for ever. A feed that never pauses does not give the thread
+/// back, so no time limit of Tokio can help. It goes away with what this returns.
+fn watchdog() -> std::sync::mpsc::Sender<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if receiver.recv_timeout(Duration::from_secs(120)) == Err(RecvTimeoutError::Timeout) {
+            // Unlike `eprintln`, this is also shown if the test does not end by itself.
+            let _ = writeln!(std::io::stderr(), "a test of the display never ends");
+            std::process::exit(1);
+        }
+    });
+    sender
 }
 
 fn value(text: &str) -> Option<&str> {
@@ -498,18 +515,48 @@ async fn messages_are_not_sent_faster_than_the_display_reads() {
     }
 }
 
+/// What the clock of the test above does not notice: how long odial itself needs for it.
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_value_of_windows_is_read_quickly() {
+    let rig = Rig::new(true);
+    let volume = MENU.replace("$VALUE", "odial --value volume").replace("$FAILURE", VALUES[1]);
+    rig.send(Update::Profile(profile(&volume)));
+    let screen = rig.screen.as_ref().unwrap();
+    let (start, mut all) = (Instant::now(), Vec::new());
+    // A busy computer can be too slow for that. Then once more: it has to work now and then.
+    while start.elapsed() < Duration::from_secs(60) {
+        // Until the last one is not followed any more.
+        while timeout(Duration::from_millis(300), screen.receive()).await.is_ok() {}
+        let step = Instant::now();
+        rig.view(None, Some(1));
+        assert_eq!(rig.shown().await["title"], "Volume");
+        if step.elapsed() < Duration::from_millis(45) {
+            return;
+        }
+        all.push(step.elapsed());
+    }
+    panic!("{all:?}");
+}
+
 /// The settings wait behind the dial for its message.
 #[tokio::test]
 async fn a_value_that_takes_too_long_is_left_out() {
     let command = if cfg!(target_os = "windows") {
-        "ping -n 6 127.0.0.1 >nul & echo 40"
+        "ping -n 3 127.0.0.1 >nul & echo 40"
     } else {
-        "sleep 5; echo 40"
+        "sleep 2; echo 40"
     };
     let rig = Rig::with(true, |way, updates| tokio::spawn(display::feed(way, 4, updates)));
     rig.send(Update::Profile(profile(&rig.menu().replace(VALUES[1], command))));
-    rig.view(None, Some(2));
-    assert_eq!(rig.shown().await, function("Broken", None, None));
+    // On a busy computer, the command can end before odial looks at the time. Then once more.
+    for _ in 0..5 {
+        rig.view(None, Some(2));
+        if rig.shown().await == function("Broken", None, None) {
+            return;
+        }
+    }
+    panic!("the value was waited for");
 }
 
 /// For Windows, the tests of `output::read` do this.
