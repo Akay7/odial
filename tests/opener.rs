@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use odial::files;
@@ -110,7 +111,10 @@ fn a_window_opened_by_someone_else_counts_too() {
     let window = fs::File::create(&lock).unwrap();
     window.lock_shared().unwrap();
     let mut opener = Opener::new(program(dir.path()), lock);
+    let start = Instant::now();
     opener.open().unwrap();
+    // Others could only be looking at the lock.
+    assert!(start.elapsed() >= Duration::from_millis(20), "it has not waited for them");
     assert!(opener.is_open());
     wait_until(|| raises(dir.path()) == 1);
     assert_eq!(starts(dir.path()), 0);
@@ -168,7 +172,13 @@ fn a_look_at_the_lock_is_no_open_window() {
     look.lock().unwrap();
     let mut opener = Opener::new(program(dir.path()), lock);
     assert!(opener.is_open(), "it looks like that");
-    opener.open_with(|| drop(look)).unwrap();
+    // With a limit, because it would wait for this lock for ever if it did not look again.
+    let (done, opened) = mpsc::channel();
+    thread::spawn(move || {
+        opener.open_with(|| drop(look)).unwrap();
+        let _ = done.send(opener);
+    });
+    let _opener = opened.recv_timeout(Duration::from_secs(10)).expect("it still waits");
     wait_until(|| starts(dir.path()) == 1);
     assert_eq!(raises(dir.path()), 0);
     fs::write(dir.path().join("close"), "").unwrap();

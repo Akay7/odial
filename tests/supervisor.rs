@@ -20,8 +20,6 @@ use tokio::time::{sleep, timeout};
 const LIMIT: Duration = Duration::from_secs(20);
 const DELAY: Duration = Duration::from_millis(300);
 const STOP_LIMIT: Duration = Duration::from_millis(1500);
-/// How long a slow program needs until it can be reached.
-const SLOW: Duration = Duration::from_millis(500);
 
 // The stand-in
 
@@ -68,7 +66,7 @@ fn stand_in() {
         let is_deaf = file("deaf").exists();
         let serving = async {
             if file("slow").exists() {
-                sleep(SLOW).await;
+                sleep(Duration::from_millis(500)).await;
             }
             if file("mute").exists() {
                 std::future::pending().await
@@ -105,7 +103,10 @@ fn stand_in() {
         };
         tokio::select! {
             () = serving => 9,
-            Ok(()) = stopped => 0,
+            Ok(()) = stopped => {
+                fs::write(file("stopped"), "").unwrap();
+                0
+            }
             status = told => status,
         }
     });
@@ -146,6 +147,9 @@ fn session(folder: &Path, names: &Names, display: PathBuf) -> Session {
 struct Rig {
     dir: TempDir,
     names: Names,
+    /// Those of the session.
+    delay: Duration,
+    stop_limit: Duration,
     ending: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Outcome>>,
 }
@@ -156,7 +160,8 @@ impl Rig {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let prefix = format!("odial-test-session-{}-{number}", process::id());
         let names = Names { prefix, ..Names::own().unwrap() };
-        Self { dir: tempfile::tempdir().unwrap(), names, ending: None, task: None }
+        let dir = tempfile::tempdir().unwrap();
+        Self { dir, names, delay: DELAY, stop_limit: STOP_LIMIT, ending: None, task: None }
     }
 
     fn write(&self, file: &str, text: &str) {
@@ -168,7 +173,8 @@ impl Rig {
     }
 
     fn start_with(&mut self, display: PathBuf) {
-        let session = session(self.dir.path(), &self.names, display);
+        let mut session = session(self.dir.path(), &self.names, display);
+        (session.rules.delay, session.stop_limit) = (self.delay, self.stop_limit);
         let listener = Listener::claim(&self.names, Program::Session).unwrap();
         let (ending, ended) = oneshot::channel::<()>();
         self.ending = Some(ending);
@@ -187,6 +193,11 @@ impl Rig {
             assert!(start.elapsed() < LIMIT, "{starts:?} instead of {:?}", (odial, display));
             sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    /// Whether the program has ended because it was asked to, and not by force.
+    fn was_asked(&self, name: &str) -> bool {
+        self.dir.path().join(format!("{name}.stopped")).exists()
     }
 
     /// Both programs run and can be reached.
@@ -319,12 +330,15 @@ async fn the_session_ends_when_nothing_is_left_to_do() {
 #[tokio::test]
 async fn nothing_is_started_after_stopping() {
     let mut rig = Rig::new();
+    // Long enough to stop before that, also on a busy computer.
+    rig.delay = Duration::from_secs(2);
+    rig.stop_limit = LIMIT;
     rig.start();
     rig.runs().await;
     rig.end("odial", 1).await;
-    let took = rig.stop().await;
-    assert!(took < STOP_LIMIT, "{took:?}");
-    sleep(DELAY * 2).await;
+    rig.stop().await;
+    assert!(rig.was_asked("display"));
+    sleep(rig.delay + DELAY).await;
     rig.becomes(1, 1).await;
 }
 
@@ -332,29 +346,31 @@ async fn nothing_is_started_after_stopping() {
 async fn a_program_that_has_just_started_is_stopped() {
     let mut rig = Rig::new();
     rig.write("odial.slow", "");
-    let start = Instant::now();
+    // So that force only comes if nobody asks.
+    rig.stop_limit = LIMIT / 2;
     rig.start();
     rig.becomes(1, 1).await;
-    let took = rig.stop().await;
-    assert!(took < STOP_LIMIT, "by force: {took:?}");
-    // It cannot be asked before that. The display can have taken a part of this time to start.
-    let all = start.elapsed();
-    assert!(all >= SLOW, "it was not asked: {all:?}");
+    rig.stop().await;
+    assert!(rig.was_asked("odial"));
 }
 
 #[tokio::test]
 async fn a_program_that_does_not_react_is_ended_by_force() {
     let mut rig = Rig::new();
     rig.write("odial.deaf", "");
+    rig.stop_limit = Duration::from_secs(3);
     rig.start();
     rig.runs().await;
+    let start = Instant::now();
     let stopping = rig.ask(Request::Stop).await.unwrap();
     assert_eq!(stopping, Answer::Done);
     // Whoever asks now has to wait for the end.
     sleep(Duration::from_millis(100)).await;
     assert!(rig.ask(Request::Start).await.unwrap_err().to_string().contains("ending"));
-    let took = rig.stop().await;
-    assert!(took >= STOP_LIMIT / 2 && took < STOP_LIMIT * 2, "{took:?}");
+    rig.stop().await;
+    let took = start.elapsed();
+    assert!(took >= rig.stop_limit, "{took:?}");
+    assert!(!rig.was_asked("odial"));
     rig.becomes(1, 1).await;
 }
 

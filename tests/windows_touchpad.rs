@@ -419,6 +419,17 @@ fn end(reader: TouchReader) {
 
 #[tokio::test]
 async fn the_reader_reports_touches_and_cancels_them_after_silence() {
+    // On a busy computer, there can be silence between the reports. Then once more.
+    for _ in 0..20 {
+        if reports_touches_and_cancels_them().await {
+            return;
+        }
+    }
+    panic!("the computer is always too busy");
+}
+
+/// Whether the reports came without a silence in between.
+async fn reports_touches_and_cancels_them() -> bool {
     let (mut reader, inputs) = reader();
     assert_eq!(reader.far_corner(), point(4010, 2443));
     let input = |device, x| Input { device, data: made::report(1, &[Finger::at(x, 20)]), size: 48 };
@@ -434,9 +445,14 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
     for index in 0..=4 {
         post(&reader, WM_INPUT, 1, index);
     }
+    let sending = start.elapsed();
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))]);
-    let moved = [Touch::Move(point(12, 20))];
-    assert_eq!(next(&mut reader).await.unwrap(), moved, "not the one of the other device");
+    let touches = next(&mut reader).await.unwrap();
+    if touches == [Touch::Cancel] && sending > Duration::from_millis(200) {
+        end(reader);
+        return false;
+    }
+    assert_eq!(touches, [Touch::Move(point(12, 20))], "not the one of the other device");
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel]);
     let silence = start.elapsed();
     assert!(silence > Duration::from_millis(200), "too early: {silence:?}");
@@ -445,6 +461,7 @@ async fn the_reader_reports_touches_and_cancels_them_after_silence() {
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Down(point(10, 20))], "a new finger");
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel], "after each silence");
     end(reader);
+    true
 }
 
 /// Otherwise a touch would end in the middle of a turn.

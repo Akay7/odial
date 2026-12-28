@@ -9,7 +9,7 @@ Windows shows a new window in front, except after a touch on the dial, because a
 ## What Changes
 
 - A new settings window that has been in front does not raise itself any more. One that Windows has kept behind still does.
-- Ten more tests get rid of what could make them fail although odial works. Nine of them depended on how busy the computer is, and one on how the letter of the drive is written.
+- Eleven more tests, and another step of this one, get rid of what could make them fail although odial works. One of them depended on how the letter of the drive is written, and all others on how busy the computer is.
 
 Different from the Python driver on purpose: it has no settings window.
 

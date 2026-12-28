@@ -8,7 +8,7 @@
 
 A thread follows `EVENT_SYSTEM_FOREGROUND` from before the window opens. After each one, it looks for about 100 ms which window is in front, and notes if that one belongs to this program. `show_new` stops as soon as that has happened. The thread has nothing else to do, so it knows long before the window is drawn.
 
-The look is needed. Windows also sends this event for a window that it keeps behind, at once, while the other window stays in front all the time. A first version went by the event alone, and left the settings behind other windows after a touch on the dial. One look is not enough: while the user changes windows, there is none in front for a moment.
+The look is needed. Windows also sends this event for a window that it keeps behind, at once, while the other window stays in front all the time. A first version went by the event alone, and left the settings behind the other window in the second test below. A touch on the dial would have had the same effect. One look is not enough: while the user changes windows, there is none in front for a moment.
 
 Not chosen:
 
@@ -25,4 +25,6 @@ They need the focus, so they run on GitHub, see AGENTS.md.
 - The test that failed now waits until the second window is in front, raises the first one, and looks for 1.5 seconds whether that one stays in front. A new window tries to come to the front for at most a second, so the fault shows every time and not only if the computer is slow.
 - A new one is for the opposite: a window of the test is in front, and `LockSetForegroundWindow` makes Windows refuse all others, as after a touch on the dial. The settings have to come to the front nevertheless.
 
-The other tests were found by the review, and by repeating all tests on GitHub's computers while these had other work to do. Where possible, they do not measure time any more, but wait for what has to happen. Where the time itself is tested, a slow computer can only make it longer, or the test tries again. They were seen failing with code that was broken on purpose, except for the step in `program.rs` that starts the program while the window closes.
+The other tests were found by the review, and by repeating all tests on GitHub's computers while these had other work to do. Where possible, they do not measure time any more, but wait for what has to happen. Where the time itself is tested, a slow computer can only make it longer, the test tries again, or there are at least two seconds left. They were seen failing with code that was broken on purpose, except for the step in `program.rs` that starts the program while the window closes.
+
+What needs several tries can miss a fault that only shows now and then. That is the price for not failing by chance.

@@ -461,11 +461,28 @@ async fn a_value_of_windows_is_shown_at_once_and_followed_for_a_moment() {
 #[tokio::test]
 async fn messages_are_not_sent_faster_than_the_display_reads() {
     let rig = Rig::new(true);
+    let mut slow = Vec::new();
+    // One every 12 ms at most. A busy computer can be too slow. Then once more.
+    for _ in 0..20 {
+        let times = times_of_messages(&rig).await;
+        let all = *times.last().unwrap();
+        assert!(all > Duration::from_millis(460), "{} messages in {all:?}", times.len());
+        let of_eleven = |times: &[Duration]| times[10] - times[0];
+        let quickest = times.windows(11).map(of_eleven).min().unwrap();
+        if quickest < Duration::from_millis(250) {
+            return;
+        }
+        slow.push(quickest);
+    }
+    panic!("ten messages always need {slow:?}");
+}
+
+/// When each of 42 messages came, while the user turns all the time.
+async fn times_of_messages(rig: &Rig) -> Vec<Duration> {
     let start = Instant::now();
-    let mut messages = 0;
-    // One every 12 ms at most. How long it takes on a busy computer does not matter.
-    while messages < 42 {
-        assert!(start.elapsed() < Duration::from_secs(20), "only {messages} messages");
+    let mut times = Vec::new();
+    while times.len() < 42 {
+        assert!(start.elapsed() < Duration::from_secs(20), "only {times:?}");
         // More than one, because on Windows each pause takes longer than it should.
         for _ in 0..8 {
             rig.step(0);
@@ -473,12 +490,11 @@ async fn messages_are_not_sent_faster_than_the_display_reads() {
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
         rig.step(0);
-        while rig.screen.as_ref().unwrap().has_message().await {
-            messages += 1;
+        while times.len() < 42 && rig.screen.as_ref().unwrap().has_message().await {
+            times.push(start.elapsed());
         }
     }
-    let time = start.elapsed();
-    assert!(time > Duration::from_millis(460), "{messages} messages in {time:?}");
+    times
 }
 
 /// For Windows, the tests of `output::read` do this.
