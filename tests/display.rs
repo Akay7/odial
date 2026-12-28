@@ -1,16 +1,21 @@
 //! What odial tells the display. `Place` is where that listens, and `Screen` stands in for it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use odial::config::{Config, Modifier, Profile};
 use odial::dial::{Direction, Feedback};
 use odial::display::{self, MAX_MESSAGE, Update};
+use odial::platform::link::ToDisplay;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
 
 use self::place::{Place, Screen};
+
+/// Enough for everything that should happen, also on a busy computer.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Commands that note each run, and print a value, or print one and fail.
 #[cfg(target_os = "linux")]
@@ -48,12 +53,21 @@ struct Rig {
 }
 
 impl Rig {
-    /// The dial is on and shows `MENU`.
+    /// The dial is on and shows `MENU`. Its commands have a lot of time.
     fn new(with_screen: bool) -> Self {
+        Self::with(with_screen, |way, updates| {
+            tokio::spawn(display::feed_within(PATIENCE / 2, way, 4, updates))
+        })
+    }
+
+    fn with(
+        with_screen: bool,
+        feed: impl FnOnce(ToDisplay, mpsc::UnboundedReceiver<Update>) -> JoinHandle<()>,
+    ) -> Self {
         let place = Place::new();
         let screen = with_screen.then(|| place.listen());
         let (updates, receiver) = mpsc::unbounded_channel();
-        let feed = tokio::spawn(display::feed(place.way(), 4, receiver));
+        let feed = feed(place.way(), receiver);
         let rig = Self { updates: Some(updates), screen, feed, place };
         rig.send(Update::Profile(profile(&rig.menu())));
         rig.send(Update::Switch(true));
@@ -85,11 +99,37 @@ impl Rig {
 
     async fn raw(&self) -> Vec<u8> {
         let receive = self.screen.as_ref().unwrap().receive();
-        tokio::time::timeout(Duration::from_secs(10), receive).await.expect("no message")
+        timeout(PATIENCE, receive).await.expect("no message")
     }
 
     async fn shown(&self) -> Value {
         serde_json::from_slice(&self.raw().await).unwrap()
+    }
+
+    /// When the messages of the next second come. Meanwhile the user turns all the time, or once.
+    ///
+    /// Only for a clock that starts paused: it goes on when nobody has anything to do. So it does
+    /// not matter how busy the computer is.
+    async fn times(&self, turns_on: bool) -> Vec<Duration> {
+        let screen = self.screen.as_ref().unwrap();
+        let start = Instant::now();
+        let mut times = Vec::new();
+        self.step(1);
+        while start.elapsed() < Duration::from_secs(1) {
+            tokio::select! {
+                biased;
+                _ = screen.receive() => {
+                    times.push(start.elapsed());
+                    assert!(times.len() < 1000, "it never ends: {:?}", &times[..50]);
+                }
+                () = sleep(Duration::from_millis(1)) => {
+                    if turns_on {
+                        self.step(1);
+                    }
+                }
+            }
+        }
+        times
     }
 }
 
@@ -420,88 +460,66 @@ async fn fast_rotation_shows_only_the_latest_state() {
     }
     rig.view(Some(0), None);
     assert_eq!(rig.shown().await, menu(Some(0)));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.value_runs(), 0, "a replaced state needs no value");
 }
 
 /// Windows needs a moment for a step. The dial does not wait for it, but looks again.
 #[cfg(target_os = "windows")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_value_of_windows_is_shown_at_once_and_followed_for_a_moment() {
     let rig = Rig::new(true);
     let volume = MENU.replace("$VALUE", "odial --value volume").replace("$FAILURE", VALUES[1]);
     rig.send(Update::Profile(profile(&volume)));
     rig.view(None, Some(1));
-    while rig.shown().await["title"] != "Volume" {}
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let screen = rig.screen.as_ref().unwrap();
-    while tokio::time::timeout(Duration::from_millis(50), screen.receive()).await.is_ok() {}
+    // Until this first value is not followed any more.
+    rig.times(false).await;
 
-    let mut all = Vec::new();
-    // A busy computer can be too slow for that. Then once more: it has to work now and then.
-    for _ in 0..40 {
-        let start = Instant::now();
-        rig.step(1);
-        let mut times = Vec::new();
-        while tokio::time::timeout(Duration::from_millis(300), screen.receive()).await.is_ok() {
-            times.push(start.elapsed());
-            assert!(start.elapsed() < Duration::from_secs(5), "it never ends");
-        }
-        // The first comes before any pause of the pace, and then one after the other.
-        let is_at_once = times.first().is_some_and(|first| *first < Duration::from_millis(45));
-        let is_long = times.last().is_some_and(|last| *last >= Duration::from_millis(100));
-        if is_at_once && times.len() >= 9 && is_long {
-            return;
-        }
-        all.push(times);
-    }
-    panic!("{all:?}");
+    let times = rig.times(false).await;
+    // One every 12 ms, for 200 ms.
+    assert!(times[0] < Duration::from_millis(10), "{times:?}");
+    assert!((16..=18).contains(&times.len()), "{} messages: {times:?}", times.len());
+    let last = times.last().unwrap().as_millis();
+    assert!((190..=220).contains(&last), "{times:?}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn messages_are_not_sent_faster_than_the_display_reads() {
     let rig = Rig::new(true);
-    let mut slow = Vec::new();
-    // One every 12 ms at most. A busy computer can be too slow. Then once more.
-    for _ in 0..20 {
-        let times = times_of_messages(&rig).await;
-        let all = *times.last().unwrap();
-        assert!(all > Duration::from_millis(460), "{} messages in {all:?}", times.len());
-        let of_eleven = |times: &[Duration]| times[10] - times[0];
-        let quickest = times.windows(11).map(of_eleven).min().unwrap();
-        if quickest < Duration::from_millis(250) {
-            return;
-        }
-        slow.push(quickest);
+    rig.view(None, Some(0));
+    rig.times(false).await;
+
+    let times = rig.times(true).await;
+    // One every 12 ms, and no pause between them.
+    assert!((75..=84).contains(&times.len()), "{} messages: {times:?}", times.len());
+    for eleven in times.windows(11) {
+        let time = (eleven[10] - eleven[0]).as_millis();
+        assert!((116..=135).contains(&time), "{time} ms: {eleven:?}");
     }
-    panic!("ten messages always need {slow:?}");
 }
 
-/// When each of 42 messages came, while the user turns all the time.
-async fn times_of_messages(rig: &Rig) -> Vec<Duration> {
-    let start = Instant::now();
-    let mut times = Vec::new();
-    while times.len() < 42 {
-        assert!(start.elapsed() < Duration::from_secs(20), "only {times:?}");
-        // More than one, because on Windows each pause takes longer than it should.
-        for _ in 0..8 {
-            rig.step(0);
-            tokio::task::yield_now().await;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        rig.step(0);
-        while times.len() < 42 && rig.screen.as_ref().unwrap().has_message().await {
-            times.push(start.elapsed());
-        }
-    }
-    times
+/// The settings wait behind the dial for its message.
+#[tokio::test]
+async fn a_value_that_takes_too_long_is_left_out() {
+    let command = if cfg!(target_os = "windows") {
+        "ping -n 6 127.0.0.1 >nul & echo 40"
+    } else {
+        "sleep 5; echo 40"
+    };
+    let rig = Rig::with(true, |way, updates| tokio::spawn(display::feed(way, 4, updates)));
+    rig.send(Update::Profile(profile(&rig.menu().replace(VALUES[1], command))));
+    rig.view(None, Some(2));
+    assert_eq!(rig.shown().await, function("Broken", None, None));
 }
 
 /// For Windows, the tests of `output::read` do this.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_hanging_value_command_is_stopped_with_its_children() {
-    let rig = Rig::new(true);
+    // Enough for it to begin.
+    let limit = Duration::from_secs(3);
+    let rig =
+        Rig::with(true, |way, updates| tokio::spawn(display::feed_within(limit, way, 4, updates)));
     let pids = rig.place.dir.path().join("pids");
     rig.send(Update::Profile(profile(&format!(
         "[[default.function]]\ntitle = \"Slow\"\nclockwise = {{ scroll = 1 }}\n\
@@ -509,26 +527,28 @@ async fn a_hanging_value_command_is_stopped_with_its_children() {
         pids.display()
     ))));
     rig.view(None, Some(0));
-    let start = Instant::now();
     assert_eq!(rig.shown().await, function("Slow", None, None));
-    assert!(start.elapsed() < Duration::from_secs(2));
     let pid = std::fs::read_to_string(pids).unwrap();
     let process = std::path::Path::new("/proc").join(pid.trim()).join("stat");
-    tokio::time::sleep(Duration::from_millis(100)).await;
     // Gone, or a zombie that init has yet to collect.
-    let state = std::fs::read_to_string(process).unwrap_or(") Z".into());
-    assert!(state.contains(") Z"), "still running: {state}");
+    let goes_on = || std::fs::read_to_string(&process).is_ok_and(|state| !state.contains(") Z"));
+    let end = async {
+        while goes_on() {
+            sleep(Duration::from_millis(10)).await
+        }
+    };
+    timeout(PATIENCE, end).await.expect("still running");
 }
 
 #[tokio::test]
 async fn without_a_screen_no_value_is_read() {
     let rig = Rig::new(false);
     rig.view(Some(1), Some(1));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    sleep(Duration::from_millis(200)).await;
     // On Linux, a display that has ended leaves its socket behind.
     drop(rig.place.listen());
     rig.step(1);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.value_runs(), 0);
 }
 
@@ -537,11 +557,11 @@ async fn a_display_that_stalls_still_learns_that_the_dial_is_off() {
     let rig = Rig::new(true);
     for i in 0..60 {
         rig.view(Some(i % 2), None);
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        sleep(Duration::from_millis(20)).await;
     }
     rig.send(Update::Switch(false));
     let off = async { while rig.shown().await != json!({"enabled": false}) {} };
-    tokio::time::timeout(Duration::from_secs(5), off).await.expect("the message was lost");
+    timeout(PATIENCE, off).await.expect("the message was lost");
 }
 
 #[tokio::test]
@@ -587,7 +607,12 @@ async fn another_users_display_gets_nothing() {
         updates.send(Update::Switch(false)).unwrap();
         drop(updates);
         feed.await.unwrap();
-        assert_eq!(screen.has_message().await, !is_other);
+        if is_other {
+            let nothing = timeout(Duration::from_millis(200), screen.receive()).await;
+            assert!(nothing.is_err(), "{nothing:?}");
+        } else {
+            timeout(PATIENCE, screen.receive()).await.expect("no message");
+        }
     }
 }
 
@@ -599,7 +624,7 @@ async fn a_display_that_ends_and_comes_back_is_reached_again() {
         rig.screen = None;
         // Nobody gets this one.
         rig.send(Update::Switch(true));
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        sleep(Duration::from_millis(100)).await;
         rig.screen = Some(rig.place.listen());
         rig.view(Some(selected), None);
         assert_eq!(rig.shown().await, menu(Some(selected)));
@@ -620,7 +645,7 @@ async fn a_display_that_stalls_with_large_pictures_goes_on_with_the_latest() {
     rig.send(Update::Profile(profile(&functions)));
     for i in 0..60 {
         rig.view(Some(i % 36), None);
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        sleep(Duration::from_millis(20)).await;
     }
     rig.view(Some(35), None);
     let mut count = 0;
@@ -629,7 +654,7 @@ async fn a_display_that_stalls_with_large_pictures_goes_on_with_the_latest() {
             count += 1;
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), latest).await.expect("the message was lost");
+    timeout(PATIENCE, latest).await.expect("the message was lost");
     assert!(count < 15, "{count} old pictures came first");
 }
 
@@ -730,7 +755,7 @@ mod place {
 
     use nix::unistd::getuid;
     use odial::display::MAX_MESSAGE;
-    use odial::linux::link::ToDisplay;
+    use odial::platform::link::ToDisplay;
     use tempfile::TempDir;
 
     pub struct Place {
@@ -778,21 +803,15 @@ mod place {
             let length = self.0.recv(&mut buffer).await.unwrap();
             buffer[..length].to_vec()
         }
-
-        /// Takes one if there is one now.
-        pub async fn has_message(&self) -> bool {
-            self.0.try_recv(&mut [0; 1024]).is_ok()
-        }
     }
 }
 
 #[cfg(target_os = "windows")]
 mod place {
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
 
     use odial::display::MAX_MESSAGE;
-    use odial::windows::link::ToDisplay;
+    use odial::platform::link::ToDisplay;
     use odial::windows::pipe::{Connection, Listener, Names, Program};
     use tempfile::TempDir;
     use tokio::net::windows::named_pipe::NamedPipeServer;
@@ -865,11 +884,6 @@ mod place {
                     }
                 }
             }
-        }
-
-        /// Takes one if there is one now.
-        pub async fn has_message(&self) -> bool {
-            tokio::time::timeout(Duration::from_millis(1), self.receive()).await.is_ok()
         }
     }
 }

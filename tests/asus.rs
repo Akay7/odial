@@ -276,7 +276,7 @@ async fn the_thread_ends_when_nobody_wants_to_know_any_more() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(ended.try_recv(), Err(mpsc::TryRecvError::Empty), "ended too early");
         drop(other);
-        let wait = move || ended.recv_timeout(Duration::from_secs(1));
+        let wait = move || ended.recv_timeout(PATIENCE);
         let end = tokio::task::spawn_blocking(wait).await.unwrap();
         assert_eq!(end, Err(mpsc::RecvTimeoutError::Disconnected), "goes on");
     }

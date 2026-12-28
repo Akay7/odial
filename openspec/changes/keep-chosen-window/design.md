@@ -25,6 +25,12 @@ They need the focus, so they run on GitHub, see AGENTS.md.
 - The test that failed now waits until the second window is in front, raises the first one, and looks for 1.5 seconds whether that one stays in front. A new window tries to come to the front for at most a second, so the fault shows every time and not only if the computer is slow.
 - A new one is for the opposite: a window of the test is in front, and `LockSetForegroundWindow` makes Windows refuse all others, as after a touch on the dial. The settings have to come to the front nevertheless.
 
-The other tests were found by the review, and by repeating all tests on GitHub's computers while these had other work to do. Where possible, they do not measure time any more, but wait for what has to happen. Where the time itself is tested, a slow computer can only make it longer, the test tries again, or there are at least two seconds left. They were seen failing with code that was broken on purpose, except for the step in `program.rs` that starts the program while the window closes.
+The other tests were found by the review, and by repeating all tests on GitHub's computers while these had other work to do. Where possible, they do not measure time any more, but wait for what has to happen. Where the time itself is tested, a slow computer can only make it longer, the test tries again, or there is at least one second left.
+
+How often the display gets a message is measured with a clock that Tokio only moves on when nobody has anything to do. A first version measured it with the real one and tried several times. With twice as many busy programs as processors that failed every time, because each pause takes three times as long there.
+
+odial gives a command half a second to print its value. On such a computer, that is not always enough for `cmd` to start. The limit is right for the dial, which waits for the value. So `display::feed_within` lets the tests set another one, and one test uses the usual one.
+
+The tests were seen failing with code that was broken on purpose, with three exceptions: the step in `program.rs` that starts the program while the window closes, the one in `asus.rs`, which only waits longer now, and the one for Linux in `display.rs`.
 
 What needs several tries can miss a fault that only shows now and then. That is the price for not failing by chance.

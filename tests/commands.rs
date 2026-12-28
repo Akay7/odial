@@ -66,11 +66,9 @@ fn slow_script(directory: &Path) -> String {
 async fn commands_run_without_being_waited_for() {
     let dir = tempfile::tempdir().unwrap();
     let script = slow_script(dir.path());
-    let start = Instant::now();
     run_command(&script);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(!dir.path().join("late").exists(), "it was waited for");
     wait_for(&dir.path().join("started"), "started").await;
-    assert!(!dir.path().join("late").exists());
     wait_for(&dir.path().join("late"), "late").await;
 }
 
@@ -176,21 +174,31 @@ async fn a_command_that_cannot_start_is_an_error() {
 
 #[tokio::test]
 async fn a_slow_command_is_stopped_with_everything_that_it_started() {
-    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let scripts = dirs.each_ref().map(|dir| slow_script(dir.path()));
     // A child in the middle of a pipe, and one that goes on after the command itself has ended.
-    let commands = [
-        format!("{} | {}", scripts[0], either("cat", "findstr x")),
-        either(format!("{} &", scripts[1]), format!("start \"\" /b cmd /d /c {}", scripts[1])),
+    let commands: [fn(&str) -> String; 2] = [
+        |script| format!("{script} | {}", either("cat", "findstr x")),
+        |script| either(format!("{script} &"), format!("start \"\" /b cmd /d /c {script}")),
     ];
+    let mut dirs = Vec::new();
     for command in commands {
-        // That it did not wait for the end is seen below: there is no "late".
-        let error = read(&command, Duration::from_secs(1)).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{command}: {error}");
+        // A busy computer can need longer until the script begins. Then once more with more time,
+        // but less than the script needs: to stop it before it has begun says nothing.
+        for limit in [1, 2, 2, 2, 2, 0] {
+            assert!(limit > 0, "it never begins");
+            let dir = tempfile::tempdir().unwrap();
+            let command = command(&slow_script(dir.path()));
+            // That it did not wait for the end is seen below: there is no "late".
+            let error = read(&command, Duration::from_secs(limit)).await.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{command}: {error}");
+            let has_begun = dir.path().join("started").exists();
+            dirs.push(dir);
+            if has_begun {
+                break;
+            }
+        }
     }
     tokio::time::sleep(Duration::from_secs(4)).await;
     for dir in dirs {
-        assert!(dir.path().join("started").exists(), "one second was not enough to begin");
         assert!(!dir.path().join("late").exists(), "a child went on");
     }
 }
