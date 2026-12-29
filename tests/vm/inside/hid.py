@@ -81,7 +81,7 @@ class Keyboard(Device):
 
     ENTER, ESCAPE = 0x28, 0x29
     # For `hold`: a bit of the first byte, not a key like the others.
-    LEFT_SHIFT = 0x02
+    LEFT_CTRL, LEFT_SHIFT, LEFT_ALT = 0x01, 0x02, 0x04
 
     def __init__(self):
         super().__init__("Test Keyboard", BUS_USB, 0x1234, 0x5679, bytes.fromhex(

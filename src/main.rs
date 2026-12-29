@@ -125,7 +125,9 @@ async fn run(
 
     let result = async {
         let mut previews = link.previews(&desktop, setups.clone())?;
-        let (mut touches, output, light) = devices.start()?;
+        let (mut touches, mut output, light) = devices.start()?;
+        let mut keys = Modifiers::new();
+        output.follow(&keys, &desktop);
         let (display, updates) = mpsc::unbounded_channel();
         let feed = display::feed(ToDisplay::default(), config.settings.menu_slices, updates);
         let feed = tokio::spawn(feed);
@@ -157,7 +159,6 @@ async fn run(
         };
         info!("ready; {switching}");
         let inputs = Inputs { setups, windows, switch };
-        let mut keys = Modifiers::new();
         let result = tokio::select! {
             result = daemon::operate(
                 inputs, dial, &mut touches, &mut keys, &mut presence, &mut hardware,

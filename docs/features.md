@@ -54,6 +54,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 53 | One name for the settings (`rename-settings-window`) | The settings window is called "odial settings" in the program menu, in the Start menu and in Setup, as in its title bar, and no longer "Dial settings" | done |
 | 54 | Closing by Setup (`survive-closing-by-setup`) | On Windows, the settings window does not hang any more if Setup asks it to close and the user keeps it open | done |
 | 55 | Staying behind (`keep-chosen-window`) | On Windows, a settings window that has just opened does not come back in front of another window that the user has chosen meanwhile | done |
+| 56 | Media keys with a key held (`media-keys-while-held`) | On KDE Plasma, functions for the volume, the brightness and the media player also work with Ctrl and Alt, and not only with Shift | done |
 
 ## Windows 11 on the ProArt PX13
 

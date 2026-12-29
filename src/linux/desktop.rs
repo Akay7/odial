@@ -59,6 +59,11 @@ impl Desktop {
         }
     }
 
+    /// To the session bus, if KDE is there.
+    pub(super) fn connection(&self) -> Option<&Connection> {
+        self.kde.as_ref().map(|kde| &kde.connection)
+    }
+
     /// Gives the pointer back and removes what odial has added to the desktop.
     pub async fn close(self) {
         drop(self.pointer);

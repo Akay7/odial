@@ -6,6 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::process::{self, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{ptr, slice};
 
@@ -15,7 +16,11 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::process::Command;
 use tokio::time::timeout;
+use tracing::warn;
 
+use super::desktop::Desktop;
+use super::modifiers::Modifiers;
+use super::shortcuts::Shortcuts;
 use crate::config::{Action, Config, Key};
 use crate::output::{keys_used, run_command};
 
@@ -45,15 +50,31 @@ pub fn open() -> io::Result<File> {
 /// The virtual device. `evdev` could make one too, but only by opening `/dev/uinput` for each,
 /// which odial may not do any more when the configuration changes.
 pub struct Output {
-    uinput: File,
+    /// Shared with `shortcuts`, for the keys that mean nothing to the desktop.
+    uinput: Arc<File>,
     /// Of the device, if there is one. The kernel does not let them change.
     keys: Option<HashSet<Key>>,
+    /// Media keys while the user holds a key, if there is a desktop that odial knows.
+    shortcuts: Option<Shortcuts>,
 }
 
 impl Output {
     /// Does not create the device yet.
     pub fn new(uinput: File) -> Self {
-        Self { uinput, keys: None }
+        Self { uinput: Arc::new(uinput), keys: None, shortcuts: None }
+    }
+
+    /// Lets the desktop carry out media keys while one of `keys` is held. Must be called within a
+    /// Tokio runtime.
+    pub fn follow(&mut self, keys: &Modifiers, desktop: &Desktop) {
+        self.shortcuts = desktop.connection().map(|connection| {
+            let uinput = self.uinput.clone();
+            Shortcuts::new(connection, keys.key(), move |key| {
+                if let Err(error) = press(&uinput, &[key]) {
+                    warn!("cannot press {}: {error}", key.name());
+                }
+            })
+        });
     }
 
     /// Makes sure that the device can send everything `config` uses. Another device takes its
@@ -107,35 +128,43 @@ impl Output {
         Ok(())
     }
 
-    /// Sends the events and marks them as belonging together.
-    fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
-        let end = InputEvent::new(EventType::SYNCHRONIZATION.0, 0, 0);
-        for event in events.iter().chain([&end]) {
-            let raw: &input_event = event.as_ref();
-            // SAFETY: the structure is plain numbers without gaps, and lives long enough.
-            let bytes = unsafe {
-                slice::from_raw_parts(ptr::from_ref(raw).cast::<u8>(), size_of::<input_event>())
-            };
-            self.uinput.write_all(bytes)?;
-        }
-        Ok(())
-    }
-
     /// An error means that the virtual device is broken. Must be called within a Tokio runtime.
     pub fn perform(&mut self, action: &Action) -> io::Result<()> {
         match action {
             Action::Keys(keys) => {
-                // Send every frame even after an error, so that no key stays pressed.
-                let results = key_frames(keys).into_iter().map(|frame| self.emit(&frame));
-                results.fold(Ok(()), io::Result::and)
+                if self.shortcuts.as_ref().is_some_and(|shortcuts| shortcuts.take(keys)) {
+                    return Ok(());
+                }
+                press(&self.uinput, keys)
             }
-            Action::Scroll(steps) => self.emit(&scroll_frame(*steps)),
+            Action::Scroll(steps) => emit(&self.uinput, &scroll_frame(*steps)),
             Action::Command(command) => {
                 run_command(command);
                 Ok(())
             }
         }
     }
+}
+
+/// Presses and releases the keys with the device behind `uinput`.
+fn press(uinput: &File, keys: &[Key]) -> io::Result<()> {
+    // Send every frame even after an error, so that no key stays pressed.
+    let results = key_frames(keys).into_iter().map(|frame| emit(uinput, &frame));
+    results.fold(Ok(()), io::Result::and)
+}
+
+/// Sends the events and marks them as belonging together.
+fn emit(mut uinput: &File, events: &[InputEvent]) -> io::Result<()> {
+    let end = InputEvent::new(EventType::SYNCHRONIZATION.0, 0, 0);
+    for event in events.iter().chain([&end]) {
+        let raw: &input_event = event.as_ref();
+        // SAFETY: the structure is plain numbers without gaps, and lives long enough.
+        let bytes = unsafe {
+            slice::from_raw_parts(ptr::from_ref(raw).cast::<u8>(), size_of::<input_event>())
+        };
+        uinput.write_all(bytes)?;
+    }
+    Ok(())
 }
 
 /// Presses the keys in order, then releases them in reverse.

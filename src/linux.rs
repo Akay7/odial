@@ -14,6 +14,7 @@ pub mod presence;
 pub mod privilege;
 pub mod scheme;
 pub mod session;
+pub mod shortcuts;
 pub mod started;
 pub mod touch;
 pub mod touchpad;
