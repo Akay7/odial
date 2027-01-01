@@ -584,6 +584,15 @@ def the_dial_can_be_off_the_screen_with_a_wheel():
     expect_cursor("the cursor", first.middle("org.kde.kdialog"), 90, 120)
     expect("the button of the wheel", [F14], keys.pressed())
     expect("the dial is on the screen", False, is_shown())
+    # The same for one function only.
+    use_wheel('{ hold = "KEY_F14", aim = "cursor", reach = 120 }\nshow = false')
+    keys.listen(F14)
+    turn_wheel(180)
+    expect("the button of the wheel", [F14], keys.pressed())
+    expect("the dial is on the screen", False, is_shown())
+    first.activate_none()
+    turn()
+    until("the dial is on the screen for others", is_shown)
 
 
 def the_mouse_points_in_the_wheel_without_drifting():
@@ -677,7 +686,7 @@ def a_wheel_from_the_settings_is_tried_before_it_is_saved():
     click_in_settings(-68, 250)  # Record key
     keyboard.press(Keyboard.F12)
     picture("a_wheel_in_the_settings")
-    click_in_settings(310, 440)  # Keep changes
+    click_in_settings(310, 477)  # Keep changes
     first.activate("org.kde.kdialog")
     time.sleep(0.5)
     keys.listen(F12)

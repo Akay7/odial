@@ -235,6 +235,8 @@ pub struct Function {
     pub modifier: Option<Modifier>,
     /// Instead of actions: for the radial menu of an app or game.
     pub wheel: Option<Wheel>,
+    /// Whether the dial is on the screen meanwhile, if it is for the profile.
+    pub show: Option<bool>,
     /// Its own functions, if it is a group.
     #[serde(rename = "function")]
     pub functions: Option<Vec<Function>>,
@@ -834,6 +836,10 @@ impl Function {
         self.clockwise.is_some() || self.counterclockwise.is_some()
     }
 
+    pub fn is_shown(&self) -> bool {
+        self.show.unwrap_or(true)
+    }
+
     fn check_group(&self, name: &str) -> Result<(), ConfigError> {
         let has_more = self.turns()
             || self.press.is_some()
@@ -841,7 +847,8 @@ impl Function {
             || self.value.is_some()
             || self.unit.is_some()
             || self.modifier.is_some()
-            || self.wheel.is_some();
+            || self.wheel.is_some()
+            || self.show.is_some();
         if has_more {
             return invalid(format!("{name} can only have a title, an icon and functions"));
         }

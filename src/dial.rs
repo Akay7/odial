@@ -572,7 +572,10 @@ impl Dial {
     /// The way back leads from an open function over its group to the main menu, and then
     /// closes the dial.
     fn press(&mut self, effects: &mut Vec<Effect>) {
-        if !std::mem::replace(&mut self.shown, true) {
+        let was_shown = std::mem::replace(&mut self.shown, true);
+        let opened = self.opened.and_then(|index| self.functions().get(index));
+        // Showing one again that is not on the screen would look as if nothing had happened.
+        if !was_shown && opened.is_none_or(Function::is_shown) {
             effects.push(self.view());
             return;
         }

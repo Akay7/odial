@@ -66,6 +66,8 @@ pub struct Function {
     pub modifier: Option<Modifier>,
     /// Instead of actions.
     pub wheel: Option<Wheel>,
+    /// Whether the dial is on the screen meanwhile.
+    pub show: Option<bool>,
     /// Its own functions, if it is a group.
     pub functions: Option<Vec<Function>>,
 }
@@ -864,6 +866,7 @@ fn read_function(table: &dyn TableLike) -> Function {
             .into_iter()
             .find(|key| table.get("modifier").and_then(Item::as_str) == Some(key.name())),
         wheel: table.get("wheel").and_then(Item::as_table_like).and_then(read_wheel),
+        show: table.get("show").and_then(Item::as_bool),
         functions: table
             .get("function")
             .map(|functions| tables(functions).into_iter().map(read_function).collect()),
@@ -1019,6 +1022,7 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     set("counterclockwise", is_for_pressing, None);
     set("value", old.value != new.value, text(&new.value));
     set("unit", old.unit != new.unit, text(&new.unit));
+    set("show", old.show != new.show, new.show.map(Value::from));
     // odial refuses one without the turning, so then also one that is not known here goes.
     let key = new.modifier.filter(|_| new.turns());
     let is_changed =

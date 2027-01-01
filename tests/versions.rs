@@ -150,6 +150,7 @@ fn every_setting_of_this_version_is_known() {
     let game = &parse(CURRENT).apps[1].profile;
     let wheel = Wheel { hold: Key::KEY_TAB, aim: Aim::Mouse, reach: 200.0, back: true };
     assert_eq!(game.functions[0].wheel, Some(wheel));
+    assert_eq!(game.functions[0].show, Some(false));
 }
 
 #[test]

@@ -95,6 +95,8 @@ pub enum Message {
     RemoveApp(usize),
     /// Whether the dial appears on the screen for the open app.
     ShowFor(usize, bool),
+    /// Whether the dial is on the screen while the function on the page is used.
+    ShowFunction(bool),
     AddGroup,
     /// Another name for the open group.
     Rename,
@@ -875,7 +877,13 @@ impl Window {
             Page::AddFunction => view_presets(self.colours),
             Page::Edit(editor) => {
                 let default = document.default_function(self.menu, &editor.original.title);
-                editor.view(self.finish(), default.as_ref(), self.colours, self.is_asking)
+                let is_shown = document.is_dial_shown()
+                    && match self.menu.outer() {
+                        Menu::App(index) => document.is_shown_for(index),
+                        _ => true,
+                    };
+                let (finish, default) = (self.finish(), default.as_ref());
+                editor.view(finish, default, is_shown, self.colours, self.is_asking)
             }
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
@@ -1672,6 +1680,7 @@ struct Editor {
     /// As it was entered.
     reach: String,
     back: bool,
+    show: bool,
     recording: Option<(Recorded, Recorder)>,
 }
 
@@ -1751,6 +1760,7 @@ impl Editor {
                 .unwrap_or(config::Wheel::REACH)
                 .to_string(),
             back: original.wheel.as_ref().and_then(|wheel| wheel.back).unwrap_or_default(),
+            show: original.show.unwrap_or(true),
             base: original.clone(),
             original,
             recording: None,
@@ -1786,6 +1796,7 @@ impl Editor {
             Message::Aim(aim) => self.aim = Some(aim),
             Message::Reach(reach) => self.reach = reach,
             Message::Back(back) => self.back = back,
+            Message::ShowFunction(show) => self.show = show,
             Message::ActionKind(slot, kind) => {
                 let draft = &mut self.actions[slot as usize];
                 if draft.kind != kind {
@@ -1856,6 +1867,7 @@ impl Editor {
         self.title != self.original.title
             || self.is_for != self.was_for
             || self.pointing() != old.pointing()
+            || self.show() != old.show()
             || of(&right.action) != self.original.clockwise
             || of(&left.action) != self.original.counterclockwise
             || of(&press.action) != self.original.press
@@ -1875,6 +1887,7 @@ impl Editor {
                 title: title.to_owned(),
                 icon: self.base.icon.clone(),
                 wheel: Some(self.wheel()?),
+                show: self.show(),
                 ..Default::default()
             });
         }
@@ -1888,6 +1901,7 @@ impl Editor {
         let mut function =
             Function { title: title.to_owned(), modifier: self.modifier, ..self.base.clone() };
         function.wheel = None;
+        function.show = self.show();
         if self.is_for == Use::Pressing {
             function.clockwise = None;
             function.counterclockwise = None;
@@ -1904,6 +1918,15 @@ impl Editor {
             return Err("Choose what the function does.");
         }
         Ok(function)
+    }
+
+    /// As it is in the file, which only says it if the dial is not shown, or if it did before.
+    fn show(&self) -> Option<bool> {
+        let was_shown = self.base.show.unwrap_or(true);
+        if self.is_for == Use::Pressing || self.show == was_shown {
+            return self.base.show;
+        }
+        (!self.show).then_some(false)
     }
 
     /// What points in the wheel now.
@@ -1943,6 +1966,7 @@ impl Editor {
         &'a self,
         finish: &'a str,
         default: Option<&Function>,
+        is_shown: bool,
         colours: Colours,
         is_behind: bool,
     ) -> Element<'a, Message> {
@@ -1976,8 +2000,17 @@ impl Editor {
             let is_different = self.function().as_ref() != Ok(default);
             reset_button(Message::ResetFunction, is_different, colours)
         });
+        // One for pressing is never open.
+        let show = (self.is_for != Use::Pressing).then(|| {
+            const NAME: &str = "Show the dial on the screen while this is used";
+            // Where it is off for the app or for all, there is nothing to switch off.
+            let switch = switch(NAME, self.show, colours)
+                .on_toggle_maybe(is_shown.then_some(Message::ShowFunction));
+            container(switch).id("show-function")
+        });
         column![heading(name, colours), title, uses.spacing(24), actions,]
             .push(key)
+            .push(show)
             .push(space().height(4))
             .push(view_end(finish, reset, USED, colours))
             .spacing(16)

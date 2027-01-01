@@ -457,6 +457,22 @@ fn a_finger_that_no_longer_turns_still_keeps_the_dial() {
 }
 
 #[test]
+fn one_press_leads_from_a_function_without_the_picture_to_the_menu() {
+    let menu = format!(
+        "{MENU}\n[[default.function]]\ntitle = \"Fourth\"\n\
+                        clockwise = {{ scroll = 4 }}\nshow = false\n"
+    );
+    for hides in [false, true] {
+        let mut rig = Rig::open(&menu);
+        rig.down(at(315.0));
+        rig.up();
+        assert_eq!(views(&rig.press()).last(), Some(&(Some(3), Some(3))));
+        assert_eq!(rig.wait(if hides { 5.0 } else { 1.0 }) == HIDDEN, hides);
+        assert_eq!(views(&rig.press()).last(), Some(&(None, None)), "after it has hidden: {hides}");
+    }
+}
+
+#[test]
 fn the_swipe_works_while_the_dial_hides() {
     let mut rig = Rig::open(MENU);
     rig.wait(4.5);

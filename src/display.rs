@@ -174,23 +174,28 @@ impl Screen {
     fn function<'p>(&self, profile: &'p Profile) -> Option<&'p Function> {
         match self.quick {
             Some(index) => profile.quick.get(index),
+            // A new profile is here before the dial tells what is open in it.
+            None if !profile.is_menu() => profile.functions.first(),
             None => profile.menu(self.group).get(self.active?),
         }
     }
 
+    /// The profile, if anything of it is to be on the screen now.
+    fn shown(&self) -> Option<&Arc<Profile>> {
+        let profile = self.profile.as_ref().filter(|profile| profile.show)?;
+        let is_shown = self.function(profile).is_none_or(Function::is_shown);
+        (self.on && self.open && is_shown).then_some(profile)
+    }
+
     /// Whether it shows a value that can be read often.
     fn is_quick(&self) -> bool {
-        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
-        let Some(profile) = self.profile.as_ref().filter(is_shown) else {
-            return false;
-        };
+        let Some(profile) = self.shown() else { return false };
         let command = self.function(profile).and_then(|function| function.value.as_ref());
         !self.pressed && command.is_some_and(|command| output::is_quick(command))
     }
 
     async fn message(&mut self) -> Value {
-        let is_shown = |profile: &&Arc<Profile>| self.on && self.open && profile.show;
-        let Some(profile) = self.profile.as_ref().filter(is_shown).cloned() else {
+        let Some(profile) = self.shown().cloned() else {
             return json!({"enabled": false});
         };
         let mut message = self.picture(&profile).await;

@@ -92,7 +92,7 @@ The system SHALL release the button and the stick also when a second finger touc
 - **THEN** the button does not stay down, and the stick does not stay pushed
 
 ### Requirement: Wheel beside the rest of the dial
-A touch of the ring with a wheel SHALL bring the dial to the screen and keep it there as with other functions, unless the dial is switched off for that app or for all. The centre SHALL work as for other functions. While the wheel is open, functions for held keys SHALL NOT be used.
+A touch of the ring with a wheel SHALL bring the dial to the screen and keep it there as with other functions, unless the dial is switched off for that function, for that app or for all. The centre SHALL work as for other functions. While the wheel is open, functions for held keys SHALL NOT be used.
 
 #### Scenario: Dial on the screen
 - **WHEN** the dial has left the screen, and the finger touches the ring with a wheel

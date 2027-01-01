@@ -108,6 +108,7 @@ unit = "%"
 # title = "Undo"
 # clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"] }
 # counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
+# show = false  # keeps the dial off the screen while this function is used, but not its menu
 #
 # [[app.function]]
 # title = "Terminal"

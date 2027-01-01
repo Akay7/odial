@@ -1478,6 +1478,78 @@ fn the_picture_can_be_off_for_an_app() {
     assert!(!rig.window.is_changed(), "it is off for all apps");
 }
 
+#[test]
+fn the_picture_can_be_off_for_a_function() {
+    const TWO: &str = "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"A\"\n\
+                       clockwise = { scroll = 1 }\n[[app.function]]\ntitle = \"B\"\n\
+                       clockwise = { scroll = 2 }\n";
+    let shown = |rig: &Rig| -> Vec<bool> {
+        let config = Config::parse(&rig.file().unwrap()).unwrap();
+        config.apps[0].profile.functions.iter().map(|function| function.is_shown()).collect()
+    };
+    let mut rig = Rig::new(TWO);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    assert!(!rig.window.is_changed());
+    rig.click_id("show-function".into());
+    assert!(rig.window.is_changed());
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(shown(&rig), [true, false]);
+    rig.click_id("change-1".into());
+    rig.click_id("show-function".into());
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), TWO);
+
+    // What is in the file stays there.
+    let file = format!("{TWO}show = true\n");
+    let mut rig = Rig::new(&file);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.type_into("title", "s");
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), file.replace("\"B\"", "\"Bs\""));
+}
+
+#[test]
+fn the_picture_of_a_function_follows_the_app_and_all_apps() {
+    for file in [
+        format!("[display]\nshow = false\n{KATE}"),
+        KATE.replace("[[app]]\n", "[[app]]\nshow = false\n"),
+    ] {
+        let mut rig = Rig::new(&file);
+        rig.click("Kate");
+        rig.click_id("change-0".into());
+        rig.click_id("show-function".into());
+        assert!(!rig.window.is_changed(), "{file}");
+    }
+    // In a group of such an app, too.
+    for (app, is_usable) in [("[[app]]\n", true), ("[[app]]\nshow = false\n", false)] {
+        let group = GROUP.replace("[[app]]\n", app);
+        let mut rig = Rig::new(
+            &group.replace("press = { command = \"konsole\" }", "clockwise = { scroll = 1 }"),
+        );
+        rig.click("Kate");
+        rig.click_id("change-1".into());
+        rig.click_id("change-0".into());
+        rig.click_id("show-function".into());
+        assert_eq!(rig.window.is_changed(), is_usable);
+    }
+}
+
+#[test]
+fn a_function_for_pressing_has_no_picture_to_switch_off() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    let has_switch = |rig: &Rig| rig.ui().find(selector::id("show-function")).is_ok();
+    assert!(has_switch(&rig));
+    rig.click_id("for-pressing".into());
+    assert!(!has_switch(&rig));
+}
+
 // The current app
 
 const ADDS: &str = "Add a menu for this app?";

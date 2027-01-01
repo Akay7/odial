@@ -310,6 +310,7 @@ fn every_part_of_a_function_is_kept() {
         value = "echo 5"
         unit = "%"
         modifier = "ctrl"
+        show = false
         "#,
     );
     let expected = Function {
@@ -323,6 +324,7 @@ fn every_part_of_a_function_is_kept() {
         unit: Some("%".into()),
         modifier: Some(Modifier::Ctrl),
         wheel: None,
+        show: Some(false),
         functions: None,
     };
     assert_eq!(config.default.functions, [expected]);
@@ -913,6 +915,18 @@ fn what_does_not_fit_a_wheel_is_refused() {
         let message = wheel_problem(function);
         assert!(message.contains(problem), "{function}: {message}");
     }
+}
+
+#[test]
+fn a_wheel_can_do_without_the_picture_and_a_group_cannot() {
+    let weapons = "[[default.function]]\ntitle = \"Weapons\"\nshow = false\n";
+    let config = Config::parse(&format!("{weapons}wheel = {{ hold = \"KEY_TAB\" }}\n")).unwrap();
+    assert!(!config.default.functions[0].is_shown() && config.default.show);
+    let group = format!(
+        "{weapons}[[default.function.function]]\ntitle = \"A\"\npress = {{ scroll = 1 }}\n"
+    );
+    let problem = Config::parse(&group).unwrap_err().to_string();
+    assert!(problem.contains("can only have a title, an icon and functions"), "{problem}");
 }
 
 #[test]

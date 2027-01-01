@@ -165,7 +165,7 @@ Unless it is switched off in the configuration, the system SHALL take the dial o
 - **THEN** the dial switches off
 
 ### Requirement: Hidden dial
-A hidden dial SHALL behave like a closed one, except that it keeps an open function and shows it again when it opens. If a second finger joins the touch that brought it back, it SHALL hide again and still keep that function.
+A hidden dial SHALL behave like a closed one, except that it keeps an open function and shows it again when it opens. The centre SHALL lead back from a function with `show = false` at once, because showing it again would change nothing on the screen. If a second finger joins the touch that brought it back, it SHALL hide again and still keep that function.
 
 #### Scenario: Menu
 - **WHEN** a function is selected in the menu and the dial hides
@@ -178,6 +178,10 @@ A hidden dial SHALL behave like a closed one, except that it keeps an open funct
 #### Scenario: Centre of a hidden function
 - **WHEN** the dial hides while a function is open, and the centre is pressed
 - **THEN** the dial shows that function, and nothing else happens
+
+#### Scenario: Centre of a hidden function without the picture
+- **WHEN** the dial hides while a function with `show = false` is open, and the centre is pressed
+- **THEN** the dial shows the menu
 
 ### Requirement: Groups
 A press on a selected group SHALL show a menu of the group's functions with nothing selected. That menu SHALL work like the main one, even if it has only one function. An open function of a group SHALL go back to the group. Closing the dial, switching it off and another profile SHALL forget the group, and so SHALL hiding, unless a function of the group is open.

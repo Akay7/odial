@@ -1229,6 +1229,16 @@ fn whether_the_cursor_comes_back_is_written_and_removed() {
 }
 
 #[test]
+fn whether_a_function_shows_the_dial_is_read_and_written() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    assert_eq!(document.functions(GAME)[0].show, None);
+    let text = change(&mut document, 0, |function| function.show = Some(false));
+    assert!(text.contains("show = false"), "{text}");
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.functions[0].is_shown());
+    assert_eq!(change(&mut document, 0, |function| function.show = None), WEAPONS);
+}
+
+#[test]
 fn a_new_wheel_only_has_what_was_chosen() {
     for (wheel, expected) in [
         (wheel("KEY_TAB", None, None), "wheel = { hold = \"KEY_TAB\" }\n"),

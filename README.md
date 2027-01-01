@@ -141,7 +141,7 @@ On the tab **Dial on the screen** you choose after how many seconds an unused di
 | Light | Light colours and a soft shadow |
 | Minimal | Only a thin ring, the icons and the name on a small dark label |
 
-The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab, or for a single app in its menu, for example for a game that shows itself what you choose. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu.
+The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab, or for a single app in its menu, for example for a game that shows itself what you choose. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu. If the dial is only in the way for one function, switch off **Show the dial on the screen while this is used** on the page of that function. If the app has a menu, you still see that.
 
 Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
 
@@ -211,7 +211,7 @@ To set it up, start the app or game, hold the centre of the dial for a second an
 - **Distance:** how far the cursor or the mouse goes. If nothing is picked, try a larger one.
 - **Bring the cursor back afterwards:** only with **Mouse**. The cursor then returns to where it was. Leave it off in games that hide the cursor, because it would turn the view.
 
-You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The centre works as always. If the dial on the screen covers the menu or is below the cursor, where it takes the clicks, drag it to another place, or switch off **Show the dial on the screen for this app**.
+You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The centre works as always. If the dial on the screen covers the menu or is below the cursor, where it takes the clicks, drag it to another place, or switch off **Show the dial on the screen while this is used**.
 
 In the file, it looks like this:
 
