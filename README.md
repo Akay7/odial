@@ -211,7 +211,7 @@ To set it up, start the app or game, hold the centre of the dial for a second an
 - **Distance:** how far the cursor or the mouse goes. If nothing is picked, try a larger one.
 - **Bring the cursor back afterwards:** only with **Mouse**. The cursor then returns to where it was. Leave it off in games that hide the cursor, because it would turn the view.
 
-You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The dial leaves the screen while you use it, and the centre works as always.
+You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The centre works as always. If the dial on the screen covers the menu or is below the cursor, where it takes the clicks, drag it to another place, or switch off **Show the dial on the screen for this app**.
 
 In the file, it looks like this:
 

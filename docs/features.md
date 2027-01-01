@@ -56,6 +56,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 55 | Staying behind (`keep-chosen-window`) | On Windows, a settings window that has just opened does not come back in front of another window that the user has chosen meanwhile | done |
 | 56 | Media keys with a key held (`media-keys-while-held`) | On KDE Plasma, functions for the volume, the brightness and the media player also work with Ctrl and Alt, and not only with Shift | done |
 | 57 | Radial menus (`radial-menu`) | On KDE Plasma, the ring can be for a radial menu of an app or game, such as a weapon wheel: a touch holds its button, and the finger points with the cursor, the mouse or a stick of a virtual gamepad. The settings window sets it up | done |
+| 58 | Dial with radial menus (`show-dial-with-radial-menu`) | While the ring points in a radial menu, the dial is on the screen like with every other function, unless it is switched off for the app or for all | done |
 
 ## Windows 11 on the ProArt PX13
 

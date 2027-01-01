@@ -520,11 +520,11 @@ def media_keys_work_while_a_key_is_held():
     until("the old file is used", lambda: reads() == before + 3)
 
 
-def use_wheel(wheel):
+def use_wheel(wheel, settings=""):
     """In the program, and as its only function."""
     before = reads()
     first.configure(SETTINGS + functions("default", "F13")
-                    + f'[[app]]\nmatch = ["kdialog"]\n[[app.function]]\ntitle = "Weapons"\nwheel = {wheel}\n')
+                    + f'[[app]]\nmatch = ["kdialog"]\n{settings}[[app.function]]\ntitle = "Weapons"\nwheel = {wheel}\n')
     first.reload()
     until("odial has read it", lambda: reads() == before + 1)
     first.activate("org.kde.kdialog")
@@ -567,13 +567,23 @@ def the_cursor_points_in_the_wheel_around_the_middle_of_the_window():
     expect_cursor("the cursor", (640, 400), 0, 120)
     first.fill_screen("org.kde.kdialog", False)
     keys.read(0.2)
-    expect("the dial is on the screen", False, is_shown())
+    expect("the dial is on the screen", True, is_shown())
     # A short touch points nowhere.
     mouse.move(0.1, 0.1)
     before = first.cursor()
     pad.stroke([ring(90)] * 3, seconds=0.05)
     expect("the button of the wheel", [(1, F14, 1), (1, F14, 0)], keys.read())
     expect("the cursor", before, first.cursor())
+
+
+def the_dial_can_be_off_the_screen_with_a_wheel():
+    use_wheel('{ hold = "KEY_F14", aim = "cursor", reach = 120 }', "show = false\n")
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+    keys.listen(F14)
+    turn_wheel(90)
+    expect_cursor("the cursor", first.middle("org.kde.kdialog"), 90, 120)
+    expect("the button of the wheel", [F14], keys.pressed())
+    expect("the dial is on the screen", False, is_shown())
 
 
 def the_mouse_points_in_the_wheel_without_drifting():
@@ -777,6 +787,7 @@ TESTS = [
     a_held_key_uses_its_function_at_once,
     media_keys_work_while_a_key_is_held,
     the_cursor_points_in_the_wheel_around_the_middle_of_the_window,
+    the_dial_can_be_off_the_screen_with_a_wheel,
     the_mouse_points_in_the_wheel_without_drifting,
     a_gamepad_button_and_a_stick_open_and_point_in_the_wheel,
     another_configuration_closes_an_open_wheel,

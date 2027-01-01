@@ -481,8 +481,9 @@ impl Dial {
         let Some(wheel) = active.and_then(|function| function.wheel) else {
             return Contact::Ring { last: point, collected: 0.0, used_key: false };
         };
-        // It would cover the wheel of the game.
-        self.hide(effects);
+        if !std::mem::replace(&mut self.shown, true) {
+            effects.push(self.view());
+        }
         effects.push(Effect::Wheel(Grip::Open(wheel)));
         Contact::Wheel { since: now, angle: self.angle(point), points: false }
     }
@@ -544,10 +545,12 @@ impl Dial {
             if lifted {
                 self.press(effects);
             }
-        } else if let Contact::Wheel { .. } = self.contact {
+        } else {
+            // Only matters for a wheel here.
             self.abandon_touch(effects);
-        } else if !lifted {
-            self.take_back(effects);
+            if !lifted {
+                self.take_back(effects);
+            }
         }
         self.contact = Contact::None;
         self.release_pointer(effects);

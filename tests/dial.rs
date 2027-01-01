@@ -1999,7 +1999,14 @@ fn rig_with_wheel_from_menu() -> Rig {
 #[test]
 fn a_touch_holds_the_wheel_open_and_points_until_the_lift() {
     let mut rig = Rig::on(WEAPONS);
-    assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), Effect::Wheel(opened(Key::KEY_TAB))]);
+    assert_eq!(
+        rig.down(at(0.0)),
+        [
+            Effect::HoldPointer(true),
+            Effect::Feedback(Feedback::View { group: None, selected: None, active: Some(0) }),
+            Effect::Wheel(opened(Key::KEY_TAB))
+        ]
+    );
     assert_eq!(rig.slide(at(45.0)), [], "too early to point");
     assert!(points_at(&rig.wait(0.15), 45.0), "where the finger is by now");
     assert!(points_at(&rig.slide(at(90.0)), 90.0));
@@ -2055,7 +2062,9 @@ fn a_finger_that_comes_from_the_centre_opens_the_wheel() {
 #[test]
 fn another_finger_closes_the_wheel() {
     let mut rig = rig_with_open_wheel();
-    assert_eq!(rig.touch(Touch::Cancel), [Effect::Wheel(Grip::Close), Effect::HoldPointer(false)]);
+    let closed = Effect::Feedback(Feedback::Closed);
+    let expected = [Effect::Wheel(Grip::Close), closed, Effect::HoldPointer(false)];
+    assert_eq!(rig.touch(Touch::Cancel), expected);
     assert_eq!(rig.slide(at(180.0)), []);
     assert_eq!(grips(&rig.down(at(0.0))), [opened(Key::KEY_TAB)]);
 }
@@ -2093,29 +2102,50 @@ fn a_wheel_that_ends_early_does_not_point() {
 }
 
 #[test]
-fn a_wheel_takes_the_dial_from_the_screen() {
-    // The swipe has brought it there.
+fn a_wheel_has_the_dial_on_the_screen_like_other_functions() {
+    let view = Effect::Feedback(Feedback::View { group: None, selected: None, active: Some(0) });
+    let pictures = |effects: &[Effect]| {
+        let is_picture = |effect: &&Effect| matches!(effect, Effect::Feedback(_));
+        effects.iter().filter(is_picture).cloned().collect::<Vec<_>>()
+    };
+    // The swipe has brought it there, and it stays.
     let mut rig = Rig::off(WEAPONS);
-    rig.flick();
+    assert!(pictures(&rig.flick()).contains(&view));
     let effects = rig.down(at(90.0));
-    assert!(closes(&effects) && grips(&effects) == [opened(Key::KEY_TAB)]);
-    assert!(!rig.wait(0.15).iter().any(|effect| matches!(effect, Effect::Feedback(_))));
-    assert!(!rig.up().iter().any(|effect| matches!(effect, Effect::Feedback(_))));
+    assert!(pictures(&effects).is_empty() && grips(&effects) == [opened(Key::KEY_TAB)]);
+    assert!(pictures(&rig.wait(0.15)).is_empty());
+    assert!(pictures(&rig.up()).is_empty());
+    // It has left after a while, and comes back.
+    assert_eq!(pictures(&rig.wait(5.0)), [Effect::Feedback(Feedback::Closed)]);
+    let effects = rig.down(at(90.0));
+    assert_eq!(pictures(&effects), [view]);
+    assert_eq!(grips(&effects), [opened(Key::KEY_TAB)]);
+}
+
+#[test]
+fn another_finger_takes_the_dial_back_that_a_wheel_has_brought() {
+    let mut rig = Rig::on(WEAPONS);
+    assert!(!closes(&rig.down(at(0.0))));
+    let effects = rig.touch(Touch::Cancel);
+    assert!(closes(&effects) && grips(&effects) == [Grip::Close]);
+    // One that was there before stays.
+    rig.down(at(0.0));
+    rig.up();
+    rig.down(at(0.0));
+    assert!(!closes(&rig.touch(Touch::Cancel)));
 }
 
 #[test]
 fn a_wheel_in_a_menu_is_opened_like_other_functions() {
     let mut rig = rig_with_wheel_from_menu();
     let effects = rig.down(at(180.0));
-    assert!(closes(&effects) && grips(&effects) == [opened(Key::KEY_LEFTALT)]);
+    assert!(!closes(&effects) && grips(&effects) == [opened(Key::KEY_LEFTALT)]);
     rig.up();
-    // It stays open for the next touch, as if it had hidden.
+    // It stays open for the next touch.
     assert_eq!(grips(&rig.down(at(180.0))), [opened(Key::KEY_LEFTALT)]);
     rig.up();
-    let view =
-        |selected, active| Effect::Feedback(Feedback::View { group: None, selected, active });
-    assert!(rig.press().contains(&view(Some(0), Some(0))));
-    assert!(rig.press().contains(&view(None, None)));
+    let menu = Feedback::View { group: None, selected: None, active: None };
+    assert!(rig.press().contains(&Effect::Feedback(menu)));
     assert_eq!(grips(&rig.down(at(300.0))), [], "the menu turns no wheel");
 }
 
@@ -2136,7 +2166,7 @@ fn a_wheel_comes_before_functions_for_held_keys() {
 }
 
 #[test]
-fn a_wheel_also_takes_a_function_for_a_key_from_the_screen() {
+fn a_wheel_takes_the_place_of_a_function_for_a_key() {
     let mut rig = Rig::on(GAME);
     rig.dial.hold_key(Some(Modifier::Alt));
     rig.down(at(0.0));
@@ -2144,7 +2174,9 @@ fn a_wheel_also_takes_a_function_for_a_key_from_the_screen() {
     rig.up();
     let mut effects = rig.dial.set_profile(profile(WEAPONS));
     effects.extend(rig.down(at(0.0)));
-    assert!(closes(&effects));
+    let view = Feedback::View { group: None, selected: None, active: Some(0) };
+    let mut pictures = effects.iter().filter(|effect| matches!(effect, Effect::Feedback(_)));
+    assert_eq!(pictures.next_back(), Some(&Effect::Feedback(view)));
     assert_eq!(grips(&effects), [opened(Key::KEY_TAB)]);
 }
 
