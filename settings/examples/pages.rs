@@ -18,12 +18,12 @@ use iced_test::core::theme::Base;
 use iced_test::futures::futures::executor::block_on;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
-use odial::config::Modifier;
+use odial::config::{Aim, Modifier};
 use odial::scheme::{Contrast, Scheme, Windows};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
-use odial_settings::document::Menu;
-use odial_settings::window::{ActionKind, Message, Slot, Start, Window};
+use odial_settings::document::{Menu, Use};
+use odial_settings::window::{ActionKind, Message, Recorded, Slot, Start, Window};
 
 /// As the window opens.
 const SIZE: Size = Size::new(860.0, 620.0);
@@ -144,13 +144,16 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
         ("menu-changed", vec![app(), Message::Move(0, 1), Message::PickPreset(3)]),
         ("group", vec![app(), Message::Choose(Menu::App(0).group(2))]),
         ("functions", vec![app(), Message::AddFunction]),
-        ("shortcut", vec![app(), Message::Change(1), Message::Record(Slot::Left)]),
+        (
+            "shortcut",
+            vec![app(), Message::Change(1), Message::Record(Recorded::Shortcut(Slot::Left))],
+        ),
         (
             "shortcut-keys",
             vec![
                 app(),
                 Message::Change(1),
-                Message::Record(Slot::Left),
+                Message::Record(Recorded::Shortcut(Slot::Left)),
                 Message::KeyPressed(key(Code::ControlLeft)),
                 Message::KeyPressed(key(Code::KeyZ)),
             ],
@@ -161,10 +164,16 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
                 app(),
                 Message::AddFunction,
                 Message::OwnFunction,
-                Message::ForPressing(true),
+                Message::Use(Use::Pressing),
                 Message::ActionKind(Slot::Press, ActionKind::Command),
             ],
         ),
+        ("wheel", wheel(vec![])),
+        ("wheel-keys", wheel(vec![Message::Record(Recorded::Wheel)])),
+        ("wheel-missing", wheel(vec![Message::Done])),
+        ("wheel-mouse", wheel(vec![Message::Hold("BTN_MIDDLE".into()), Message::Aim(Aim::Mouse)])),
+        ("wheel-gamepad", wheel(vec![Message::Hold("BTN_THUMBR".into())])),
+        ("wheel-menu", wheel(vec![Message::Hold("BTN_TL".into()), Message::Done])),
         // Krita has no key yet.
         ("menu-tip", vec![Message::Choose(Menu::App(1))]),
         ("key-none", vec![app(), Message::Change(0)]),
@@ -199,6 +208,12 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
         ("warning", vec![app(), Message::InTheWay(Some(IN_THE_WAY.into()))]),
         ("warning-dial", vec![Message::InTheWay(Some(IN_THE_WAY.into())), Message::OpenScreen]),
     ]
+}
+
+/// The page for a new function that is a radial menu, and what happens on it.
+fn wheel(then: Vec<Message>) -> Vec<Message> {
+    let start = [Message::Choose(Menu::App(0)), Message::AddFunction, Message::OwnWheel];
+    start.into_iter().chain(then).collect()
 }
 
 /// Without a mouse and without the focus.

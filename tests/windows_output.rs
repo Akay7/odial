@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use odial::config::{Action, Config, Key, Modifier};
+use odial::dial::Grip;
 use odial::windows::keys::{self, code, from_code, shortcut};
 use odial::windows::output::{MARK, Output};
 use windows::Win32::System::LibraryLoader::{
@@ -577,5 +578,25 @@ fn a_key_without_a_match_is_named_once() {
     assert!(!log.contains("KEY_A "), "{log}");
     let log = offer(r#""KEY_FN", "BTN_TASK""#);
     assert!(log.contains("BTN_TASK") && !log.contains("KEY_FN"), "{log}");
+    assert!(seen.borrow().is_empty());
+}
+
+#[test]
+fn a_function_with_a_wheel_is_named_once_and_does_nothing() {
+    let (mut output, seen, _) = output(0);
+    let config = |title: &str| {
+        let wheel = "wheel = { hold = \"KEY_TAB\" }";
+        Config::parse(&format!("[[default.function]]\ntitle = \"{title}\"\n{wheel}\n")).unwrap()
+    };
+    let weapons = config("Weapons");
+    let log = logged(|| output.offer(&weapons).unwrap());
+    assert!(log.contains("`Weapons` does nothing"), "{log}");
+    let log = logged(|| output.offer(&weapons).unwrap());
+    assert!(!log.contains("Weapons"), "{log}");
+    assert!(logged(|| output.offer(&config("Items")).unwrap()).contains("Items"));
+    let wheel = weapons.default.functions[0].wheel.unwrap();
+    for grip in [Grip::Open(wheel), Grip::Point(90.0), Grip::Close] {
+        output.grip(grip).unwrap();
+    }
     assert!(seen.borrow().is_empty());
 }

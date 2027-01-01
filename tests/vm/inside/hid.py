@@ -79,7 +79,7 @@ class Touchpad(Device):
 class Keyboard(Device):
     """With the simple reports that every BIOS knows."""
 
-    ENTER, ESCAPE = 0x28, 0x29
+    ENTER, ESCAPE, F12 = 0x28, 0x29, 0x45
     # For `hold`: a bit of the first byte, not a key like the others.
     LEFT_CTRL, LEFT_SHIFT, LEFT_ALT = 0x01, 0x02, 0x04
 

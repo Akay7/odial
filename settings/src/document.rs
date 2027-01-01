@@ -3,7 +3,7 @@
 use std::mem;
 
 use odial::config::{
-    self, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Modifier, Size, Style, Window, fits,
+    self, Aim, Config, DEFAULT_CONFIG, Display, HIDE_AFTER, Modifier, Size, Style, Window, fits,
 };
 use odial::preview::Draft;
 use toml_edit::{
@@ -64,14 +64,48 @@ pub struct Function {
     pub unit: Option<String>,
     /// `None` also for one that only a later version knows. That stays in the file.
     pub modifier: Option<Modifier>,
+    /// Instead of actions.
+    pub wheel: Option<Wheel>,
     /// Its own functions, if it is a group.
     pub functions: Option<Vec<Function>>,
+}
+
+/// The radial menu of an app or game.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wheel {
+    /// The button that opens it, such as `KEY_TAB`.
+    pub hold: String,
+    /// What points in it. `None` for the usual one, or for one that only a later version knows.
+    pub aim: Option<Aim>,
+    pub reach: Option<f64>,
+    /// Whether the mouse goes back afterwards.
+    pub back: Option<bool>,
+}
+
+/// What a function does things for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Turning,
+    Pressing,
+    Wheel,
 }
 
 impl Function {
     /// Whether it does something when the ring is turned.
     pub fn turns(&self) -> bool {
         self.clockwise.is_some() || self.counterclockwise.is_some()
+    }
+
+    /// `None` if it does nothing that this version knows. One that is for turning can also have
+    /// an action for pressing.
+    pub fn used_for(&self) -> Option<Use> {
+        [
+            (Use::Wheel, self.wheel.is_some()),
+            (Use::Turning, self.turns()),
+            (Use::Pressing, self.press.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(what, is_it)| is_it.then_some(what))
     }
 }
 
@@ -829,10 +863,21 @@ fn read_function(table: &dyn TableLike) -> Function {
         modifier: Modifier::ALL
             .into_iter()
             .find(|key| table.get("modifier").and_then(Item::as_str) == Some(key.name())),
+        wheel: table.get("wheel").and_then(Item::as_table_like).and_then(read_wheel),
         functions: table
             .get("function")
             .map(|functions| tables(functions).into_iter().map(read_function).collect()),
     }
+}
+
+fn read_wheel(table: &dyn TableLike) -> Option<Wheel> {
+    let aim = table.get("aim").and_then(Item::as_str);
+    Some(Wheel {
+        hold: table.get("hold")?.as_str()?.to_owned(),
+        aim: Aim::ALL.into_iter().find(|known| aim == Some(known.name())),
+        reach: table.get("reach").and_then(number),
+        back: table.get("back").and_then(Item::as_bool),
+    })
 }
 
 fn new_table(function: &Function) -> Table {
@@ -871,15 +916,48 @@ fn action_value(action: &Action) -> Value {
     Value::InlineTable(InlineTable::from_iter([action_setting(action)]))
 }
 
+/// 45, not 45.0, as people write it.
+fn number_value(number: f64) -> Value {
+    if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
+}
+
+/// Keeps what is not known of the wheel, and what has not changed. Only a way to point that is not
+/// known goes with any change, because the user then saw the usual one.
+fn write_wheel(table: &mut dyn TableLike, old: Option<&Wheel>, new: &Wheel) {
+    if old == Some(new) {
+        return;
+    }
+    if old.is_none() || table.get("wheel").is_none_or(|wheel| !wheel.is_table_like()) {
+        table.remove("wheel");
+        table.insert("wheel", Item::Value(InlineTable::new().into()));
+    }
+    let wheel = table.get_mut("wheel").and_then(Item::as_table_like_mut).expect("it is one now");
+    let old = |is_same: fn(&Wheel, &Wheel) -> bool| old.is_some_and(|old| is_same(old, new));
+    for (key, is_same, value) in [
+        ("hold", old(|old, new| old.hold == new.hold), Some(new.hold.as_str().into())),
+        (
+            "aim",
+            new.aim.is_some() && old(|old, new| old.aim == new.aim),
+            new.aim.map(|aim| aim.name().into()),
+        ),
+        ("reach", old(|old, new| old.reach == new.reach), new.reach.map(number_value)),
+        ("back", old(|old, new| old.back == new.back), new.back.map(Value::from)),
+    ] {
+        match value {
+            _ if is_same => {}
+            Some(value) => set_value(wheel, key, value),
+            None => {
+                wheel.remove(key);
+            }
+        }
+    }
+}
+
 /// Except for the functions of a group, which are changed one by one.
 fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     fn text(text: &Option<String>) -> Option<Value> {
         text.as_deref().map(Value::from)
     }
-    // 45, not 45.0, as people write it.
-    let number = |number: f64| {
-        if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
-    };
     // An action of the same kind keeps what is not known of it.
     let actions = [
         ("clockwise", &old.clockwise, &new.clockwise),
@@ -903,6 +981,23 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
             }
         }
     }
+    match &new.wheel {
+        Some(wheel) => {
+            write_wheel(table, old.wheel.as_ref(), wheel);
+            if old.wheel.is_none() {
+                // odial refuses these beside a wheel, also those that are not known here.
+                let others = ["clockwise", "counterclockwise", "press", "threshold", "value"];
+                for key in others.into_iter().chain(["unit", "modifier"]) {
+                    table.remove(key);
+                }
+            }
+        }
+        // One that is not known here goes as well, once the function does something else.
+        None if old.used_for() != new.used_for() && new.used_for().is_some() => {
+            table.remove("wheel");
+        }
+        None => {}
+    }
     let mut set = |key: &str, is_changed: bool, value: Option<Value>| {
         if !is_changed {
             return;
@@ -916,7 +1011,7 @@ fn write_changes(table: &mut dyn TableLike, old: &Function, new: &Function) {
     };
     set("title", old.title != new.title, Some(new.title.as_str().into()));
     set("icon", old.icon != new.icon, text(&new.icon));
-    set("threshold", old.threshold != new.threshold, new.threshold.map(number));
+    set("threshold", old.threshold != new.threshold, new.threshold.map(number_value));
     // One that is not known here, of the kind that the function had before.
     set("press", !old.turns() && new.turns() && new.press.is_none(), None);
     let is_for_pressing = old.press.is_none() && new.press.is_some() && !new.turns();

@@ -1,74 +1,92 @@
 //! Performs actions: keys and scrolling with a virtual device of the kernel, commands with `sh`.
+//! Radial menus have two more devices.
 
 use std::collections::HashSet;
-use std::ffi::c_char;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
-use std::os::fd::AsRawFd;
+use std::fs::File;
+use std::io;
+use std::path::Path;
 use std::process::{self, Stdio};
-use std::sync::Arc;
 use std::time::Duration;
-use std::{ptr, slice};
 
 use evdev::{BusType, EventType, InputEvent, RelativeAxisCode};
-use nix::libc::{UINPUT_MAX_NAME_SIZE, input_event, input_id, uinput_setup};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::process::Command;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::warn;
+use zbus::Connection;
 
 use super::desktop::Desktop;
+use super::kde;
 use super::modifiers::Modifiers;
 use super::shortcuts::Shortcuts;
-use crate::config::{Action, Config, Key};
+pub use super::uinput::UINPUT;
+use super::uinput::{Description, VirtualDevice, emit};
+use super::wheel::{CURSOR_AXES, Device, GAMEPAD_AXES, Grips, gamepad_buttons};
+use crate::config::{Action, Config, Key, Need};
+use crate::dial::Grip;
 use crate::output::{keys_used, run_command};
 
 /// What the kernel calls one wheel step in its high-resolution axis.
 const FINE_STEPS: i32 = 120;
 
-pub const UINPUT: &str = "/dev/uinput";
-const DEVICE_NAME: &[u8] = b"odial DialPad";
-
-mod ioctl {
-    // UI_* from linux/uinput.h
-    use nix::libc::uinput_setup;
-
-    nix::ioctl_none!(dev_create, b'U', 1);
-    nix::ioctl_none!(dev_destroy, b'U', 2);
-    nix::ioctl_write_ptr!(dev_setup, b'U', 3, uinput_setup);
-    nix::ioctl_write_int!(set_evbit, b'U', 100);
-    nix::ioctl_write_int!(set_keybit, b'U', 101);
-    nix::ioctl_write_int!(set_relbit, b'U', 102);
+/// Opens `/dev/uinput` for every device that odial may need, because it may not do so later.
+pub fn open() -> io::Result<Uinput> {
+    Uinput::open(Path::new(UINPUT))
 }
 
-/// Opens `/dev/uinput`, for `Output`.
-pub fn open() -> io::Result<File> {
-    OpenOptions::new().read(true).write(true).open(UINPUT)
+/// For the devices of `Output`. None of them exists yet.
+pub struct Uinput {
+    keys: VirtualDevice,
+    cursor: VirtualDevice,
+    gamepad: VirtualDevice,
 }
 
-/// The virtual device. `evdev` could make one too, but only by opening `/dev/uinput` for each,
-/// which odial may not do any more when the configuration changes.
+impl Uinput {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let open = || VirtualDevice::open(path);
+        Ok(Self { keys: open()?, cursor: open()?, gamepad: open()? })
+    }
+}
+
+/// The virtual devices, and what is done with them.
 pub struct Output {
-    /// Shared with `shortcuts`, for the keys that mean nothing to the desktop.
-    uinput: Arc<File>,
-    /// Of the device, if there is one. The kernel does not let them change.
+    devices: Uinput,
+    /// Of the device for them, if there is one. The kernel does not let them change.
     keys: Option<HashSet<Key>>,
     /// Media keys while the user holds a key, if there is a desktop that odial knows.
     shortcuts: Option<Shortcuts>,
+    grips: Grips,
+    /// To the desktop, if odial knows it.
+    connection: Option<Connection>,
+    /// Keeps the mouse from being accelerated.
+    steadying: Option<JoinHandle<()>>,
 }
 
 impl Output {
-    /// Does not create the device yet.
-    pub fn new(uinput: File) -> Self {
-        Self { uinput: Arc::new(uinput), keys: None, shortcuts: None }
+    /// Does not create a device yet.
+    pub fn new(devices: Uinput) -> Self {
+        let [keys, cursor, gamepad] =
+            [&devices.keys, &devices.cursor, &devices.gamepad].map(VirtualDevice::file);
+        let grips = Grips::new(move |device, events| {
+            let file = match device {
+                Device::Keys => &keys,
+                Device::Cursor => &cursor,
+                Device::Gamepad => &gamepad,
+            };
+            emit(file, events)
+        });
+        Self { devices, keys: None, shortcuts: None, grips, connection: None, steadying: None }
     }
 
-    /// Lets the desktop carry out media keys while one of `keys` is held. Must be called within a
-    /// Tokio runtime.
+    /// Lets the desktop carry out media keys while one of `keys` is held, and tell where the active
+    /// window is. Must be called within a Tokio runtime.
     pub fn follow(&mut self, keys: &Modifiers, desktop: &Desktop) {
+        self.grips.follow(desktop.places.clone());
+        self.connection = desktop.connection().cloned();
         self.shortcuts = desktop.connection().map(|connection| {
-            let uinput = self.uinput.clone();
+            let uinput = self.devices.keys.file();
             Shortcuts::new(connection, keys.key(), move |key| {
                 if let Err(error) = press(&uinput, &[key]) {
                     warn!("cannot press {}: {error}", key.name());
@@ -77,55 +95,68 @@ impl Output {
         });
     }
 
-    /// Makes sure that the device can send everything `config` uses. Another device takes its
-    /// place only if a key is missing, because the desktop needs a moment to notice it.
+    /// Makes sure that the devices can send everything `config` uses. Another device for keys takes
+    /// the place of the one before only if a key is missing, because the desktop needs a moment to
+    /// notice it. Must be called within a Tokio runtime.
     pub fn offer(&mut self, config: &Config) -> io::Result<()> {
-        if self.keys.as_ref().is_some_and(|keys| can_send(keys, config)) {
-            return Ok(());
+        let has_keys = self.keys.as_ref().is_some_and(|keys| can_send(keys, config));
+        let Uinput { cursor, gamepad, .. } = &self.devices;
+        let is_going = |device: &VirtualDevice, need| device.exists() && !config.needs(need);
+        if !has_keys || is_going(cursor, Need::Cursor) || is_going(gamepad, Need::Gamepad) {
+            // As long as the device is there that holds its button.
+            self.grips.close()?;
         }
-        if self.keys.take().is_some() {
-            // SAFETY: the file is open, and nothing is passed.
-            unsafe { ioctl::dev_destroy(self.uinput.as_raw_fd()) }?;
+        if !has_keys {
+            // The desktop would miss a movement back of a device that it has just got.
+            self.grips.forget(Device::Keys);
+            self.keys = None;
+            self.devices.keys.destroy()?;
+            let keys: HashSet<_> = keys_used(config).into_iter().collect();
+            self.devices.keys.create(&describe_keyboard(&keys))?;
+            self.keys = Some(keys);
         }
-        let keys = keys_used(config).into_iter().collect();
-        self.create(&keys)?;
-        self.keys = Some(keys);
+        offer_if(config.needs(Need::Cursor), &mut self.devices.cursor, describe_cursor)?;
+        if !config.needs(Need::Gamepad) {
+            self.grips.forget(Device::Gamepad);
+        }
+        offer_if(config.needs(Need::Gamepad), &mut self.devices.gamepad, describe_gamepad)?;
+        if let Some(steadying) = self.steadying.take() {
+            steadying.abort();
+        }
+        if config.needs(Need::Mouse) {
+            self.steady_mouse();
+        }
         Ok(())
     }
 
-    fn create(&self, keys: &HashSet<Key>) -> io::Result<()> {
-        // The button and X/Y are never sent. Without them udev takes the device for a mere
-        // keyboard, and the desktop then ignores its scrolling.
-        let keys = keys.iter().chain([&Key::BTN_LEFT]);
-        let axes = [
-            RelativeAxisCode::REL_X,
-            RelativeAxisCode::REL_Y,
-            RelativeAxisCode::REL_WHEEL,
-            RelativeAxisCode::REL_WHEEL_HI_RES,
-        ];
-        // Not USB: the desktop may switch the touchpad off while an external mouse is connected.
-        let id = input_id { bustype: BusType::BUS_VIRTUAL.0, vendor: 0, product: 0, version: 1 };
-        let mut setup = uinput_setup { id, name: [0; UINPUT_MAX_NAME_SIZE], ff_effects_max: 0 };
-        for (to, from) in setup.name.iter_mut().zip(DEVICE_NAME) {
-            *to = *from as c_char;
-        }
-        let file = self.uinput.as_raw_fd();
-        // SAFETY: the file is open, and the kernel only reads `setup`, which has the type that
-        // it expects. All others are passed as numbers.
-        unsafe {
-            for kind in [EventType::KEY, EventType::RELATIVE] {
-                ioctl::set_evbit(file, kind.0.into())?;
+    /// The user has left the screen. The mouse and a gamepad would be there for whoever comes.
+    pub fn withdraw(&mut self) -> io::Result<()> {
+        self.grips.forget(Device::Keys);
+        self.grips.forget(Device::Gamepad);
+        self.devices.gamepad.destroy()
+    }
+
+    /// Lets the desktop move the cursor exactly as far as this mouse says. Otherwise, it goes too
+    /// far if it is fast, and does not come back to where it was.
+    fn steady_mouse(&mut self) {
+        const DRIFT: &str = "so the mouse may miss the direction in a radial menu";
+        let Some(connection) = self.connection.clone() else {
+            return warn!("no KDE, {DRIFT}");
+        };
+        let event = match self.devices.keys.event() {
+            Ok(event) => event,
+            Err(error) => return warn!("cannot find the virtual mouse, {DRIFT}: {error}"),
+        };
+        self.steadying = Some(tokio::spawn(async move {
+            if let Err(error) = kde::switch_acceleration_off(&connection, &event).await {
+                warn!("cannot switch the acceleration off, {DRIFT}: {error}");
             }
-            for key in keys {
-                ioctl::set_keybit(file, key.code().into())?;
-            }
-            for axis in axes {
-                ioctl::set_relbit(file, axis.0.into())?;
-            }
-            ioctl::dev_setup(file, &setup)?;
-            ioctl::dev_create(file)?;
-        }
-        Ok(())
+        }));
+    }
+
+    /// Holds a button for a radial menu and points in it. Must be called within a Tokio runtime.
+    pub fn grip(&mut self, grip: Grip) -> io::Result<()> {
+        self.grips.perform(grip)
     }
 
     /// An error means that the virtual device is broken. Must be called within a Tokio runtime.
@@ -135,9 +166,9 @@ impl Output {
                 if self.shortcuts.as_ref().is_some_and(|shortcuts| shortcuts.take(keys)) {
                     return Ok(());
                 }
-                press(&self.uinput, keys)
+                press(&self.devices.keys.file(), keys)
             }
-            Action::Scroll(steps) => emit(&self.uinput, &scroll_frame(*steps)),
+            Action::Scroll(steps) => emit(&self.devices.keys.file(), &scroll_frame(*steps)),
             Action::Command(command) => {
                 run_command(command);
                 Ok(())
@@ -153,18 +184,67 @@ fn press(uinput: &File, keys: &[Key]) -> io::Result<()> {
     results.fold(Ok(()), io::Result::and)
 }
 
-/// Sends the events and marks them as belonging together.
-fn emit(mut uinput: &File, events: &[InputEvent]) -> io::Result<()> {
-    let end = InputEvent::new(EventType::SYNCHRONIZATION.0, 0, 0);
-    for event in events.iter().chain([&end]) {
-        let raw: &input_event = event.as_ref();
-        // SAFETY: the structure is plain numbers without gaps, and lives long enough.
-        let bytes = unsafe {
-            slice::from_raw_parts(ptr::from_ref(raw).cast::<u8>(), size_of::<input_event>())
-        };
-        uinput.write_all(bytes)?;
+/// Creates or removes the device, if that is not done yet.
+fn offer_if(
+    needed: bool,
+    device: &mut VirtualDevice,
+    description: impl Fn() -> Description<'static>,
+) -> io::Result<()> {
+    match needed {
+        true if !device.exists() => device.create(&description()),
+        true => Ok(()),
+        false => device.destroy(),
     }
-    Ok(())
+}
+
+/// The device for keys, scrolling and movements.
+fn describe_keyboard(keys: &HashSet<Key>) -> Description<'static> {
+    Description {
+        name: "odial DialPad",
+        // Not USB: the desktop may switch the touchpad off while an external mouse is connected.
+        bus: BusType::BUS_VIRTUAL,
+        vendor: 0,
+        product: 0,
+        version: 1,
+        // Without the button and X/Y, udev takes the device for a mere keyboard, and the desktop
+        // then ignores its scrolling.
+        keys: keys.iter().copied().chain([Key::BTN_LEFT]).collect(),
+        relative: &[
+            RelativeAxisCode::REL_X,
+            RelativeAxisCode::REL_Y,
+            RelativeAxisCode::REL_WHEEL,
+            RelativeAxisCode::REL_WHEEL_HI_RES,
+        ],
+        absolute: &[],
+    }
+}
+
+/// A mouse that says where it is, like those of virtual machines. It needs the button to be one.
+fn describe_cursor() -> Description<'static> {
+    Description {
+        name: "odial cursor",
+        bus: BusType::BUS_VIRTUAL,
+        vendor: 0,
+        product: 0,
+        version: 1,
+        keys: vec![Key::BTN_LEFT],
+        relative: &[],
+        absolute: &CURSOR_AXES,
+    }
+}
+
+/// With the numbers of an Xbox 360 controller, because every game knows the places of its buttons.
+fn describe_gamepad() -> Description<'static> {
+    Description {
+        name: "odial gamepad",
+        bus: BusType::BUS_USB,
+        vendor: 0x045e,
+        product: 0x028e,
+        version: 0x0114,
+        keys: gamepad_buttons(),
+        relative: &[],
+        absolute: &GAMEPAD_AXES,
+    }
 }
 
 /// Presses the keys in order, then releases them in reverse.

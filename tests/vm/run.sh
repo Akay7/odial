@@ -25,7 +25,7 @@ done
 # run never sees half of it.
 description=$(cd "$here" && find Containerfile system -type f -exec sha256sum {} + | sort | sha256sum | cut -c 1-16)
 system=$cache/$description
-limit=${ODIAL_VM_TIMEOUT:-300}
+limit=${ODIAL_VM_TIMEOUT:-420}
 mkdir -p "$cache" "$results"
 run=$(mktemp -d)
 new=

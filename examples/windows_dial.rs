@@ -268,6 +268,10 @@ mod on_windows {
             self.output.offer(&self.config)
         }
 
+        fn leave(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
         fn perform(&mut self, effect: Effect) -> io::Result<()> {
             println!("{effect:?}");
             match (effect, &self.light) {

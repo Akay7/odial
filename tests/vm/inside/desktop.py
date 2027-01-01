@@ -1,5 +1,6 @@
 """The installed odial and the desktop around it."""
 
+import fcntl
 import json
 import os
 import select
@@ -125,6 +126,14 @@ class Session:
                 screen: [workspace.activeScreen.geometry.width, workspace.activeScreen.geometry.height],
             }))""")
 
+    def cursor(self):
+        return tuple(self._ask_kwin("[workspace.cursorPos.x, workspace.cursorPos.y]"))
+
+    def middle(self, name):
+        """Of the window without its title bar."""
+        return tuple(self._ask_kwin(f"""[{self._window(name)}.clientGeometry].map(
+            place => [place.x + place.width / 2, place.y + place.height / 2])[0]"""))
+
     def activate(self, name):
         self._ask_kwin(f"(workspace.activeWindow = {self._window(name)}) && []")
 
@@ -186,41 +195,69 @@ class Session:
         return found
 
 
-class Keys:
-    """What arrives from odial's virtual device."""
+class Events:
+    """What arrives from one of odial's virtual devices."""
 
-    def __init__(self):
-        self.file = None
+    KEY, RELATIVE, ABSOLUTE = 1, 2, 3
 
-    def _open(self, code):
+    def __init__(self, name):
+        self.name, self.file = name, None
+
+    def find(self, fits=lambda folder: True):
+        """Its file, if there is such a device."""
         for name in Path("/sys/class/input").glob("event*/device/name"):
             # It can go away at any moment, because a reload may replace it.
             try:
-                groups = (name.parent / "capabilities/key").read_text().split()[::-1]
-                offers = code // 64 < len(groups) and int(groups[code // 64], 16) >> code % 64 & 1
-                if offers and name.read_text().strip() == "odial DialPad":
-                    return os.open(f"/dev/input/{name.parent.parent.name}", os.O_RDONLY | os.O_NONBLOCK)
+                if name.read_text().strip() == self.name and fits(name.parent):
+                    return f"/dev/input/{name.parent.parent.name}"
             except OSError:
                 pass
         return None
 
     def exist(self):
         """Without a device, nothing can be sent."""
-        names = Path("/sys/class/input").glob("event*/device/name")
-        return any(name.read_text().strip() == "odial DialPad" for name in names)
+        return self.find() is not None
+
+    def open(self, fits=lambda folder: True):
+        if self.file is not None:
+            os.close(self.file)
+            self.file = None
+
+        def opened():
+            # udev may not be done with a new one.
+            try:
+                path = self.find(fits)
+                return path and os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                return None
+        self.file = until(f"odial has the device {self.name}", opened)
+
+    def read(self, wait=1, kinds=(KEY, ABSOLUTE)):
+        """Kind, code and value of each event since `open` or the last call."""
+        events, end = [], time.monotonic() + wait
+        while select.select([self.file], [], [], max(0, end - time.monotonic()))[0]:
+            data = os.read(self.file, 24 * 64)
+            events += [event[2:] for event in struct.iter_unpack("<qqHHi", data) if event[2] in kinds]
+        return events
+
+    def is_down(self, code):
+        state = fcntl.ioctl(self.file, 2 << 30 | 96 << 16 | ord("E") << 8 | 0x18, bytes(96))  # EVIOCGKEY
+        return bool(state[code // 8] >> code % 8 & 1)
+
+
+class Keys(Events):
+    """Those of the device for keys, scrolling and movements."""
+
+    def __init__(self):
+        super().__init__("odial DialPad")
 
     def listen(self, code):
         """To the device that can send this key."""
-        if self.file is not None:
-            os.close(self.file)
-        self.file = until(f"odial has a device with the key {code}", lambda: self._open(code))
+        def offers(folder):
+            groups = (folder / "capabilities/key").read_text().split()[::-1]
+            return code // 64 < len(groups) and int(groups[code // 64], 16) >> code % 64 & 1
+        self.open(offers)
 
     def pressed(self, wait=1):
         """The codes of the keys pressed since `listen`, or since the last call."""
-        codes, end = [], time.monotonic() + wait
-        while select.select([self.file], [], [], max(0, end - time.monotonic()))[0]:
-            data = os.read(self.file, 24 * 64)
-            for _, _, kind, code, value in struct.iter_unpack("<qqHHi", data):
-                if kind == 1 and value == 1:
-                    codes.append(code)
-        return codes
+        return [code for kind, code, value in self.read(wait) if kind == self.KEY and value == 1]

@@ -5,14 +5,16 @@ The tests run in this order in one machine, and the dial stays on from one to th
 
 import math
 import sys
+import threading
 import time
 import traceback
 
-from desktop import HERE, Keys, Session, install, run, until
+from desktop import HERE, Events, Keys, Session, install, run, until
 from hid import Keyboard, Mouse, Touchpad
 from screen import pixel
 
-F13, F14, F15 = 183, 184, 185
+F12, F13, F14, F15 = 88, 183, 184, 185
+MIDDLE = 274
 VOLUMEDOWN, VOLUMEUP = 114, 115
 HIDE_AFTER = 3
 
@@ -39,6 +41,7 @@ pad = Touchpad()
 mouse = Mouse()
 keyboard = Keyboard()
 keys = Keys()
+gamepad = Events("odial gamepad")
 first = Session("first", 1)
 second = Session("second", 2)
 
@@ -48,10 +51,14 @@ def swipe():
     pad.stroke([(3900 - step * 70, 100 + step * 45) for step in range(12)])
 
 
+def ring(angle):
+    """A place on the ring, in degrees from the top."""
+    return 586 + 320 * math.sin(math.radians(angle)), 573 - 320 * math.cos(math.radians(angle))
+
+
 def turn():
     """A third of a circle clockwise, which is three steps of 30 degrees and a rest."""
-    pad.stroke([(586 + 320 * math.sin(math.radians(angle)), 573 - 320 * math.cos(math.radians(angle)))
-                for angle in range(0, 105, 3)])
+    pad.stroke([ring(angle) for angle in range(0, 105, 3)])
 
 
 def hold_centre():
@@ -313,7 +320,7 @@ def closing_asks_and_takes_the_keys_for_it():
     click_in_settings(40, 60)  # Apps
     click_in_settings(50, 112)  # All other apps
     click_in_settings(320, 250)  # Add function
-    click_in_settings(400, 170)  # the first one in the list
+    click_in_settings(400, 242)  # the first one after the radial menu
     for _ in range(2):
         first.close("odial-settings")
         time.sleep(1)
@@ -356,7 +363,7 @@ def the_settings_ask_to_add_the_program_used_last():
     keyboard.press(Keyboard.ENTER)  # Add, with the title of its window as the name
     time.sleep(0.5)
     click_in_settings(320, 243)  # Add function
-    click_in_settings(400, 170)  # the first one in the list
+    click_in_settings(400, 242)  # the first one after the radial menu
     click_in_settings(-42, -28)  # Save
     until("the file has the program", lambda: 'match = ["org.kde.kdialog"]' in first.config.read_text())
     name = next(line for line in first.config.read_text().splitlines() if line.startswith("name = "))
@@ -513,6 +520,187 @@ def media_keys_work_while_a_key_is_held():
     until("the old file is used", lambda: reads() == before + 3)
 
 
+def use_wheel(wheel):
+    """In the program, and as its only function."""
+    before = reads()
+    first.configure(SETTINGS + functions("default", "F13")
+                    + f'[[app]]\nmatch = ["kdialog"]\n[[app.function]]\ntitle = "Weapons"\nwheel = {wheel}\n')
+    first.reload()
+    until("odial has read it", lambda: reads() == before + 1)
+    first.activate("org.kde.kdialog")
+    time.sleep(0.5)  # KWin has to notice new devices.
+
+
+def turn_wheel(end):
+    """Twice around at different speeds, and on to the angle where the finger lifts."""
+    pad.stroke([ring(0)] * 10, seconds=0.2, lift=False)
+    pad.stroke([ring(angle) for angle in range(0, 360, 20)], seconds=0.2, lift=False)
+    pad.stroke([ring(angle) for angle in range(0, 360 + end, 5)], seconds=1, lift=False)
+    pad.stroke([ring(end)] * 10, seconds=0.2)
+
+
+def put_cursor(x, y):
+    """Also if the mouse was there before: the kernel leaves out a place that has not changed."""
+    mouse.move(0, 0)
+    mouse.move(x, y)
+
+
+def expect_cursor(what, middle, angle, reach):
+    time.sleep(0.2)
+    expected = middle[0] + reach * math.sin(math.radians(angle)), middle[1] - reach * math.cos(math.radians(angle))
+    actual = first.cursor()
+    assert math.dist(expected, actual) < 2, f"{what}: expected {expected}, got {actual}"
+
+
+def the_cursor_points_in_the_wheel_around_the_middle_of_the_window():
+    use_wheel('{ hold = "KEY_F14", aim = "cursor", reach = 120 }')
+    until("the dial has left the screen", lambda: not is_shown(), HIDE_AFTER + 5)
+    keys.listen(F14)
+    for angle in (90, 200):
+        turn_wheel(angle)
+        expect_cursor("the cursor", first.middle("org.kde.kdialog"), angle, 120)
+        expect("the button of the wheel", [(1, F14, 1), (1, F14, 0)], [event for event in keys.read() if event[0] == 1])
+        first.move("org.kde.kdialog", 150)
+    first.move("org.kde.kdialog", -300)
+    first.fill_screen("org.kde.kdialog", True)
+    turn_wheel(0)
+    expect_cursor("the cursor", (640, 400), 0, 120)
+    first.fill_screen("org.kde.kdialog", False)
+    keys.read(0.2)
+    expect("the dial is on the screen", False, is_shown())
+    # A short touch points nowhere.
+    mouse.move(0.1, 0.1)
+    before = first.cursor()
+    pad.stroke([ring(90)] * 3, seconds=0.05)
+    expect("the button of the wheel", [(1, F14, 1), (1, F14, 0)], keys.read())
+    expect("the cursor", before, first.cursor())
+
+
+def the_mouse_points_in_the_wheel_without_drifting():
+    use_wheel('{ hold = "BTN_MIDDLE", aim = "mouse", reach = 100 }')
+    keys.listen(MIDDLE)
+    pad.stroke([ring(90)] * 3, seconds=0.05)
+    expect("the middle button", [(1, MIDDLE, 1), (1, MIDDLE, 0)], keys.read())
+    for angle in (90, 0, 225):
+        put_cursor(0.5, 0.3)
+        turn_wheel(angle)
+        expect_cursor("the cursor", (640, 240), angle, 100)
+    expect("the middle button is down", False, keys.is_down(MIDDLE))
+    use_wheel('{ hold = "BTN_MIDDLE", aim = "mouse", reach = 100, back = true }')
+    put_cursor(0.5, 0.3)
+    with_finger_down(lambda: keys.is_down(MIDDLE), lambda: expect_cursor("the cursor", (640, 240), 90, 100))
+    expect_cursor("the cursor after the lift", (640, 240), 0, 0)
+    # Another device takes the place of the one before, and KWin still does not accelerate it.
+    use_wheel('{ hold = "KEY_F15", aim = "mouse", reach = 100 }')
+    keys.listen(F15)
+    put_cursor(0.5, 0.3)
+    turn_wheel(90)
+    expect_cursor("the cursor after a reload", (640, 240), 90, 100)
+    expect("a problem with the acceleration", False, "acceleration" in first.log("odial"))
+
+
+def a_gamepad_button_and_a_stick_open_and_point_in_the_wheel():
+    expect("there is a gamepad", False, gamepad.exist())
+    use_wheel('{ hold = "BTN_TL" }')
+    gamepad.open()
+    pad.stroke([ring(angle) for angle in range(0, 91, 10)], seconds=0.3, lift=False)
+    pad.stroke([ring(90)] * 5, seconds=0.2)
+    button, right, down = (1, 310), (3, 3), (3, 4)
+    events = gamepad.read()
+    expect("the first event", (*button, 1), events[0])
+    expect("the last events", [(*button, 0), (*right, 0)], events[-2:])
+    sticks = {code: value for *code, value in events[1:-2] for code in [tuple(code)]}
+    expect("the stick before the lift", (32767, 0), (sticks[right], sticks.get(down)))
+    # It stays for the game while another window is active.
+    first.activate_none()
+    turning_sends(F13, F13, F13)
+    expect("there is a gamepad", True, gamepad.exist())
+
+
+def another_configuration_closes_an_open_wheel():
+    """Also if the device goes that holds the button, and for the rest of the touch."""
+    process = first.process("odial")
+    use_wheel('{ hold = "BTN_TL" }')
+    gamepad.open()
+    with_finger_down(lambda: gamepad.is_down(310), lambda: use_wheel('{ hold = "KEY_F14", reach = 120 }'))
+    expect("there is a gamepad", False, gamepad.exist())
+    # The wheel is the same here, but another function needs a key that the device does not have.
+    text, before = first.config.read_text(), reads()
+    first.configure(text.replace("F13", "F15"))
+    keys.listen(F14)
+    with_finger_down(lambda: keys.is_down(F14), lambda: first.reload() or until("read", lambda: reads() > before))
+    expect_cursor("the cursor", first.middle("org.kde.kdialog"), 90, 120)
+    keys.listen(F15)
+    expect("the button is down", False, keys.is_down(F14))
+    expect("the process", process, first.process("odial"))
+    pad.stroke([ring(90)] * 3, seconds=0.05)
+    expect("the button of the wheel", [F14], keys.pressed())
+
+
+def with_finger_down(is_open, action):
+    """The finger goes on to another place after that."""
+    done = threading.Event()
+
+    def hold():
+        while not done.is_set():
+            pad.frame(*ring(90))
+            time.sleep(0.02)
+        pad.stroke([ring(180)] * 15, seconds=0.3)
+    finger = threading.Thread(target=hold)
+    finger.start()
+    try:
+        until("the wheel is open", is_open)
+        time.sleep(0.3)
+        action()
+    finally:
+        done.set()
+        finger.join()
+
+
+def a_wheel_from_the_settings_is_tried_before_it_is_saved():
+    before = first.config.read_text()
+    first.activate("org.kde.kdialog")
+    hold_centre()
+    until("the settings are active", lambda: active() == "odial-settings")
+    time.sleep(0.5)
+    click_in_settings(-135, 224)  # Change
+    click_in_settings(-68, 250)  # Record key
+    keyboard.press(Keyboard.F12)
+    picture("a_wheel_in_the_settings")
+    click_in_settings(310, 440)  # Keep changes
+    first.activate("org.kde.kdialog")
+    time.sleep(0.5)
+    keys.listen(F12)
+    turn()
+    expect("the button of the wheel", [F12], keys.pressed())
+    expect("the file", before, first.config.read_text())
+    first.activate("odial-settings")
+    click_in_settings(-42, -28)  # Save
+    until("the file has the button", lambda: 'hold = "KEY_F12"' in first.config.read_text())
+    first.close("odial-settings")
+    until("the settings have closed", lambda: "odial-settings" not in names())
+
+
+def a_killed_odial_leaves_no_button_down():
+    use_wheel('{ hold = "KEY_F14", aim = "left-stick" }')
+    keys.listen(F14)
+    finger = threading.Thread(target=pad.stroke, args=([ring(90)] * 100,), kwargs={"seconds": 2})
+    finger.start()
+    until("the button is down", lambda: keys.is_down(F14))
+    first.systemctl("kill", "--signal=KILL", "odial")
+    started = first.log("odial").count("ready;")
+    until("odial is ready again", lambda: first.log("odial").count("ready;") > started)
+    keys.listen(F14)
+    expect("the button is down", False, keys.is_down(F14))
+    finger.join()
+    until("the light is off", lambda: not pad.light)
+    swipe()
+    until("the light is on", lambda: pad.light)
+    first.configure(CONFIG)
+    first.reload()
+    until("there is no gamepad any more", lambda: not gamepad.exist())
+
+
 def a_file_of_a_later_version_works_without_what_is_new():
     """Such as after going back to this version."""
     later = CONFIG.replace("F14", "F15") + '\n[display]\nstyle = "neon"\nopacity = 0.5\n'
@@ -530,22 +718,38 @@ def a_file_of_a_later_version_works_without_what_is_new():
 
 
 def another_user_at_the_screen_gets_nothing():
+    use_wheel('{ hold = "BTN_TL" }')
+    until("there is a gamepad", gamepad.exist)
     second.start()
     until("the light is off", lambda: not pad.light)
+    until("there is no gamepad", lambda: not gamepad.exist())
     swipe()
     until("the dial of the second user is on", lambda: pad.light)
     first.show()
     until("the light is off again", lambda: not pad.light)
+    until("there is a gamepad again", gamepad.exist)
+    # The mouse, which is for the second user by then, does not go back.
+    use_wheel('{ hold = "KEY_F14", aim = "mouse", reach = 100, back = true }')
+    swipe()
+    until("the dial is on", lambda: pad.light)
+    keys.listen(F14)
+    with_finger_down(lambda: keys.is_down(F14), second.show)
+    events = keys.read(kinds=(keys.KEY, keys.RELATIVE))
+    expect("the mouse has moved", True, any(kind == keys.RELATIVE for kind, *_ in events))
+    expect("the last event", (1, F14, 0), events[-1])
+    first.show()
+    until("the light is off once more", lambda: not pad.light)
     second.systemctl("stop", "odial")
     first.systemctl("stop", "odial")
     second.show()
+    starts = first.log("odial").count("ready;")
     first.systemctl("start", "odial")
-    until("odial of the first user is ready", lambda: first.log("odial").count("ready;") == 2)
+    until("odial of the first user is ready", lambda: first.log("odial").count("ready;") > starts)
     swipe()
     turn()
     time.sleep(1)
     expect("the light", False, pad.light)
-    expect("input devices of odial", False, keys.exist())
+    expect("input devices of odial", False, keys.exist() or gamepad.exist())
 
 
 TESTS = [
@@ -572,6 +776,12 @@ TESTS = [
     a_smaller_dial_leaves_the_clicks_beside_it_alone,
     a_held_key_uses_its_function_at_once,
     media_keys_work_while_a_key_is_held,
+    the_cursor_points_in_the_wheel_around_the_middle_of_the_window,
+    the_mouse_points_in_the_wheel_without_drifting,
+    a_gamepad_button_and_a_stick_open_and_point_in_the_wheel,
+    another_configuration_closes_an_open_wheel,
+    a_wheel_from_the_settings_is_tried_before_it_is_saved,
+    a_killed_odial_leaves_no_button_down,
     a_file_of_a_later_version_works_without_what_is_new,
     another_user_at_the_screen_gets_nothing,
 ]

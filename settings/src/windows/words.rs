@@ -25,3 +25,7 @@ pub const KEYS_NEED: &str = "";
 /// sees a part of them. This is said instead of recording that part.
 pub const KEPT_SHORTCUT: Option<&str> =
     Some("Windows keeps this shortcut for itself. Write it into the file, as the README shows.");
+
+/// Whether a function can be for a radial menu here, and what is said about one otherwise.
+pub const HAS_WHEELS: bool = false;
+pub const WHEEL_NEEDS: &str = " (only on KDE Plasma)";

@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep_until};
 use tracing::{debug, info, trace};
 
 use crate::config::{Active, Config, Modifier, Profile};
-use crate::dial::{Dial, Effect};
+use crate::dial::{Dial, Effect, Grip};
 use crate::setup::Setup;
 use crate::touch::Touch;
 
@@ -82,6 +82,8 @@ pub trait Machine {
     fn use_profile(&mut self, profile: &Arc<Profile>);
     /// The user has come to the screen. Nothing is performed before the first time.
     fn arrive(&mut self) -> io::Result<()>;
+    /// The user has left the screen. Everything is released by now.
+    fn leave(&mut self) -> io::Result<()>;
     /// There is another configuration. The user may not be at the screen.
     fn use_config(&mut self, config: &Config);
     /// Called after `use_config` when the user is at the screen, unless they arrive just then.
@@ -129,6 +131,7 @@ pub async fn operate(
     let mut effects = dial.set_profile(profile.clone());
     keys.need(setup.config.uses_keys());
     let mut here = false;
+    let mut is_leaving = false;
     // Why not, if that is known already.
     let mut reason = None;
     let mut check = true;
@@ -172,6 +175,7 @@ pub async fn operate(
                     }
                     effects.retain(is_release);
                     if std::mem::take(&mut here) {
+                        is_leaving = true;
                         effects.extend(dial.shut_down());
                     }
                 }
@@ -185,10 +189,19 @@ pub async fn operate(
         }
         // Carry out all of them, so that a failure does not leave the pointer held.
         let results = effects.drain(..).map(|effect| {
-            debug!("{effect:?}");
+            match effect {
+                // It is where the finger is, and that is only for the level of touches.
+                Effect::Wheel(Grip::Point(_)) => trace!("{effect:?}"),
+                _ => debug!("{effect:?}"),
+            }
             machine.perform(effect)
         });
         if let Err(error) = results.fold(Ok(()), io::Result::and) {
+            break Err(error);
+        }
+        if std::mem::take(&mut is_leaving)
+            && let Err(error) = machine.leave()
+        {
             break Err(error);
         }
         let deadline = dial.deadline();
@@ -292,7 +305,10 @@ fn stay_with_settings(
 
 /// Whether an effect only gives something back, and so must happen even if the user has left.
 fn is_release(effect: &Effect) -> bool {
-    matches!(effect, Effect::Switch(false) | Effect::HoldPointer(false))
+    matches!(
+        effect,
+        Effect::Switch(false) | Effect::HoldPointer(false) | Effect::Wheel(Grip::Close)
+    )
 }
 
 fn now() -> std::time::Instant {

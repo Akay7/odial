@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use tracing::{info, warn};
 
-use super::output::{self, Output};
+use super::output::{self, Output, Uinput};
 use super::touchpad;
 pub use super::touchpad::{TouchReader, Touchpad};
 use crate::daemon::UserError;
@@ -19,7 +19,7 @@ use crate::light::reports;
 pub struct Devices {
     pub touchpad: Touchpad,
     events: io::Result<File>,
-    uinput: io::Result<File>,
+    uinput: io::Result<Uinput>,
     light: Option<io::Result<Light>>,
 }
 
@@ -51,7 +51,7 @@ impl Devices {
 pub struct Usable {
     pub touchpad: Touchpad,
     events: File,
-    uinput: File,
+    uinput: Uinput,
     light: Option<io::Result<Light>>,
 }
 

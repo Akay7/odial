@@ -1764,7 +1764,7 @@ fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
     let later = include_str!("../../tests/configs/later.toml");
     // An application and a group can have something else than functions there.
     let file = format!(
-        "{later}\n[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nwheel = 1\n"
+        "{later}\n[[app]]\nmatch = [\"spinner\"]\nspinner = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nspinner = 1\n"
     );
     let mut rig = Rig::new(&file);
     rig.click_id("delete-0".into());
@@ -1773,7 +1773,7 @@ fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
     assert!(rig.window.draft().is_none_or(|draft| draft.text.is_some()));
     let saved = rig.file().unwrap();
     assert!(
-        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("wheel = 1")
+        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("spinner = 1")
     );
 
     // One that becomes empty here is still a mistake.
@@ -1791,7 +1791,7 @@ fn an_app_without_functions_of_a_later_version_does_not_shift_the_others() {
     let function =
         |title| format!("[[app.function]]\ntitle = \"{title}\"\npress = {{ scroll = 1 }}\n");
     let file = format!(
-        "[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
+        "[[app]]\nmatch = [\"spinner\"]\nspinner = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
         function("One"),
         function("Two")
     );
@@ -2850,4 +2850,307 @@ fn only_a_function_with_the_name_of_a_ready_made_one_can_be_reset() {
     rig.click_id("change-1".into());
     rig.click_id("change-0".into());
     assert!(rig.can_click(RESET));
+}
+
+// Radial menu
+
+const WHEEL_GAME: &str =
+    "[[app]]\nmatch = [\"game\"]\n[[app.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n";
+
+#[cfg(not(target_os = "windows"))]
+mod radial_menu {
+    use odial::config::{Aim, Key, Wheel};
+
+    use super::*;
+
+    /// The page for an own function that is a wheel, in the menu of a game.
+    fn rig() -> Rig {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        rig.click("Own function");
+        rig.type_into("title", "Weapons");
+        rig.click_id("for-wheel".into());
+        rig
+    }
+
+    fn saved_wheel(rig: &mut Rig) -> Wheel {
+        rig.finish();
+        rig.click("Save");
+        assert_eq!(rig.window.notice(), Some("Saved."));
+        rig.saved("game")[1].wheel.unwrap()
+    }
+
+    #[test]
+    fn a_wheel_is_set_up_with_a_key() {
+        let mut rig = rig();
+        assert!(rig.shows("Opens with") && !rig.shows("Turn right"));
+        assert!(!rig.shows("With a key held"), "a wheel is not for held keys");
+        rig.click_id("record-wheel".into());
+        assert!(rig.window.is_recording() && rig.shows("Press the key now"));
+        rig.press_keys(&[Code::Tab]);
+        assert!(!rig.window.is_recording());
+        rig.finish();
+        assert!(rig.shows("Radial menu: Tab"));
+        let draft = rig.window.draft().unwrap();
+        assert!(draft.text.unwrap().contains("KEY_TAB"), "it can be tried before it is saved");
+        rig.click("Save");
+        assert!(rig.file().unwrap().ends_with("wheel = { hold = \"KEY_TAB\" }\n"));
+    }
+
+    #[test]
+    fn the_list_for_adding_a_function_begins_with_the_radial_menu() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        let top = |text: &str| rig.ui().find(text).unwrap().bounds().y;
+        assert!(top("Radial menu") < top(&presets::all()[0].title));
+        rig.click("Radial menu");
+        assert!(rig.shows("Opens with"));
+        assert!(!rig.window.is_changed(), "nothing has been entered yet");
+        rig.click("Cancel");
+        rig.click("Add function");
+        rig.click("Radial menu");
+        rig.click_id("record-wheel".into());
+        rig.press_keys(&[Code::Tab]);
+        assert!(rig.window.is_changed());
+        assert_eq!(saved_wheel(&mut rig).hold, Key::KEY_TAB);
+        assert_eq!(rig.saved("game")[1].title, "Radial menu");
+    }
+
+    #[test]
+    fn a_new_wheel_can_become_something_else() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        rig.click("Radial menu");
+        rig.click_id("for-turning".into());
+        assert!(rig.window.is_changed());
+        rig.click_id("record-right".into());
+        rig.press_keys(&[Code::KeyA]);
+        rig.finish();
+        rig.click("Save");
+        let function = &rig.saved("game")[1];
+        assert!(function.wheel.is_none() && function.clockwise.is_some());
+    }
+
+    #[test]
+    fn a_wheel_needs_a_button() {
+        let mut rig = rig();
+        rig.finish();
+        assert_eq!(rig.window.notice(), Some("Choose what opens the menu."));
+        assert!(rig.shows("Opens with"), "the page is still open");
+    }
+
+    #[test]
+    fn a_wheel_can_have_one_of_the_keys_that_are_usually_held() {
+        for (code, key) in [
+            (Code::AltLeft, Key::KEY_LEFTALT),
+            (Code::ControlLeft, Key::KEY_LEFTCTRL),
+            (Code::ShiftLeft, Key::KEY_LEFTSHIFT),
+        ] {
+            let mut rig = rig();
+            rig.click_id("record-wheel".into());
+            rig.press_keys(&[code]);
+            assert_eq!(saved_wheel(&mut rig).hold, key);
+        }
+    }
+
+    #[test]
+    fn two_keys_are_not_recorded_for_a_wheel() {
+        let mut rig = rig();
+        rig.click_id("record-wheel".into());
+        rig.press_keys(&[Code::ControlLeft, Code::KeyQ]);
+        assert!(rig.window.notice().unwrap().contains("one key"));
+        assert!(rig.window.is_recording() && rig.shows("Press the key now"));
+        rig.press_keys(&[Code::KeyQ]);
+        assert!(!rig.window.is_recording() && rig.window.notice().is_none());
+        assert_eq!(saved_wheel(&mut rig).hold, Key::KEY_Q);
+    }
+
+    #[test]
+    fn a_button_of_the_mouse_or_a_gamepad_is_chosen_from_a_list() {
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(rig.shows("Distance"));
+        rig.send(vec![Message::Hold("BTN_TL".into())]);
+        assert!(!rig.shows("Distance"), "a stick is always pushed all the way");
+        rig.finish();
+        assert!(rig.shows("Radial menu: LB (Xbox controller)"));
+        rig.click("Save");
+        assert!(rig.file().unwrap().ends_with("wheel = { hold = \"BTN_TL\" }\n"));
+        assert_eq!(rig.saved("game")[1].wheel.unwrap().aim, Aim::RightStick);
+    }
+
+    #[test]
+    fn choosing_from_the_list_ends_the_recording() {
+        let mut rig = rig();
+        rig.click_id("record-wheel".into());
+        rig.send(vec![Message::Hold("BTN_TR".into())]);
+        assert!(!rig.window.is_recording());
+        rig.press_keys(&[Code::KeyA]);
+        assert_eq!(saved_wheel(&mut rig).hold, Key::BTN_TR);
+    }
+
+    #[test]
+    fn what_points_stays_as_the_user_has_chosen_it() {
+        let mut rig = rig();
+        rig.click_id("aim-mouse".into());
+        rig.send(vec![Message::Hold("BTN_TL".into())]);
+        let wheel = saved_wheel(&mut rig);
+        assert_eq!((wheel.hold, wheel.aim), (Key::BTN_TL, Aim::Mouse));
+        rig.click_id("change-1".into());
+        rig.click_id("aim-left-stick".into());
+        assert_eq!(saved_wheel(&mut rig).aim, Aim::LeftStick);
+    }
+
+    #[test]
+    fn the_cursor_comes_back_if_the_user_wants_it() {
+        const BACK: &str = "For apps. In games, this would turn the view.";
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(!rig.shows(BACK), "it points with the cursor");
+        rig.click_id("aim-mouse".into());
+        assert!(rig.shows(BACK));
+        assert!(!saved_wheel(&mut rig).back);
+        assert!(!rig.file().unwrap().contains("back"));
+        rig.click_id("change-1".into());
+        rig.click_id("back".into());
+        assert!(rig.window.is_changed());
+        assert!(saved_wheel(&mut rig).back);
+        rig.click_id("change-1".into());
+        assert!(!rig.window.is_changed());
+        rig.click_id("aim-right-stick".into());
+        assert!(!rig.shows(BACK));
+        assert!(!saved_wheel(&mut rig).back);
+        assert!(!rig.file().unwrap().contains("back"));
+    }
+
+    #[test]
+    fn the_distance_is_checked() {
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        for wrong in ["", "far", "9", "2001", "-5", "NaN"] {
+            rig.send(vec![Message::Reach(wrong.into())]);
+            rig.finish();
+            let notice = rig.window.notice().unwrap();
+            assert!(notice.contains("from 10 to 2000"), "{wrong}: {notice}");
+        }
+        // A stick has none.
+        rig.click_id("aim-right-stick".into());
+        rig.finish();
+        rig.click_id("change-1".into());
+        rig.click_id("aim-cursor".into());
+        rig.send(vec![Message::Reach(" 250 ".into())]);
+        assert_eq!(saved_wheel(&mut rig).reach, 250.0);
+        rig.click_id("change-1".into());
+        assert!(!rig.window.is_changed());
+    }
+
+    #[test]
+    fn a_wheel_and_turning_replace_each_other() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.click_id("for-wheel".into());
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        rig.finish();
+        rig.click("Save");
+        assert!(!rig.file().unwrap().contains("clockwise"));
+        assert_eq!(rig.saved("game")[0].wheel.unwrap().hold, Key::BTN_MIDDLE);
+
+        rig.click_id("change-0".into());
+        rig.click_id("for-turning".into());
+        rig.finish();
+        assert_eq!(rig.window.notice(), Some("Choose what the function does."));
+        rig.click_id("record-right".into());
+        rig.press_keys(&[Code::KeyA]);
+        rig.finish();
+        rig.click("Save");
+        assert!(!rig.file().unwrap().contains("wheel"));
+        assert!(rig.saved("game")[0].clockwise.is_some());
+    }
+}
+
+#[test]
+fn a_wheel_that_was_not_changed_stays_as_it_is() {
+    let wheel = "wheel = { hold = \"KEY_TAB\", reach = 99.5, rumble = 2 } # as in the game";
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    let label = if cfg!(target_os = "windows") {
+        "Radial menu: Tab (only on KDE Plasma)"
+    } else {
+        "Radial menu: Tab"
+    };
+    assert!(rig.shows(label));
+    rig.click_id("change-0".into());
+    assert!(!rig.window.is_changed());
+    rig.type_into("title", "s");
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
+}
+
+#[test]
+fn a_wheel_with_another_way_to_point_keeps_everything_beside_it() {
+    for wheel in [
+        "wheel = { hold = \"KEY_TAB\", aim = \"gyro\", back = true }",
+        "wheel = { hold = \"BTN_TL\", aim = \"gyro\", reach = 100 }",
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.type_into("title", "s");
+        rig.finish();
+        rig.click("Save");
+        assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
+    for (wheel, aim) in [
+        ("{ hold = \"KEY_TAB\", aim = \"cursor\" }", "aim-cursor"),
+        ("{ hold = \"BTN_TL\", aim = \"left-stick\" }", "aim-left-stick"),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.click_id("aim-mouse".into());
+        rig.click_id("back".into());
+        if aim == "aim-left-stick" {
+            rig.send(vec![Message::Reach("300".into())]);
+        }
+        assert!(rig.window.is_changed());
+        rig.click_id(aim.into());
+        assert!(!rig.window.is_changed(), "{wheel}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_does_not_offer_a_wheel() {
+    let mut rig = Rig::new(WHEEL_GAME);
+    rig.click("game");
+    rig.click("Add function");
+    assert!(!rig.shows("Radial menu"));
+    rig.click("Cancel");
+    rig.click_id("change-0".into());
+    assert!(!rig.shows("Radial menu") && rig.shows("Turning the ring"));
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", "wheel = { hold = \"KEY_TAB\" }");
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    rig.click_id("change-0".into());
+    assert!(!rig.shows("Opens with"));
+    // It can still become something else.
+    rig.click_id("for-turning".into());
+    rig.click_id("record-right".into());
+    rig.press_keys(&[Code::KeyA]);
+    rig.finish();
+    rig.click("Save");
+    assert!(!rig.file().unwrap().contains("wheel"));
 }

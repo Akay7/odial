@@ -12,8 +12,8 @@ use toml::Spanned;
 use toml::de::{DeArray, DeTable, DeValue};
 
 use crate::config::{
-    Display, Function, Layout, Modifier, Position, RawAction, RawApp, RawConfig, RawProfile,
-    RawSettings, Size, Style,
+    Aim, Display, Function, Layout, Modifier, Position, RawAction, RawApp, RawConfig, RawProfile,
+    RawSettings, RawWheel, Size, Style,
 };
 
 pub struct Skipped {
@@ -115,16 +115,19 @@ impl Skipper {
         !new.is_empty()
     }
 
-    /// Removes a setting that is one of several words, if its word is not one of them.
-    fn choice<T: for<'a> Deserialize<'a>>(&mut self, table: &mut DeTable, key: &str) {
-        let Some(value) = table.get(key) else { return };
-        let Some(word) = value.get_ref().as_str() else { return };
+    /// Removes a setting that is one of several words, if its word is not one of them. Returns whether
+    /// that was so.
+    fn choice<T: for<'a> Deserialize<'a>>(&mut self, table: &mut DeTable, key: &str) -> bool {
+        let Some(value) = table.get(key) else { return false };
+        let Some(word) = value.get_ref().as_str() else { return false };
         let word_reader: StrDeserializer<Error> = word.into_deserializer();
-        if T::deserialize(word_reader).is_err() {
+        let is_new = T::deserialize(word_reader).is_err();
+        if is_new {
             let word = word.escape_debug();
             self.note(value.span().start, format!("the {key} `{word}` is not known"));
             table.remove(key);
         }
+        is_new
     }
 
     /// Whether the entry can be used.
@@ -178,8 +181,17 @@ impl Skipper {
                 is_reduced = true;
             }
         }
-        let does_something =
-            has(function, "function") || ACTIONS.iter().any(|key| function.contains_key(*key));
+        if let Some(wheel) = table(function, "wheel") {
+            let is_new = self.unknown::<RawWheel>(wheel);
+            // Another way to point, or another button, is not what the game expects.
+            if self.choice::<Aim>(wheel, "aim") || is_new && !wheel.contains_key("hold") {
+                function.remove("wheel");
+                is_reduced = true;
+            }
+        }
+        let does_something = has(function, "function")
+            || function.contains_key("wheel")
+            || ACTIONS.iter().any(|key| function.contains_key(*key));
         if !is_reduced || does_something && function.contains_key("title") {
             // What is left can still be pressed.
             if turned
@@ -287,9 +299,11 @@ mod tests {
         check::<Display>(&tables(file, "display"));
         check::<RawApp>(&tables(file, "app"));
         check::<RawProfile>(&tables(file, "default"));
-        let functions = tables(&tables(file, "default"), "function");
+        let owners = [tables(file, "default"), tables(file, "app")].concat();
+        let functions = tables(&owners, "function");
         check::<Function>(&functions);
         let actions = ["clockwise", "counterclockwise", "press"];
+        check::<RawWheel>(&tables(&functions, "wheel"));
         check::<RawAction>(&actions.map(|key| tables(&functions, key)).concat());
     }
 }

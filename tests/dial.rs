@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use odial::config::{Action, Config, Layout, Modifier, Profile};
-use odial::dial::{Dial, Direction, Effect, Feedback};
+use odial::config::{Action, Aim, Config, Key, Layout, Modifier, Profile, Wheel};
+use odial::dial::{Dial, Direction, Effect, Feedback, Grip};
 use odial::touch::{Point, Touch};
 
 const NOTHING: [bool; 0] = [];
@@ -1943,4 +1943,215 @@ fn the_dial_says_when_it_goes_by_keys() {
     let mut rig = Rig::open(MENU);
     rig.down(at(0.0));
     assert!(!rig.dial.uses_keys() && !rig.dial.waits_for_keys(), "no function has one");
+}
+
+// Radial menu
+
+const WEAPONS: &str = "[[default.function]]\ntitle = \"Weapons\"\nwheel = { hold = \"KEY_TAB\" }\n";
+
+/// A menu of a wheel and something to turn, and a function for a key.
+const GAME: &str = r#"
+[[default.function]]
+title = "Weapons"
+wheel = { hold = "KEY_LEFTALT" }
+
+[[default.function]]
+title = "Zoom"
+threshold = 30
+clockwise = { scroll = 1 }
+modifier = "alt"
+"#;
+
+fn grips(effects: &[Effect]) -> Vec<Grip> {
+    let grip = |effect: &Effect| match effect {
+        Effect::Wheel(grip) => Some(*grip),
+        _ => None,
+    };
+    effects.iter().filter_map(grip).collect()
+}
+
+fn opened(hold: Key) -> Grip {
+    Grip::Open(Wheel { hold, aim: Aim::Cursor, reach: Wheel::REACH, back: false })
+}
+
+fn points_at(effects: &[Effect], degrees: f64) -> bool {
+    matches!(grips(effects)[..], [Grip::Point(angle)] if (angle - degrees).abs() < 0.01)
+}
+
+/// A wheel that is open and points to the right.
+fn rig_with_open_wheel() -> Rig {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(at(90.0));
+    assert!(points_at(&rig.wait(0.15), 90.0));
+    rig
+}
+
+/// The wheel of `GAME`, opened from the menu, which is on the screen.
+fn rig_with_wheel_from_menu() -> Rig {
+    let mut rig = Rig::on(GAME);
+    rig.down(at(45.0));
+    rig.up();
+    let view = Feedback::View { group: None, selected: Some(0), active: Some(0) };
+    assert!(rig.press().contains(&Effect::Feedback(view)));
+    rig
+}
+
+#[test]
+fn a_touch_holds_the_wheel_open_and_points_until_the_lift() {
+    let mut rig = Rig::on(WEAPONS);
+    assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), Effect::Wheel(opened(Key::KEY_TAB))]);
+    assert_eq!(rig.slide(at(45.0)), [], "too early to point");
+    assert!(points_at(&rig.wait(0.15), 45.0), "where the finger is by now");
+    assert!(points_at(&rig.slide(at(90.0)), 90.0));
+    assert_eq!(rig.slide(at(90.0)), [], "nothing new");
+    assert_eq!(rig.up(), [Effect::Wheel(Grip::Close), Effect::HoldPointer(false)]);
+    assert_eq!(rig.wait(1.0), []);
+}
+
+#[test]
+fn a_short_touch_only_taps_the_button_of_the_wheel() {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(at(90.0));
+    assert_eq!(rig.wait(0.148), []);
+    assert_eq!(grips(&rig.up()), [Grip::Close]);
+    assert_eq!(rig.wait(0.1), []);
+    // A little later, without the timer in between.
+    rig.down(at(90.0));
+    rig.now += Duration::from_millis(150);
+    assert_eq!(grips(&rig.up()), [Grip::Point(90.0), Grip::Close]);
+}
+
+#[test]
+fn the_dial_says_when_a_wheel_begins_to_point() {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(at(90.0));
+    assert_eq!(rig.dial.deadline(), Some(rig.now + Duration::from_millis(150)));
+    rig.wait(0.15);
+    assert_eq!(rig.dial.deadline(), None);
+}
+
+#[test]
+fn over_the_centre_the_last_direction_stays() {
+    let mut rig = rig_with_open_wheel();
+    for radius in [120.0, 0.0] {
+        assert_eq!(rig.slide(at_radius(270.0, radius)), []);
+    }
+    assert!(points_at(&rig.slide(at(270.0)), 270.0));
+    // Also outside of the dial.
+    assert!(points_at(&rig.slide(at_radius(200.0, 900.0)), 200.0));
+}
+
+#[test]
+fn a_finger_that_comes_from_the_centre_opens_the_wheel() {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(BUTTON);
+    rig.wait(0.5);
+    assert_eq!(grips(&rig.slide(at(180.0))), [opened(Key::KEY_TAB)]);
+    assert!(points_at(&rig.wait(0.15), 180.0));
+    assert_eq!(opens_settings(&rig.wait(2.0)), 0);
+    assert_eq!(grips(&rig.up()), [Grip::Close]);
+}
+
+#[test]
+fn another_finger_closes_the_wheel() {
+    let mut rig = rig_with_open_wheel();
+    assert_eq!(rig.touch(Touch::Cancel), [Effect::Wheel(Grip::Close), Effect::HoldPointer(false)]);
+    assert_eq!(rig.slide(at(180.0)), []);
+    assert_eq!(grips(&rig.down(at(0.0))), [opened(Key::KEY_TAB)]);
+}
+
+#[test]
+fn whatever_ends_a_touch_closes_the_wheel() {
+    let same = profile(WEAPONS);
+    let elsewhere = Layout { center_x: 600.0, ..LAYOUT };
+    let settings = Config::parse(WEAPONS).unwrap().settings;
+    for (what, change) in [
+        (
+            "other functions",
+            Box::new(|dial: &mut Dial| dial.set_profile(profile(ONE)))
+                as Box<dyn Fn(&mut Dial) -> Vec<Effect>>,
+        ),
+        ("another layout", Box::new(move |dial| dial.configure(settings.clone(), elsewhere))),
+        ("the driver", Box::new(|dial| dial.follow(Some(false)))),
+        ("the end", Box::new(Dial::shut_down)),
+    ] {
+        let mut rig = rig_with_open_wheel();
+        assert_eq!(rig.dial.set_profile(same.clone()), [], "nothing has changed");
+        assert_eq!(grips(&change(&mut rig.dial)), [Grip::Close], "{what}");
+        assert_eq!(grips(&rig.slide(at(180.0))), [], "{what}");
+        assert_eq!(grips(&rig.wait(1.0)), [], "{what}");
+        assert_eq!(grips(&rig.up()), [], "{what}");
+    }
+}
+
+#[test]
+fn a_wheel_that_ends_early_does_not_point() {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(at(90.0));
+    assert_eq!(grips(&rig.dial.set_profile(profile(ONE))), [Grip::Close]);
+    assert_eq!(grips(&rig.wait(0.2)), []);
+}
+
+#[test]
+fn a_wheel_takes_the_dial_from_the_screen() {
+    // The swipe has brought it there.
+    let mut rig = Rig::off(WEAPONS);
+    rig.flick();
+    let effects = rig.down(at(90.0));
+    assert!(closes(&effects) && grips(&effects) == [opened(Key::KEY_TAB)]);
+    assert!(!rig.wait(0.15).iter().any(|effect| matches!(effect, Effect::Feedback(_))));
+    assert!(!rig.up().iter().any(|effect| matches!(effect, Effect::Feedback(_))));
+}
+
+#[test]
+fn a_wheel_in_a_menu_is_opened_like_other_functions() {
+    let mut rig = rig_with_wheel_from_menu();
+    let effects = rig.down(at(180.0));
+    assert!(closes(&effects) && grips(&effects) == [opened(Key::KEY_LEFTALT)]);
+    rig.up();
+    // It stays open for the next touch, as if it had hidden.
+    assert_eq!(grips(&rig.down(at(180.0))), [opened(Key::KEY_LEFTALT)]);
+    rig.up();
+    let view =
+        |selected, active| Effect::Feedback(Feedback::View { group: None, selected, active });
+    assert!(rig.press().contains(&view(Some(0), Some(0))));
+    assert!(rig.press().contains(&view(None, None)));
+    assert_eq!(grips(&rig.down(at(300.0))), [], "the menu turns no wheel");
+}
+
+#[test]
+fn a_wheel_comes_before_functions_for_held_keys() {
+    let mut rig = rig_with_wheel_from_menu();
+    assert_eq!(grips(&rig.down(at(0.0))), [opened(Key::KEY_LEFTALT)]);
+    // The desktop tells of the key that the wheel itself holds.
+    assert_eq!(rig.dial.hold_key(Some(Modifier::Alt)), []);
+    assert!(!rig.dial.waits_for_keys());
+    rig.wait(0.15);
+    assert!(points_at(&rig.slide(at(90.0)), 90.0));
+    assert_eq!(grips(&rig.up()), [Grip::Close]);
+    // That the key is up can be told late.
+    assert_eq!(grips(&rig.down(at(0.0))), [opened(Key::KEY_LEFTALT)]);
+    rig.up();
+    assert_eq!(rig.dial.hold_key(None), []);
+}
+
+#[test]
+fn a_wheel_also_takes_a_function_for_a_key_from_the_screen() {
+    let mut rig = Rig::on(GAME);
+    rig.dial.hold_key(Some(Modifier::Alt));
+    rig.down(at(0.0));
+    rig.slide(at(20.0));
+    rig.up();
+    let mut effects = rig.dial.set_profile(profile(WEAPONS));
+    effects.extend(rig.down(at(0.0)));
+    assert!(closes(&effects));
+    assert_eq!(grips(&effects), [opened(Key::KEY_TAB)]);
+}
+
+#[test]
+fn holding_the_centre_still_opens_the_settings_with_a_wheel() {
+    let mut rig = Rig::on(WEAPONS);
+    rig.down(BUTTON);
+    assert_eq!(opens_settings(&rig.wait(1.0)), 1);
+    assert_eq!(grips(&rig.slide(at(90.0))), []);
 }

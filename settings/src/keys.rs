@@ -91,6 +91,42 @@ fn modifier((side, key): (&str, &str)) -> String {
     format!("{side}{key}")
 }
 
+/// The buttons of a mouse, and those of an Xbox controller as they are called there. The ones for X
+/// and Y are the other way round than their names in the kernel say, as its driver has them.
+pub const BUTTONS: [(&str, &str); 25] = [
+    ("BTN_MIDDLE", "Middle mouse button"),
+    ("BTN_RIGHT", "Right mouse button"),
+    ("BTN_LEFT", "Left mouse button"),
+    ("BTN_SIDE", "Mouse button 4"),
+    ("BTN_EXTRA", "Mouse button 5"),
+    ("BTN_FORWARD", "Mouse button 6"),
+    ("BTN_BACK", "Mouse button 7"),
+    ("BTN_TASK", "Mouse button 8"),
+    ("BTN_TL", "LB (Xbox controller)"),
+    ("BTN_TR", "RB (Xbox controller)"),
+    ("BTN_TL2", "LT (Xbox controller)"),
+    ("BTN_TR2", "RT (Xbox controller)"),
+    ("BTN_SOUTH", "A (Xbox controller)"),
+    ("BTN_EAST", "B (Xbox controller)"),
+    ("BTN_NORTH", "X (Xbox controller)"),
+    ("BTN_WEST", "Y (Xbox controller)"),
+    ("BTN_DPAD_UP", "D-pad up (Xbox controller)"),
+    ("BTN_DPAD_DOWN", "D-pad down (Xbox controller)"),
+    ("BTN_DPAD_LEFT", "D-pad left (Xbox controller)"),
+    ("BTN_DPAD_RIGHT", "D-pad right (Xbox controller)"),
+    ("BTN_THUMBL", "Left stick pressed (Xbox controller)"),
+    ("BTN_THUMBR", "Right stick pressed (Xbox controller)"),
+    ("BTN_SELECT", "View (Xbox controller)"),
+    ("BTN_START", "Menu (Xbox controller)"),
+    ("BTN_MODE", "Xbox button (Xbox controller)"),
+];
+
+/// Of a key or a button.
+pub fn button_label(name: &str) -> String {
+    let button = BUTTONS.iter().find(|(button, _)| *button == name);
+    button.map_or_else(|| key_label(name), |(_, label)| (*label).to_owned())
+}
+
 /// Such as "Ctrl + Shift + Z".
 pub fn label(names: &[String]) -> String {
     names.iter().map(|name| key_label(name)).collect::<Vec<_>>().join(" + ")

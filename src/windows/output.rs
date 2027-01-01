@@ -33,6 +33,7 @@ use super::keys;
 use super::modifiers::{Modifiers, is_held, modifier};
 use super::value::Quantity;
 use crate::config::{Action, Config, Key, Modifier};
+use crate::dial::Grip;
 use crate::output::{keys_used, run_command};
 
 /// Marks the keys and the scrolling that odial sends, in `dwExtraInfo` ("odia").
@@ -46,6 +47,8 @@ pub struct Output {
     is_held: Box<dyn Fn(Modifier) -> bool>,
     /// Keys without a match that the log has already.
     named: HashSet<Key>,
+    /// Functions with a radial menu that the log has already.
+    wheels: HashSet<String>,
 }
 
 impl Output {
@@ -63,7 +66,13 @@ impl Output {
         is_held: impl Fn(Modifier) -> bool + 'static,
     ) -> Self {
         let (send, change_brightness) = (Box::new(send), Box::new(change_brightness));
-        Self { send, change_brightness, is_held: Box::new(is_held), named: HashSet::new() }
+        Self {
+            send,
+            change_brightness,
+            is_held: Box::new(is_held),
+            named: HashSet::new(),
+            wheels: HashSet::new(),
+        }
     }
 
     /// Nothing to do here: for Windows, media keys mean the same whatever is held.
@@ -74,9 +83,25 @@ impl Output {
     pub fn offer(&mut self, config: &Config) -> io::Result<()> {
         for key in keys_used(config) {
             if !keys::has_match(key) && self.named.insert(key) {
-                warn!("Windows has no {}, so a shortcut with it does nothing", key.name());
+                warn!("Windows has no {}, so what uses it does nothing", key.name());
             }
         }
+        for function in config.functions().filter(|function| function.wheel.is_some()) {
+            if self.wheels.insert(function.title.clone()) {
+                let title = &function.title;
+                warn!("`{title}` does nothing, because radial menus only work on KDE Plasma");
+            }
+        }
+        Ok(())
+    }
+
+    /// Nothing is there that another user could see.
+    pub fn withdraw(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Radial menus are only for KDE Plasma so far, which `offer` has said.
+    pub fn grip(&mut self, _grip: Grip) -> io::Result<()> {
         Ok(())
     }
 

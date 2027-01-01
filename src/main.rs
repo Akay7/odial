@@ -210,6 +210,10 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        self.output.withdraw()
+    }
+
     fn use_config(&mut self, config: &Config) {
         self.config = config.clone();
         self.show(Update::MenuSlices(config.settings.menu_slices));
@@ -232,6 +236,7 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
                 }
             }
             Effect::Run(action) => self.output.perform(&action)?,
+            Effect::Wheel(grip) => self.output.grip(grip)?,
             Effect::OpenSettings => {
                 if let Err(error) = self.settings.open() {
                     warn!("{error}");
@@ -273,7 +278,10 @@ mod tests {
     /// Without devices, and with settings that are not in this folder.
     fn hardware(folder: &Path, display: mpsc::UnboundedSender<Update>) -> Hardware<Switch> {
         #[cfg(target_os = "linux")]
-        let output = Output::new(std::fs::File::open("/dev/null").unwrap());
+        let output = {
+            let nothing = Path::new("/dev/null");
+            Output::new(odial::linux::output::Uinput::open(nothing).unwrap())
+        };
         #[cfg(target_os = "windows")]
         let output = Output::new();
         Hardware {

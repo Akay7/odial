@@ -202,3 +202,18 @@ fn a_recording_knows_whether_the_windows_key_is_held() {
     recorder.release(key(Code::SuperLeft));
     assert!(!recorder.holds_meta());
 }
+
+#[test]
+fn every_button_in_the_list_can_open_a_wheel() {
+    let mut labels = std::collections::HashSet::new();
+    for (name, label) in odial_settings::keys::BUTTONS {
+        let config =
+            format!("[[default.function]]\ntitle = \"W\"\nwheel = {{ hold = \"{name}\" }}");
+        let config =
+            odial::config::Config::parse(&config).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let wheel = config.default.functions[0].wheel.unwrap();
+        assert_eq!(wheel.holds_gamepad(), label.ends_with(" (Xbox controller)"), "{label}");
+        assert!(labels.insert(label), "{label} is there twice");
+    }
+    assert_eq!(labels.len(), 8 + odial::config::Wheel::GAMEPAD.len());
+}

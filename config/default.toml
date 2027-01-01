@@ -73,6 +73,21 @@ unit = "%"
 # title = "Terminal"
 # press = { command = "konsole" }
 
+# The ring can be for a radial menu of an app or game on KDE Plasma: a touch
+# holds the button `hold`, the finger points, and the lift lets go. `hold` is a key, a mouse button
+# or a button of an Xbox controller, such as "BTN_TL" for LB. `aim` says what points: "cursor" goes
+# around the middle of the window, as many games need it, and "mouse" moves from where it is, for
+# apps that open the menu at the cursor. "right-stick" and "left-stick" are for games with a
+# controller. `reach` is how far the cursor or the mouse goes, 10 to 2000.
+# With "mouse", `back = true` brings the cursor back afterwards, which games would take for a turn.
+#
+# [[app]]
+# match = ["steam_app_123"]
+#
+# [[app.function]]
+# title = "Weapons"
+# wheel = { hold = "KEY_TAB", aim = "cursor", reach = 150 }
+
 # Example for one application. `match` looks in the window class and the executable path,
 # `title` looks in the window title. Case does not matter; the first matching entry wins.
 # "=code" only matches if it is the whole class or the whole name of the program's file.

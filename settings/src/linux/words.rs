@@ -23,3 +23,7 @@ pub const KEYS_NEED: &str = " This needs KDE Plasma 6.6 or newer.";
 
 /// Nothing keeps shortcuts for itself: the window gets every key while it is active.
 pub const KEPT_SHORTCUT: Option<&str> = None;
+
+/// Whether a function can be for a radial menu here, and what is said about one otherwise.
+pub const HAS_WHEELS: bool = true;
+pub const WHEEL_NEEDS: &str = "";

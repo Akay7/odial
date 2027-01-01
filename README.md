@@ -200,6 +200,40 @@ Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is r
 
 On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, the dial names no keys, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
 
+### Radial menus of apps and games
+
+Many games and some apps have a round menu, for example for weapons, tools or buildings: you hold a button, point in a direction and let go. Others call it a pie menu or a wheel. On KDE Plasma, the ring of the touchpad can point in it. Touch the ring, and odial holds the button. Slide to what you want, and odial points there. Lift the finger, and the app takes it. A short touch only taps the button.
+
+To set it up, start the app or game, hold the centre of the dial for a second and add it. Then choose **Add function** and **Radial menu**, and:
+
+- **Opens with:** the button that opens the menu there. Record a key, or choose a button of the mouse or of an Xbox controller from the list. If you have changed it in the app, take the one that you have there.
+- **Points with:** where the menu opens decides. **Cursor** is for a menu in the middle of the window, as in many games. **Mouse** is for a menu that opens at the cursor, as in Blender, and for games that hide the cursor. With a button of a controller, usually one of the sticks fits.
+- **Distance:** how far the cursor or the mouse goes. If nothing is picked, try a larger one.
+- **Bring the cursor back afterwards:** only with **Mouse**. The cursor then returns to where it was. Leave it off in games that hide the cursor, because it would turn the view.
+
+You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The dial leaves the screen while you use it, and the centre works as always.
+
+In the file, it looks like this:
+
+```toml
+[[app]]
+name = "My game"
+match = ["steam_app_123"]
+
+[[app.function]]
+title = "Weapons"
+wheel = { hold = "KEY_TAB" }
+# wheel = { hold = "BTN_MIDDLE", aim = "mouse", reach = 300 }
+# wheel = { hold = "BTN_TL", aim = "right-stick" }  # LB
+# wheel = { hold = "KEY_Z", aim = "mouse", back = true }  # the menu for shading in Blender
+```
+
+- **In games, only use it if you play alone.** Protection against cheating in multiplayer games can take it for a forbidden program, and ban you.
+- For a controller, odial adds a virtual one to the computer, as long as a radial menu in your configuration needs it. All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
+- The menu has to open with a button that you hold. Menus that stay open after one press and need a click do not work.
+
+On Windows, a function with `wheel` does nothing yet.
+
 ## On-screen dial
 
 `odial-display` shows the menu, the open function and its value while the dial is open, and which keys you can [hold to use a function at once](#turning-with-a-key-held). It floats above the other windows and never takes the focus. Click on it to open the settings, or drag it with the left mouse button to another place, where it then stays. On KDE Plasma the settings window covers the dial while you work in it, and a click on either brings that one to the front; on other desktops the dial can be on top, so drag it aside. If it has disappeared meanwhile, touch the dial first. Until you drag it, the `[display]` section of the configuration says where it appears; to go back to that, delete `~/.local/state/odial/display-place` and restart `odial-display`.

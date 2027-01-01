@@ -18,3 +18,5 @@ pub mod shortcuts;
 pub mod started;
 pub mod touch;
 pub mod touchpad;
+pub mod uinput;
+pub mod wheel;

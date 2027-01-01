@@ -55,6 +55,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 54 | Closing by Setup (`survive-closing-by-setup`) | On Windows, the settings window does not hang any more if Setup asks it to close and the user keeps it open | done |
 | 55 | Staying behind (`keep-chosen-window`) | On Windows, a settings window that has just opened does not come back in front of another window that the user has chosen meanwhile | done |
 | 56 | Media keys with a key held (`media-keys-while-held`) | On KDE Plasma, functions for the volume, the brightness and the media player also work with Ctrl and Alt, and not only with Shift | done |
+| 57 | Radial menus (`radial-menu`) | On KDE Plasma, the ring can be for a radial menu of an app or game, such as a weapon wheel: a touch holds its button, and the finger points with the cursor, the mouse or a stick of a virtual gamepad. The settings window sets it up | done |
 
 ## Windows 11 on the ProArt PX13
 
