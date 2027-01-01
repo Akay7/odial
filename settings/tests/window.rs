@@ -3140,7 +3140,9 @@ fn windows_does_not_offer_a_wheel() {
     assert!(!rig.shows("Radial menu"));
     rig.click("Cancel");
     rig.click_id("change-0".into());
-    assert!(!rig.shows("Radial menu") && rig.shows("Turning the ring"));
+    // The names of these are not found as text.
+    let offers = |id: &'static str| rig.ui().find(selector::id(id)).is_ok();
+    assert!(!offers("for-wheel") && offers("for-turning"));
     let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", "wheel = { hold = \"KEY_TAB\" }");
     let mut rig = Rig::new(&file);
     rig.click("game");
