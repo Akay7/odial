@@ -66,8 +66,10 @@ GitHub tries the pointer, taps, a press that ends on the dial, another mouse, a 
 - [ ] In a game with a weapon wheel, add **Radial menu** with its key and **Cursor**. Touch the ring, slide to an entry and lift: the game takes it. Turn several times, fast and slowly: the cursor stays on its circle around the middle of the window.
 - [ ] In a game that hides the cursor, do the same with **Mouse**. Turn several times and stop where you began: the same entry is marked. Note if the view turns along with your finger, because such a game also gets the movement of the finger itself.
 - [ ] In Blender, use **Mouse** with the key Z and **Bring the cursor back afterwards**. The entry where your finger is gets picked, and the cursor is back where it was, also close to the edge of the screen.
-- [ ] Add Blender in the settings, or reset its menu. With the cursor over the 3D view, open **View** on the dial: the dial leaves the screen. Slide to each of the eight entries and lift: Blender shows that view, and the cursor is back. A press on the centre brings the menu of the dial back. Note what happens with the cursor close to the left edge of the window (`blender-radial-menu`).
-- [ ] The same with Blender from the Microsoft Store, added from the list in the settings. Its menu is probably not used, because its window has another id.
+- [x] In Blender, open **View** on the dial with the cursor over the 3D view, slide to an entry and lift: Blender shows that view (`blender-radial-menu`). Tried with Blender 5.3.1 from the Microsoft Store.
+- [x] The same with the cursor near an edge of the 3D view, but not on a toolbar: the entry where your finger is gets picked, and the cursor is back. Tried with Blender 5.3.1 from the Microsoft Store; which edges, was not noted.
+- [ ] The same with each of the eight entries of **View**, at all four edges and in a corner.
+- [ ] Add Blender from the Microsoft Store from the list in the settings, and not while it is in front. Its menu is probably not used then, because its window has another id.
 - [x] Hold the menu open and press Ctrl + Shift + Esc, so that the Task Manager comes to the front. Lift, and go back: the key is not stuck. Tried with the page in Firefox.
 - [ ] Type `Start-Sleep 10; Start-Process notepad -Verb RunAs` in PowerShell, go to the game and hold the menu open until Windows asks for an administrator. Lift, and choose **No**: the key is not stuck.
 - [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.

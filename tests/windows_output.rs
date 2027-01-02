@@ -607,7 +607,8 @@ impl Desk for TestDesk {
 
     fn view(&self) -> View {
         let screens = Area { left: 0, top: 0, width: 1920, height: 1080 };
-        View { screens, middle: (960.0, 540.0), scale: 1.0, cursor: Some((100, 100)) }
+        let cursor = Some((100, 100));
+        View { screens, middle: (960.0, 540.0), bounds: None, scale: 1.0, cursor }
     }
 
     fn takes_input(&self) -> Option<bool> {

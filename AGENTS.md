@@ -53,6 +53,12 @@ Some tests of the settings window on Windows open it, or bring a window to the f
 ODIAL_TAKE_FOCUS=1 cargo test --workspace --test program --test settings_window
 ```
 
+One test of the radial menus on Windows uses a real Blender, to see whether it still moves its menus at the edge of its window as odial expects. It only runs if `ODIAL_BLENDER` says where the program is. Run it after changing `src/windows/wheel.rs`, and with a new version of Blender. The one from the Microsoft Store cannot be started like that; take the ZIP file from blender.org. Its window opens behind the others for about 40 seconds, and it does not touch the mouse, the keys or the settings of the user:
+
+```sh
+ODIAL_BLENDER=C:/path/to/blender.exe cargo test --test windows_wheel real_blender
+```
+
 `cargo run -p odial-settings --example pages -- FOLDER` draws the pages of the window into files, in the looks of both systems, without opening it.
 
 ### System tests
