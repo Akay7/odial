@@ -367,6 +367,8 @@ Get-Service ASUSDialService | Select-Object Status, StartType
 
 Leave the service `AsusDialPadService` on. It belongs to the driver of the touchpad, which switches the dial and its light.
 
+**Windows reacts to this dial as well**, because that driver reports it as one like the Surface Dial: turning scrolls, and holding the centre opens a round menu with Volume, Scroll and Undo. So odial takes the dial from Windows while its light is on. This changes no setting and needs no administrator, and ends with odial. A real Surface Dial probably does nothing meanwhile, which has not been tried; to use it, swipe the dial of the touchpad off and go to another window once. When another window comes to the front while your finger turns, Windows can scroll for a moment.
+
 **An update by ASUS** can switch the service on again. Then odial waits. Open Setup once more, which offers to switch it off again, or type the commands above.
 
 ### Use and configure on Windows

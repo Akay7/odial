@@ -71,6 +71,22 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.
 - [ ] Install ViGEmBus 1.22.0, sign out and in, and set up a radial menu with LB. `joy.cpl` shows a controller as long as this is in the configuration, a game takes LB and the right stick, and the controller is gone after you remove the function.
 
+## Dial of Windows (`take-dial-from-windows`)
+
+- [x] Turn in the menu of the dial over a window that can scroll, such as a long page in the browser: the dial highlights its functions, and the page stands still.
+- [x] Hold the centre for a second: the settings open, and the round menu of Windows with Volume, Scroll and Undo does not. Hold it again and keep the finger there for three more seconds: still no round menu.
+- [x] Tap the centre a few times: only odial reacts.
+- [x] Go to another window and turn again: that one does not scroll either.
+- [ ] Give a function the shortcut for the next window or tab, and turn slowly on: what comes to the front does not scroll by itself.
+- [ ] Turn quickly through several windows or tabs without lifting the finger, also two with the same title: a moment later, none of them scrolls.
+- [ ] Use the dial in an app that supports the Surface Dial, such as Photoshop: only odial reacts.
+- [x] Turn and press Alt+Tab with the other hand: the window that comes to the front does not go on scrolling.
+- [x] Begin to turn just beside the ring, over a window that can scroll, also after going to another window and after swiping the dial off and on: odial does nothing, and neither does Windows.
+- [ ] The same with two fingers, and after locking the screen and signing in again.
+- [ ] Let the laptop sleep for some minutes with the dial on, and wake it up. Turn beside the ring first: nothing scrolls, also if no lock picture came.
+- [ ] Turn the dial over a long text in a PowerShell that runs as administrator. Note if Windows scrolls, because odial cannot react there.
+- [ ] End odial and turn with the light on: now Windows scrolls. Start odial again, and it stops.
+
 ## Installer (`install-on-windows`)
 
 All of this was tried before 0.5.0. The whole list for a release is in [releasing.md](releasing.md).

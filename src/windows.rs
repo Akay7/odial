@@ -23,6 +23,7 @@ pub mod pointer;
 pub mod presence;
 pub mod privilege;
 pub mod queue;
+pub mod radial;
 pub mod reports;
 pub mod requests;
 pub mod scheme;

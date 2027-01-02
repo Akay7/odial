@@ -43,7 +43,11 @@ impl Computer {
         // SAFETY: only the number is written.
         unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }?;
         let news = follow(news)
-            .inspect_err(|error| warn!("odial learns late who is at the screen: {error}"))
+            .inspect_err(|error| {
+                warn!(
+                    "odial learns late who is at the screen and which window is in front: {error}"
+                )
+            })
             .ok();
         Ok(Self { session, _news: news })
     }

@@ -59,6 +59,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 58 | Dial with radial menus (`show-dial-with-radial-menu`) | While the ring points in a radial menu, the dial is on the screen like with every other function, unless it is switched off for the app or for all | done |
 | 59 | Dial for each function (`show-dial-per-function`) | A function can keep the dial off the screen while it is used, and the menu of the app is still shown. The page for the function has a switch for it | done |
 | 60 | Radial menus on Windows (`radial-menu-on-windows`) | The ring can also be for a radial menu on Windows, with keys, the buttons of the mouse, the cursor and the mouse. Buttons and sticks of a controller work if the driver ViGEmBus is installed | done |
+| 61 | Dial of Windows (`take-dial-from-windows`) | On Windows, turning the dial no longer scrolls the window under the pointer as well, and holding the centre no longer opens the round menu of Windows | done |
 
 ## Windows 11 on the ProArt PX13
 

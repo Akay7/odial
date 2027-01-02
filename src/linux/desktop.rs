@@ -31,6 +31,8 @@ pub struct Desktop {
     pub places: watch::Receiver<Option<Place>>,
     /// Holds the pointer while it is true. Drop all copies before `close`.
     pub pointer: Option<watch::Sender<bool>>,
+    /// Wants to know whether odial's dial is on. Nobody on Linux does.
+    pub dial: Option<watch::Sender<bool>>,
     /// For `Dial::follow`. No driver on Linux has a dial of its own.
     pub switch: watch::Receiver<Option<bool>>,
     /// For `link`, which gets them over the same connection.
@@ -50,6 +52,7 @@ impl Desktop {
                 windows,
                 places,
                 pointer: Some(pointer),
+                dial: None,
                 switch,
                 previews,
                 kde: Some(kde),
@@ -62,7 +65,7 @@ impl Desktop {
                 let windows = watch::channel(Active::default()).1;
                 let previews = watch::channel(None).1;
                 let places = watch::channel(None).1;
-                Ok(Self { windows, places, pointer: None, switch, previews, kde: None })
+                Ok(Self { windows, places, pointer: None, dial: None, switch, previews, kde: None })
             }
         }
     }
