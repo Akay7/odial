@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::Owned;
 
-use super::window::program_of;
+use super::window::{class_of, program_of};
 use super::{keys, output};
 use crate::config::{Aim, Key, Need, Wheel};
 use crate::dial::Grip;
@@ -34,6 +34,13 @@ use crate::wheel::{AFTER, PATIENCE, Task, Way, direction};
 
 /// How long to wait before the next try to release a button.
 const RETRY_DELAY: Duration = Duration::from_millis(250);
+
+/// The class of the windows of Blender, however it was installed.
+const BLENDER: &str = "GHOST_WindowClass";
+/// How far the middle of Blender's View menu at least is from the sides of its window, and from the
+/// top and the bottom. Measured in version 5.3.1. To the sides, an error of 50 still leads to the
+/// right entry, which is enough for most of its other menus too.
+const ROOM: (f64, f64) = (210.0, 135.0);
 
 /// A part of the desktop in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +59,26 @@ impl Area {
         };
         (inside(x, self.left, self.width), inside(y, self.top, self.height))
     }
+
+    fn middle(&self) -> (f64, f64) {
+        let middle = |from: i32, side: i32| f64::from(from) + f64::from(side) / 2.0;
+        (middle(self.left, self.width), middle(self.top, self.height))
+    }
+
+    fn has(&self, (x, y): (i32, i32)) -> bool {
+        self.pixel((x.into(), y.into())) == (x, y)
+    }
+
+    /// The part of it that is in the other one.
+    fn within(&self, other: &Self) -> Self {
+        let common = |from: i32, side: i32, other: i32, other_side: i32| {
+            let start = from.max(other);
+            (start, ((from + side).min(other + other_side) - start).max(0))
+        };
+        let (left, width) = common(self.left, self.width, other.left, other.width);
+        let (top, height) = common(self.top, self.height, other.top, other.height);
+        Self { left, top, width, height }
+    }
 }
 
 /// How the desktop is at one moment, in pixels.
@@ -61,10 +88,23 @@ pub struct View {
     pub screens: Area,
     /// Of the active window without its frame.
     pub middle: (f64, f64),
+    /// The same window, if it is one of Blender. That moves a menu that does not fit into it.
+    pub bounds: Option<Area>,
     /// How large things are on its screen. 1 is the size without a scale.
     pub scale: f64,
     /// Where the cursor is, unless the active program hides it.
     pub cursor: Option<(i32, i32)>,
+}
+
+/// Where Blender puts the middle of a menu that was opened with the cursor at `place`.
+fn middle_of_menu(window: Area, scale: f64, place: (i32, i32)) -> (i32, i32) {
+    let inside = |place: i32, from: i32, side: i32, room: f64| {
+        let room = (room * scale).round() as i32;
+        // If it does not fit at all, its left and upper side can be seen.
+        place.min(from + side - room).max(from + room)
+    };
+    let x = inside(place.0, window.left, window.width, ROOM.0);
+    (x, inside(place.1, window.top, window.height, ROOM.1))
 }
 
 /// What a wheel needs of Windows. The tests have another one.
@@ -111,30 +151,77 @@ struct Open {
 /// Where the mouse was before the first movement.
 #[derive(Clone, Copy)]
 enum Origin {
-    /// The cursor can be seen, and was here.
-    Cursor { place: (i32, i32), screens: Area, scale: f64 },
+    /// The cursor can be seen, and was at `place`. It goes around `middle`, and does not leave
+    /// `bounds`, if there are any.
+    Cursor {
+        place: (i32, i32),
+        middle: (i32, i32),
+        bounds: Option<Area>,
+        screens: Area,
+        scale: f64,
+    },
     /// A game hides it, and wants to know the movements.
     Hidden,
 }
 
 impl Origin {
-    /// How much further the mouse goes than the configuration says.
-    fn scale(self) -> f64 {
+    fn of(view: &View) -> Self {
+        let &View { screens, scale, cursor, .. } = view;
+        let Some(place) = cursor else { return Self::Hidden };
+        let window = view.bounds.filter(|window| window.has(place));
+        // The mouse cannot go to the rest of it.
+        let bounds = window.map(|window| window.within(&screens));
+        let middle = window
+            .map(|window| middle_of_menu(window, scale, place))
+            .filter(|middle| bounds.is_some_and(|bounds| bounds.has(*middle)))
+            .unwrap_or(place);
+        Self::Cursor { place, middle, bounds, screens, scale }
+    }
+
+    /// How far the mouse goes, if the configuration says `reach`.
+    fn reach(self, reach: f64) -> f64 {
         match self {
-            Self::Cursor { scale, .. } => scale,
-            Self::Hidden => 1.0,
+            Self::Cursor { scale, .. } => reach * scale,
+            Self::Hidden => reach,
         }
     }
 
-    /// Moves the mouse by `by`, which leads to `at`, seen from here. Only hidden movements arrive
-    /// as they are sent. What can be seen, Windows would accelerate.
+    /// Where it goes in the direction `(x, y)`, seen from the middle of the menu.
+    fn target(self, (x, y): (f64, f64), reach: f64) -> (f64, f64) {
+        let mut way = self.reach(reach);
+        if let Self::Cursor { middle, bounds: Some(bounds), .. } = self {
+            // Blender hears nothing of a cursor outside. A shorter way leads to the same entry, or
+            // to none if it is very short.
+            let to_edge = |part: f64, at: i32, from: i32, side: i32| match part {
+                0.0 => f64::INFINITY,
+                part if part < 0.0 => f64::from(from - at) / part,
+                part => f64::from(from + side - 1 - at) / part,
+            };
+            way = way.min(to_edge(x, middle.0, bounds.left, bounds.width));
+            way = way.min(to_edge(y, middle.1, bounds.top, bounds.height));
+        }
+        (x * way, y * way)
+    }
+
+    /// Moves the mouse by `by`, which leads to `at`, seen from the middle of the menu. Only hidden
+    /// movements arrive as they are sent. What can be seen, Windows would accelerate.
     fn movement(self, by: (i32, i32), at: (i32, i32)) -> INPUT {
         match self {
-            Self::Cursor { place, screens, .. } => {
-                let to = (f64::from(place.0 + at.0), f64::from(place.1 + at.1));
+            Self::Cursor { middle, screens, .. } => {
+                let to = (f64::from(middle.0 + at.0), f64::from(middle.1 + at.1));
                 cursor(screens.pixel(to), screens)
             }
             Self::Hidden => keys::movement(by),
+        }
+    }
+
+    /// Moves the mouse from `at` to where it was before, if it is not there.
+    fn way_back(self, at: (i32, i32)) -> Option<INPUT> {
+        match self {
+            Self::Cursor { place, middle, screens, .. } => {
+                ((middle.0 + at.0, middle.1 + at.1) != place).then(|| cursor(place, screens))
+            }
+            Self::Hidden => (at != (0, 0)).then(|| keys::movement((-at.0, -at.1))),
         }
     }
 }
@@ -147,6 +234,12 @@ struct Back {
 fn bring_back(desk: &dyn Desk, movement: INPUT) {
     if let Err(error) = desk.send(&[movement]) {
         warn!("cannot bring the mouse back: {error}");
+    }
+}
+
+fn send(desk: &dyn Desk, events: &[INPUT]) {
+    if let Err(error) = desk.send(events) {
+        warn!("Windows does not take a radial menu now: {error}");
     }
 }
 
@@ -200,17 +293,18 @@ impl Grips {
             return self.send(&[cursor(place, screens)]);
         }
         if let Some((way, origin)) = &open.mouse {
-            let reach = reach * origin.scale();
-            return way.turn((x * reach, y * reach));
+            return way.turn(origin.target((x, y), reach));
         }
-        let View { screens, scale, cursor, .. } = self.desk.view();
-        let origin = match cursor {
-            Some(place) => Origin::Cursor { place, screens, scale },
-            None => Origin::Hidden,
-        };
-        let reach = reach * origin.scale();
+        let origin = Origin::of(&self.desk.view());
+        if let Origin::Cursor { place, middle, .. } = origin
+            && place != middle
+        {
+            // At once. If the finger lifts before `way` has begun, the cursor would otherwise still
+            // be at its place, which is at another entry.
+            send(&*self.desk, &[origin.movement((0, 0), (0, 0))]);
+        }
         let desk = self.desk.clone();
-        let way = Way::start((x * reach, y * reach), reach, move |step| {
+        let way = Way::start(origin.target((x, y), reach), origin.reach(reach), move |step| {
             desk.send(&[origin.movement(step.by, step.at)])
         });
         open.mouse = Some((way, origin));
@@ -219,11 +313,11 @@ impl Grips {
     /// Releases the button, if one is held. The rest of the touch then does nothing.
     fn close(&mut self) {
         let Some(Open { wheel, mouse, .. }) = self.open.take() else { return };
-        if let Some((way, origin)) = mouse {
-            let (x, y) = way.end();
-            if wheel.back && (x, y) != (0, 0) {
-                self.put_back(origin.movement((-x, -y), (0, 0)));
-            }
+        if let Some((way, origin)) = mouse
+            && let Some(movement) = origin.way_back(way.end())
+            && wheel.back
+        {
+            self.put_back(movement);
         }
         self.release(wheel.hold, false);
     }
@@ -275,9 +369,7 @@ impl Grips {
     }
 
     fn send(&self, events: &[INPUT]) {
-        if let Err(error) = self.desk.send(events) {
-            warn!("Windows does not take a radial menu now: {error}");
-        }
+        send(&*self.desk, events);
     }
 }
 
@@ -369,9 +461,11 @@ pub fn view_of(window: HWND) -> View {
         .map(|number| unsafe { GetSystemMetrics(number) });
         // The main screen begins at 0.
         let main = (f64::from(main_width) / 2.0, f64::from(main_height) / 2.0);
+        let inside = inside_of(window);
         View {
             screens: Area { left, top, width, height },
-            middle: middle_of(window).unwrap_or(main),
+            middle: inside.map_or(main, |area| area.middle()),
+            bounds: inside.filter(|_| class_of(window) == BLENDER),
             scale: scale_of(window),
             cursor: visible_cursor(),
         }
@@ -401,8 +495,8 @@ pub fn in_pixels<T>(ask: impl FnOnce() -> T) -> T {
     }
 }
 
-/// Nothing if there is no window that can be seen.
-fn middle_of(window: HWND) -> Option<(f64, f64)> {
+/// This window without its frame. Nothing if there is none that can be seen.
+fn inside_of(window: HWND) -> Option<Area> {
     let mut inside = RECT::default();
     let mut corner = POINT::default();
     // SAFETY: the variables live long enough, and the calls fail if the window is gone.
@@ -414,8 +508,8 @@ fn middle_of(window: HWND) -> Option<(f64, f64)> {
         ClientToScreen(window, &mut corner).ok().ok()?;
     }
     let is_seen = inside.right > 0 && inside.bottom > 0;
-    let middle = |corner: i32, side: i32| f64::from(corner) + f64::from(side) / 2.0;
-    is_seen.then(|| (middle(corner.x, inside.right), middle(corner.y, inside.bottom)))
+    let (width, height) = (inside.right, inside.bottom);
+    is_seen.then_some(Area { left: corner.x, top: corner.y, width, height })
 }
 
 /// That of the screen with most of the window, or of the main one.

@@ -238,7 +238,7 @@ While a settings window of the user is open and not known to be hidden, however 
 - **THEN** the dial stays closed or off
 
 ### Requirement: Holding the centre
-While the dial is on, a touch that started on the centre button and has stayed on it for a second SHALL open the settings, without waiting for the lift. It SHALL NOT be a press, and SHALL leave the dial, its selection and an open function as they are. The rest of that touch SHALL do nothing, and the pointer SHALL be held until it ends.
+While the dial is on and not left to Windows, a touch that started on the centre button and has stayed on it for a second SHALL open the settings, without waiting for the lift. It SHALL NOT be a press, and SHALL leave the dial, its selection and an open function as they are. The rest of that touch SHALL do nothing, and the pointer SHALL be held until it ends.
 
 #### Scenario: Hold
 - **WHEN** a finger rests on the centre for a second without any further touchpad event
@@ -326,3 +326,26 @@ The centre SHALL work as without a key, and on what the dial showed before the k
 #### Scenario: Press
 - **WHEN** a function is selected in the menu, and the user presses the centre while holding Shift
 - **THEN** the selected function opens
+
+### Requirement: App with the dial of Windows
+While the active app has `windows_dial = true` and the touchpad driver switches the dial, a touch of the dial SHALL only hold the pointer. It SHALL NOT select, run or press anything, use a held key or a radial menu, or open the settings, and the dial SHALL NOT be on the screen. If the driver does not switch the dial, the setting SHALL change nothing.
+
+#### Scenario: Turning and pressing
+- **WHEN** the user turns the ring and presses the centre in such an app
+- **THEN** odial only keeps the pointer still
+
+#### Scenario: Holding the centre
+- **WHEN** the user holds the centre for a second in such an app
+- **THEN** the settings of odial do not open
+
+#### Scenario: Going there and back
+- **WHEN** the dial is on the screen, the user goes to such an app and then to another one
+- **THEN** the dial leaves the screen, and is there again with the menu of the other app
+
+#### Scenario: During a touch
+- **WHEN** such an app comes to the front while a finger turns, presses the centre or holds a radial menu open
+- **THEN** that ends, the button of the radial menu is released, and the rest of the touch does nothing
+
+#### Scenario: Without the driver of ASUS
+- **WHEN** nobody but odial switches the dial, as on Linux
+- **THEN** the dial uses the functions of the app

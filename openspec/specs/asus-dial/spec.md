@@ -72,11 +72,15 @@ While the ASUS dial keeps odial from working, the settings window SHALL say so o
 - **THEN** the window no longer mentions it
 
 ### Requirement: Opening with the driver's dial
-When the touchpad driver of ASUS switches its dial on while odial runs and does not pause, odial's dial SHALL also open. After a start, after a pause, and when a driver with its dial on has only just begun to switch odial's dial, that SHALL stay closed.
+When the touchpad driver of ASUS switches its dial on while odial runs and does not pause, odial's dial SHALL also open, and in an app with `windows_dial = true` only as soon as another app is active. After a start, after a pause, and when a driver with its dial on has only just begun to switch odial's dial, that SHALL stay closed.
 
 #### Scenario: Swipe
 - **WHEN** a finger swipes from the corner icon to the centre
 - **THEN** the light goes on, and odial's dial appears on the screen
+
+#### Scenario: Swipe in an app with the dial of Windows
+- **WHEN** the finger does so while an app with `windows_dial = true` is active, and the user then goes to another app
+- **THEN** odial's dial appears with that other app
 
 #### Scenario: Started later
 - **WHEN** odial starts while the light of the dial is on
@@ -133,7 +137,7 @@ Uninstalling odial SHALL give the service, if its installer switched it off and 
 - **THEN** odial is removed without an error, and nothing of ASUS is created
 
 ### Requirement: Dial of Windows
-The touchpad driver of ASUS also reports its dial to Windows, which scrolls with it and opens a menu of its own. While that driver switches the dial and odial's dial is on, odial SHALL take these reports, so that Windows does nothing with them. It SHALL give them back when the dial goes off, when it may not act, and when it ends. It SHALL NOT change a setting for that. If Windows refuses, odial SHALL go on and say so in the log.
+The touchpad driver of ASUS also reports its dial to Windows, which scrolls with it and opens a menu of its own. While that driver switches the dial and odial's dial is on, odial SHALL take these reports, so that Windows does nothing with them. It SHALL give them back when the dial goes off, when an app with `windows_dial = true` is active, when it may not act, and when it ends. It SHALL NOT change a setting for that. If Windows refuses, odial SHALL go on and say so in the log.
 
 #### Scenario: Turning
 - **WHEN** a finger turns in the menu of odial's dial while a window that can scroll is active
@@ -182,3 +186,11 @@ The touchpad driver of ASUS also reports its dial to Windows, which scrolls with
 #### Scenario: Refused
 - **WHEN** Windows does not let odial take the reports
 - **THEN** the dial works, and the log says why Windows reacts too, but not again with each touch for the same reason
+
+#### Scenario: App with the dial of Windows
+- **WHEN** an app with `windows_dial = true` comes to the front, and a finger turns the dial and then holds its centre
+- **THEN** the window scrolls and the menu of Windows opens, or the app reacts in its own way, and odial does nothing
+
+#### Scenario: Back from that app
+- **WHEN** the user then goes to another app and turns the dial
+- **THEN** only odial reacts

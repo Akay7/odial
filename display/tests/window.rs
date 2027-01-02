@@ -52,14 +52,14 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, GUITHREADINFO, GWL_EXSTYLE,
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SendMessageW, SetWindowPos, WINDOW_EX_STYLE,
-    WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    CreateWindowExW, DestroyWindow, EnumWindows, GUITHREADINFO, GWL_EXSTYLE, GetClassNameW,
+    GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOACTIVATE, SWP_NOSIZE, SendMessageW, SetWindowPos, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    WindowFromPoint,
 };
 use windows::core::{BOOL, HSTRING, Owned, w};
 
@@ -251,8 +251,9 @@ fn on_own_desktop(check: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Those of the dial that can be seen on this desktop, from front to back.
-fn windows() -> Vec<HWND> {
+/// Those on this desktop, from front to back. All are asked for at once, because some of Windows
+/// itself come and go there.
+fn all_windows() -> Vec<HWND> {
     extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: it is the list below, which only this uses now.
         unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
@@ -261,6 +262,12 @@ fn windows() -> Vec<HWND> {
     let mut windows = Vec::<HWND>::new();
     // SAFETY: the list lives longer than the call, which fails if there are no windows at all.
     let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut windows as isize)) };
+    windows
+}
+
+/// Those of the dial that can be seen on this desktop, from front to back.
+fn windows() -> Vec<HWND> {
+    let mut windows = all_windows();
     windows.retain(|window| {
         let mut class = [0; 32];
         // SAFETY: always allowed, and it writes at most as much as there is room.
@@ -463,18 +470,8 @@ fn settings_that_are_used_stay_above_a_dial_that_appears() {
         for active in [None, Some(settings), None] {
             layers.show(&picture, (0, 0), || active).unwrap();
             let [above, disc] = windows()[..] else { panic!("no dial") };
-            let place = |window| {
-                let mut at = HWND::default();
-                let mut place = 0;
-                // SAFETY: always allowed. It fails behind the last one.
-                while let Ok(next) = unsafe { FindWindowExW(None, Some(at), None, None) } {
-                    if next == window {
-                        return place;
-                    }
-                    (at, place) = (next, place + 1);
-                }
-                panic!("it is gone")
-            };
+            let order = all_windows();
+            let place = |window| order.iter().position(|other| *other == window).expect("gone");
             let is_settings_first = place(settings) < place(above) && place(above) < place(disc);
             assert_eq!(is_settings_first, active.is_some());
             assert!(style_of(settings).contains(WS_EX_TOPMOST), "both are");

@@ -671,6 +671,47 @@ fn two_entries_for_the_same_app_are_told_apart() {
 }
 
 #[test]
+fn entries_with_the_same_windows_are_told_apart_by_their_names() {
+    // The second kind is of a later version, and has nothing that this one could compare.
+    for what in ["match = [\"kate\"]", "desktop = 2"] {
+        let entry = |name: &str| {
+            format!(
+                "[[app]]\nname = \"{name}\"\n{what}\n[[app.function]]\ntitle = \"{name}\"\npress = {{ command = \"x\" }}\n"
+            )
+        };
+        let names = |document: &Document| -> Vec<_> {
+            document.removed_apps().iter().filter_map(|app| app.name.clone()).collect()
+        };
+        let file = entry("One") + &entry("Two");
+        let mut document = Document::parse(&file).unwrap();
+        document.remove_app(0);
+        assert!(!document.is_menu_unsaved(Menu::App(0)), "{what}");
+        assert_eq!(names(&document), ["One"]);
+
+        let mut document = Document::parse(&file).unwrap();
+        document.rename_app(0, "Two", "kate");
+        assert!(document.removed_apps().is_empty());
+        document.rename_app(0, "Three", "kate");
+        assert!(document.is_menu_unsaved(Menu::App(0)) && !document.is_menu_unsaved(Menu::App(1)));
+        assert_eq!(document.unsaved_functions(Menu::App(0)), [false], "those of One");
+        assert!(document.removed_apps().is_empty());
+    }
+}
+
+#[test]
+fn apps_for_other_titles_are_not_the_same() {
+    let entry = |title: &str| {
+        format!(
+            "[[app]]\nmatch = [\"kate\"]\ntitle = [\"{title}\"]\n[[app.function]]\ntitle = \"T\"\npress = {{ command = \"x\" }}\n"
+        )
+    };
+    let mut document = Document::parse(&(entry("One") + &entry("Two"))).unwrap();
+    document.remove_app(0);
+    document.rename_app(0, "Editor", "kate");
+    assert_eq!(document.removed_apps()[0].titles, ["One"]);
+}
+
+#[test]
 fn the_picture_is_switched_off_for_one_app() {
     let mut document = Document::parse(FILE).unwrap();
     let app = Menu::App(0);
@@ -694,6 +735,38 @@ fn the_picture_is_switched_off_for_one_app() {
     let mut document = Document::parse(&explicit).unwrap();
     document.show_for(0, false);
     assert_eq!(document.text().unwrap(), explicit.replace("show = true", "show = false"));
+}
+
+#[test]
+fn an_app_gets_the_dial_of_windows() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = Menu::App(0);
+    document.use_windows_dial(0, false);
+    assert!(!document.uses_windows_dial(0) && !document.is_changed(), "it is so already");
+
+    document.use_windows_dial(0, true);
+    assert!(document.uses_windows_dial(0) && document.is_menu_unsaved(app));
+    assert!(!document.unsaved_functions(app).contains(&true));
+    let text = document.text().unwrap();
+    let added = "match = [\"kate\", \"code\"]\nwindows_dial = true\n";
+    assert_eq!(text, FILE.replace("match = [\"kate\", \"code\"]\n", added));
+    assert!(Config::parse(&text).unwrap().apps[0].profile.windows_dial);
+
+    document.use_windows_dial(0, false);
+    assert_eq!(document.text().unwrap(), FILE);
+    assert!(!document.is_changed() && !document.is_menu_unsaved(app));
+
+    let explicit =
+        FILE.replace("[\"kate\", \"code\"]\n", "[\"kate\"]\nwindows_dial = false # no\n");
+    let mut document = Document::parse(&explicit).unwrap();
+    document.use_windows_dial(0, true);
+    let changed = explicit.replace("windows_dial = false", "windows_dial = true");
+    assert_eq!(document.text().unwrap(), changed);
+    document.mark_saved(&changed);
+    assert!(!document.is_menu_unsaved(app));
+    document.use_windows_dial(0, false);
+    assert!(document.is_menu_unsaved(app));
+    assert_eq!(document.text().unwrap(), explicit);
 }
 
 #[test]
@@ -1316,4 +1389,85 @@ fn what_a_later_version_knows_of_a_wheel_stays_until_something_else_is_chosen() 
         *function = Function { title: "Zoom".into(), wheel, ..Default::default() };
     });
     assert!(!text.contains("dance") && !text.contains("modifier"), "{text}");
+}
+
+#[test]
+fn an_app_with_the_dial_of_windows_needs_no_functions() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = document.add_app(&["=paint".into()]);
+    let menu = Menu::App(app);
+    assert!(!document.can_be_empty(app) && document.text().is_err());
+    document.use_windows_dial(app, true);
+    assert!(document.can_be_empty(app));
+    let text = document.text().unwrap();
+    assert!(text.contains("[[app]]\nmatch = [\"=paint\"]\nwindows_dial = true\n\n"), "{text}");
+    let draft = document.draft(menu).unwrap();
+    assert_eq!(draft.menu, ConfigMenu::App(app), "it can be tried");
+    assert_eq!(document.drafted_apps().len(), 3);
+
+    document.mark_saved(&text);
+    document.use_windows_dial(app, false);
+    assert!(!document.can_be_empty(app) && document.text().unwrap_err().contains("functions"));
+    assert_eq!(document.draft(menu).unwrap().menu, ConfigMenu::Others);
+}
+
+#[test]
+fn empty_groups_go_with_the_functions() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = Menu::App(0);
+    document.add_function(app, &presets::group("Empty"));
+    document.add_function(app, &function("New"));
+    document.add_function(Menu::App(1), &presets::group("Empty"));
+    document.remove_empty_groups(app);
+    assert_eq!(titles(&document, app), ["Undo", "Terminal", "New"]);
+    assert_eq!(titles(&document, Menu::App(1)), ["Zoom", "Empty"], "only in this menu");
+
+    // One that the file has is of a later version, which can use something else there.
+    let file = "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"Later\"\nfunction = []\nnew = 1\n[[app.function]]\ntitle = \"T\"\npress = { command = \"x\" }\n";
+    let mut document = Document::parse(file).unwrap();
+    for title in ["One", "Two"] {
+        document.add_function(app, &presets::group(title));
+    }
+    document.remove_empty_groups(app);
+    assert_eq!(document.text().unwrap(), file);
+}
+
+#[test]
+fn a_mistake_in_some_apps_is_found() {
+    let mut document = Document::parse(FILE).unwrap();
+    assert!(!document.is_refused_for(&[0, 1]));
+    document.add_function(Menu::App(1), &document.functions(Menu::App(1))[0].clone());
+    assert!(document.text().is_err());
+    assert!(document.is_refused_for(&[1]) && document.is_refused_for(&[0, 1]));
+    assert!(!document.is_refused_for(&[0]) && !document.is_refused_for(&[]));
+}
+
+#[test]
+fn an_app_gets_another_name() {
+    let mut document = Document::parse(FILE).unwrap();
+    let app = Menu::App(0);
+    document.rename_app(0, "My \"editor\"", "kate");
+    assert_eq!(document.apps()[0].name.as_deref(), Some("My \"editor\""));
+    assert!(document.is_menu_unsaved(app) && !document.is_menu_unsaved(Menu::App(1)));
+    assert!(!document.unsaved_functions(app).contains(&true));
+    assert!(document.removed_apps().is_empty(), "it is the same app");
+    let text = document.text().unwrap();
+    let matched = "match = [\"kate\", \"code\"]\n";
+    assert_eq!(text, FILE.replace(matched, &format!("{matched}name = 'My \"editor\"'\n")));
+    assert!(Config::parse(&text).is_ok());
+
+    // Back to what is shown without a name.
+    document.rename_app(0, "kate", "kate");
+    assert_eq!(document.text().unwrap(), FILE);
+
+    // With what stands beside it.
+    let document = Document::parse(&text).unwrap();
+    assert!(!document.is_menu_unsaved(app));
+    let named = text.replace("editor\"'\n", "editor\"' # mine\n");
+    let mut document = Document::parse(&named).unwrap();
+    document.rename_app(0, "Kate", "Kate");
+    assert_eq!(document.text().unwrap(), named.replace("'My \"editor\"'", "\"Kate\""));
+    document.remove_app(0);
+    let removed: Vec<_> = document.removed_apps().iter().map(|app| app.name.clone()).collect();
+    assert_eq!(removed, [Some("My \"editor\"".into())]);
 }

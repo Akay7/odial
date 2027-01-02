@@ -98,15 +98,20 @@ pub fn describe(seen: &Seen, settings: &str) -> Option<Window> {
 
 /// Asks Windows about a window. The thread needs COM for the application id.
 pub fn read(window: HWND) -> Seen {
-    // SAFETY: both write at most as much as the buffer has room for. They do not wait for
-    // windows of other programs.
+    // SAFETY: it writes at most as much as the buffer has room for. It does not wait for windows
+    // of other programs.
     let title = text::<LONGEST_TITLE>(|buffer| unsafe { GetWindowTextW(window, buffer) });
-    let kind = text::<LONGEST_TITLE>(|buffer| unsafe { GetClassNameW(window, buffer) });
+    let kind = class_of(window);
     let owner = if kind == FRAME { app_in(window) } else { Some(window) };
     let program = owner.and_then(program_of);
     let id = id_of(window).or_else(|| app_id(**program.as_ref()?));
     let executable = program.and_then(|program| path_of(*program)).unwrap_or_default();
     Seen { title, kind, executable, id: id.unwrap_or_default() }
+}
+
+pub(super) fn class_of(window: HWND) -> String {
+    // SAFETY: it writes at most as much as the buffer has room for, and does not wait.
+    text::<LONGEST_TITLE>(|buffer| unsafe { GetClassNameW(window, buffer) })
 }
 
 /// What `write` puts into a buffer. It returns the length.

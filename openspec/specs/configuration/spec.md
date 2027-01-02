@@ -76,7 +76,7 @@ The system SHALL provide a layout for known touchpads by vendor and product id. 
 - **THEN** no layout is returned, so the caller can explain what to configure
 
 ### Requirement: Validation
-The system SHALL reject a configuration that cannot work: thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, profiles and groups without functions or with more than 36, functions without any action, groups with anything but a title, an icon and functions, groups in groups, repeated titles in one menu, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
+The system SHALL reject a configuration that cannot work: thresholds outside 1 to 360 degrees, non-positive geometry, negative times, a centre button as large as its dial, menus with more than 36 functions or, unless `windows_dial` is true, without any, functions without any action, groups with anything but a title, an icon and functions, groups in groups, repeated titles in one menu, empty patterns, app entries without a pattern, and menu functions that have both rotation and press actions.
 
 #### Scenario: Misspelled setting
 - **WHEN** a setting name is misspelled
@@ -338,3 +338,18 @@ A function SHALL accept `show`, by default true. A group SHALL NOT.
 #### Scenario: Group
 - **WHEN** a group has `show = false`
 - **THEN** the configuration is refused, and the message says what a group can have
+
+### Requirement: Dial of Windows for an application
+An `[[app]]` entry SHALL accept `windows_dial`, true or false, by default false. With true, the entry SHALL NOT need functions. Where Windows has no such dial, an entry without functions SHALL then have those for all other applications. The setting SHALL be accepted on every system, so that one file fits all.
+
+#### Scenario: One app
+- **WHEN** one of two apps has `windows_dial = true`
+- **THEN** the configuration is accepted, and only that app leaves the dial to Windows
+
+#### Scenario: Without functions
+- **WHEN** an entry has `windows_dial = true` and no functions, and odial runs on Linux
+- **THEN** the configuration is accepted, and the dial has the functions for all other applications in that app
+
+#### Scenario: For all others
+- **WHEN** `[default]` has `windows_dial`
+- **THEN** it is skipped like every unknown setting, and the log names its line

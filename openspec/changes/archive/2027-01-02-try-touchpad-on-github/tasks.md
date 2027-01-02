@@ -16,5 +16,5 @@
 ## 3. Documentation, checks and review
 
 - [x] 3.1 Describe the check in AGENTS.md, and take what it covers from docs/windows-trials.md
-- [ ] 3.2 See it pass on GitHub for a pull request
-- [ ] 3.3 Ask for an independent review and resolve its findings
+- [x] 3.2 See it pass on GitHub for a pull request (number 12)
+- [x] 3.3 Ask for an independent review and resolve its findings. One is left as it is: the driver does not stop its thread early enough if the device is removed, which never happens on a computer that is thrown away

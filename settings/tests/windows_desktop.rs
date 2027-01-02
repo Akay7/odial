@@ -30,12 +30,12 @@ use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, FindWindowExW, GWL_EXSTYLE, GetIconInfo, GetWindowLongPtrW,
+    CreateWindowExW, DefWindowProcW, EnumWindows, GWL_EXSTYLE, GetIconInfo, GetWindowLongPtrW,
     GetWindowRect, HICON, HWND_TOP, HWND_TOPMOST, ICONINFO, RegisterClassW, SET_WINDOW_POS_FLAGS,
     SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
     WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 #[test]
 fn the_window_is_above_the_dial_only_while_it_is_used() {
@@ -90,16 +90,19 @@ fn put(window: HWND, after: HWND) {
     unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, flags) }.unwrap();
 }
 
-/// The names of these windows, from front to back.
+/// The names of these windows, from front to back. All are asked for at once: Windows has some of
+/// its own on a new desktop, and a way from one to the next ends at one that is gone meanwhile.
 fn order<'a>(names: &[(&'a str, HWND)]) -> Vec<&'a str> {
-    let mut found = Vec::new();
-    let mut at = HWND::default();
-    // SAFETY: always allowed. It fails behind the last one.
-    while let Ok(next) = unsafe { FindWindowExW(None, Some(at), None, None) } {
-        found.extend(names.iter().filter(|(_, window)| *window == next).map(|(name, _)| *name));
-        at = next;
+    extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: it is the list below, which only this uses now.
+        unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
+        true.into()
     }
-    found
+    let mut windows = Vec::<HWND>::new();
+    // SAFETY: the list lives longer than the call.
+    unsafe { EnumWindows(Some(add), LPARAM(&raw mut windows as isize)) }.unwrap();
+    let name = |window| names.iter().find(|(_, named)| *named == window).map(|(name, _)| *name);
+    windows.into_iter().filter_map(name).collect()
 }
 
 fn is_topmost(window: HWND) -> bool {

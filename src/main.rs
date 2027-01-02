@@ -136,8 +136,17 @@ async fn run(
         let profile = Arc::new(config.default.clone());
         let light = Lamp::new(light.map(set), switch.clone());
         let opener = Opener::default();
-        let mut hardware =
-            Hardware { config, output, light, wants_dial, pointer, display, settings: opener };
+        let mut hardware = Hardware {
+            config,
+            output,
+            light,
+            wants_dial,
+            is_on: false,
+            leaves_dial: false,
+            pointer,
+            display,
+            settings: opener,
+        };
 
         let switching = if switch.borrow().is_some() {
             "the driver of the touchpad switches the dial"
@@ -184,6 +193,9 @@ struct Hardware<Set> {
     light: Lamp<Set>,
     /// Part of the desktop, like `pointer`.
     wants_dial: Option<watch::Sender<bool>>,
+    /// Whether the dial is on, and whether the active app is to have that of Windows.
+    is_on: bool,
+    leaves_dial: bool,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
     settings: Opener,
@@ -198,10 +210,18 @@ impl<Set> Hardware<Set> {
         // The feed only ends when this sender is gone.
         let _ = self.display.send(update);
     }
+
+    fn tell_desktop(&self) {
+        if let Some(wants_dial) = &self.wants_dial {
+            wants_dial.send_replace(self.is_on && !self.leaves_dial);
+        }
+    }
 }
 
 impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
     fn use_profile(&mut self, profile: &Arc<Profile>) {
+        self.leaves_dial = profile.windows_dial;
+        self.tell_desktop();
         self.show(Update::Profile(profile.clone()));
     }
 
@@ -231,9 +251,8 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         match effect {
             Effect::Switch(on) => {
                 self.light.switch(on);
-                if let Some(dial) = &self.wants_dial {
-                    dial.send_replace(on);
-                }
+                self.is_on = on;
+                self.tell_desktop();
                 info!("dial {}", if on { "on" } else { "off" });
                 self.show(Update::Switch(on));
             }
@@ -296,6 +315,8 @@ mod tests {
             output,
             light: Lamp::new(None::<Switch>, watch::channel(None).1),
             wants_dial: None,
+            is_on: false,
+            leaves_dial: false,
             pointer: None,
             display,
             settings: Opener::new(folder.join("missing"), folder.join("lock")),
@@ -319,6 +340,26 @@ mod tests {
             hardware.perform(Effect::Switch(on)).unwrap();
             assert_eq!(*is_on.borrow(), on);
         }
+    }
+
+    #[test]
+    fn the_desktop_learns_when_windows_may_have_the_dial() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut hardware = hardware(folder.path(), mpsc::unbounded_channel().0);
+        let (wants_dial, is_wanted) = watch::channel(false);
+        hardware.wants_dial = Some(wants_dial);
+        let other = Arc::new(Config::parse("").unwrap().default);
+        let left = Arc::new(Profile { windows_dial: true, ..(*other).clone() });
+        hardware.use_profile(&left);
+        hardware.perform(Effect::Switch(true)).unwrap();
+        assert!(!*is_wanted.borrow());
+        hardware.use_profile(&other);
+        assert!(*is_wanted.borrow());
+        hardware.use_profile(&left);
+        assert!(!*is_wanted.borrow(), "at once, without another effect");
+        hardware.perform(Effect::Switch(false)).unwrap();
+        hardware.use_profile(&other);
+        assert!(!*is_wanted.borrow(), "the dial is off");
     }
 
     #[test]

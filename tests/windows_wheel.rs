@@ -3,9 +3,17 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "shared/job.rs"]
+mod job;
+
+use std::fs;
 use std::io;
+use std::os::windows::io::AsRawHandle;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use job::Job;
 
 use odial::config::{Aim, Key, Wheel};
 use odial::dial::Grip;
@@ -13,21 +21,22 @@ use odial::windows::output::MARK;
 use odial::windows::wheel::{
     Area, Desk, Grips, View, WindowsDesk, does_nothing, in_pixels, takes_input, view_of,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
     MOUSEEVENTF_VIRTUALDESK,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSORINFO, CreateWindowExW, DestroyWindow, GetCursorInfo, GetDesktopWindow,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    CURSOR_SHOWING, CURSORINFO, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorInfo,
+    GetDesktopWindow, RegisterClassW, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 const SCREEN: Area = Area { left: 0, top: 0, width: 1920, height: 1080 };
 /// A window in the middle of one screen, whose program hides the cursor.
-const GAME: View = View { screens: SCREEN, middle: (960.0, 540.0), scale: 1.0, cursor: None };
+const GAME: View =
+    View { screens: SCREEN, middle: (960.0, 540.0), bounds: None, scale: 1.0, cursor: None };
 
 struct State {
     sent: Vec<String>,
@@ -439,6 +448,300 @@ async fn the_mouse_does_not_come_back_for_somebody_else() {
     assert!(rig.take().is_empty(), "odial was stopped, so they may have left");
 }
 
+// A menu close to the edge of the window
+
+/// Blender as far as its round menus go. One that does not fit is moved into the window, and the
+/// entry is the one in the direction from there.
+struct Blender {
+    window: Area,
+    scale: f64,
+    /// Of the menu, to the left, up, to the right and down from its middle.
+    room: [f64; 4],
+    cursor: (i32, i32),
+    /// The middle of the menu, if it is open.
+    menu: Option<(f64, f64)>,
+    picked: Vec<Option<usize>>,
+}
+
+impl Blender {
+    /// Measured in version 5.3.1.
+    const VIEW: [f64; 4] = [208.0, 135.0, 212.0, 135.5];
+
+    fn get(&mut self, event: &str) {
+        if let Some(place) = event.strip_prefix("at ") {
+            let (x, y) = place.split_once(',').unwrap();
+            self.cursor = (x.parse().unwrap(), y.parse().unwrap());
+        } else if event == "+0x29" {
+            let inside = |place: i32, from: i32, side: i32, [before, after]: [f64; 2]| {
+                let (from, to) = (f64::from(from), f64::from(from + side));
+                // The left and the top win if there is no room at all.
+                f64::from(place).min(to - after * self.scale).max(from + before * self.scale)
+            };
+            let Area { left, top, width, height } = self.window;
+            let [to_left, up, to_right, down] = self.room;
+            let x = inside(self.cursor.0, left, width, [to_left, to_right]);
+            self.menu = Some((x, inside(self.cursor.1, top, height, [up, down])));
+        } else {
+            assert_eq!(event, "-0x29");
+            let middle = self.menu.take().unwrap();
+            let way = (f64::from(self.cursor.0) - middle.0, f64::from(self.cursor.1) - middle.1);
+            // Closer than that, it takes none.
+            let entry = (way.0.atan2(-way.1).to_degrees() / 45.0).round() as i32;
+            let is_far = way.0.hypot(way.1) >= 12.0 * self.scale;
+            self.picked.push(is_far.then_some(entry.rem_euclid(8) as usize));
+        }
+    }
+}
+
+/// How the finger points at each entry.
+struct Touch {
+    milliseconds: u64,
+    reach: f64,
+    /// By how many degrees it misses the middle of the entry.
+    beside: f64,
+}
+
+const TOUCH: Touch = Touch { milliseconds: 300, reach: 150.0, beside: 0.0 };
+
+/// What odial sends in Blender if the finger touches the dial at this entry and lifts again.
+async fn events_of(view: View, touch: &Touch, entry: usize) -> Vec<String> {
+    let mut rig = Rig::new(view);
+    let wheel = wheel(Key::KEY_GRAVE, Aim::Mouse);
+    rig.grips.perform(Grip::Open(Wheel { back: true, reach: touch.reach, ..wheel }));
+    rig.point(entry as f64 * 45.0 + touch.beside);
+    wait(touch.milliseconds).await;
+    rig.close();
+    wait(100).await;
+    rig.take()
+}
+
+/// Opens the menu at places near all edges and corners, and in the middle, and takes each entry.
+async fn pick_everywhere(blender: &mut Blender, screens: Area, touch: Touch) {
+    let Area { left, top, width, height } = blender.window;
+    let across = [0, 5, 120, width / 2, width - 90, width - 1];
+    let down = [0, 3, 80, height / 2, height - 1];
+    for cursor in across.iter().flat_map(|x| down.iter().map(|y| (left + *x, top + *y))) {
+        for entry in 0..8 {
+            let (bounds, scale) = (Some(blender.window), blender.scale);
+            let view = View { screens, bounds, scale, cursor: Some(cursor), ..GAME };
+            blender.cursor = cursor;
+            events_of(view, &touch, entry).await.iter().for_each(|event| blender.get(event));
+            let picked = blender.picked.pop().unwrap();
+            assert_eq!(picked, Some(entry), "from {cursor:?} in {:?}", blender.window);
+            assert_eq!(blender.cursor, cursor, "it is back");
+        }
+    }
+}
+
+fn blender(window: Area, scale: f64) -> Blender {
+    let room = Blender::VIEW;
+    Blender { window, scale, room, cursor: (0, 0), menu: None, picked: vec![] }
+}
+
+#[tokio::test(start_paused = true)]
+async fn blender_takes_the_entry_of_the_finger_also_at_the_edge_of_its_window() {
+    // That of the laptop that odial is for, with a scale of 200 %, alone and with a second one on the
+    // left of it.
+    let laptop = Area { width: 2880, height: 1800, ..SCREEN };
+    let both = Area { left: -1920, width: 1920 + 2880, ..laptop };
+    for (window, scale, screens) in [
+        (SCREEN, 1.0, SCREEN),
+        (Area { left: 300, top: 100, width: 1000, height: 700 }, 1.0, SCREEN),
+        // The menu does not fit in there at all.
+        (Area { left: 300, top: 100, width: 300, height: 200 }, 1.0, SCREEN),
+        (laptop, 2.0, laptop),
+        (Area { left: -1920, ..SCREEN }, 1.0, both),
+    ] {
+        pick_everywhere(&mut blender(window, scale), screens, TOUCH).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_finger_can_miss_the_middle_of_an_entry_of_blender() {
+    for reach in [60.0, 150.0, 400.0, 2000.0] {
+        for beside in [-18.0, 18.0] {
+            let touch = Touch { reach, beside, ..TOUCH };
+            pick_everywhere(&mut blender(SCREEN, 1.0), SCREEN, touch).await;
+        }
+    }
+}
+
+/// The finger can lift while the mouse is still on its way. It must not take the entry on the side
+/// where the cursor was.
+#[tokio::test(start_paused = true)]
+async fn a_quick_touch_at_the_edge_takes_the_right_entry_too() {
+    for milliseconds in [20, 50, 100] {
+        let touch = Touch { milliseconds, ..TOUCH };
+        pick_everywhere(&mut blender(SCREEN, 1.0), SCREEN, touch).await;
+    }
+}
+
+/// The mouse cannot go on beyond the edge of the screen. Then no entry is better than another one.
+#[tokio::test(start_paused = true)]
+async fn a_window_that_is_partly_off_the_screen_takes_no_wrong_entry() {
+    let window = |left, top| Area { left, top, width: 1000, height: 700 };
+    for (window, cursor, is_close) in [
+        (window(1400, 300), (1915, 600), true),
+        (window(300, 900), (800, 1070), true),
+        (window(-600, 300), (2, 600), true),
+        (window(300, -300), (800, 3), true),
+        (window(1400, 300), (1610, 600), false),
+    ] {
+        let mut blender = blender(window, 1.0);
+        for entry in 0..8 {
+            let view = View { bounds: Some(window), cursor: Some(cursor), ..GAME };
+            blender.cursor = cursor;
+            events_of(view, &TOUCH, entry).await.iter().for_each(|event| blender.get(event));
+            let picked = blender.picked.pop().unwrap();
+            let is_right = picked == Some(entry) || is_close && picked.is_none();
+            assert!(is_right, "{picked:?} and not {entry} from {cursor:?} in {window:?}");
+            assert_eq!(blender.cursor, cursor);
+        }
+    }
+}
+
+/// So small that the middle of the menu would be outside of it.
+#[tokio::test(start_paused = true)]
+async fn the_mouse_also_stays_in_a_tiny_window_of_blender() {
+    let window = Area { left: 300, top: 300, width: 200, height: 120 };
+    for cursor in [(310, 310), (499, 419), (300, 300)] {
+        for entry in 0..8 {
+            let view = View { bounds: Some(window), cursor: Some(cursor), ..GAME };
+            for event in events_of(view, &TOUCH, entry).await {
+                let Some((x, y)) = event.strip_prefix("at ").and_then(|at| at.split_once(','))
+                else {
+                    continue;
+                };
+                let (x, y): (i32, i32) = (x.parse().unwrap(), y.parse().unwrap());
+                let is_inside = (300..500).contains(&x) && (300..420).contains(&y);
+                assert!(is_inside, "{event} from {cursor:?} to {entry}");
+            }
+        }
+    }
+}
+
+/// Other menus of Blender are wider or narrower, and its preferences can make all of them larger or
+/// smaller.
+#[tokio::test(start_paused = true)]
+async fn a_menu_of_another_size_works_at_the_edge_too() {
+    for room in [
+        [160.0, 135.0, 160.0, 135.0],
+        [260.0, 135.0, 260.0, 135.0],
+        Blender::VIEW.map(|room| room * 1.2),
+        Blender::VIEW.map(|room| room / 1.2),
+    ] {
+        pick_everywhere(&mut Blender { room, ..blender(SCREEN, 1.0) }, SCREEN, TOUCH).await;
+    }
+}
+
+/// The same with a real one, if `ODIAL_BLENDER` says where it is. Its window opens behind the others
+/// for about 40 seconds, and it gets the events from a script, not from Windows.
+#[tokio::test(start_paused = true)]
+async fn a_real_blender_takes_the_entry_of_the_finger_too() {
+    const VIEWS: [&str; 8] =
+        ["Top", "Back", "Right", "View Selected", "Bottom", "View Camera", "Left", "Front"];
+    let Some(program) = std::env::var_os("ODIAL_BLENDER") else {
+        return eprintln!("not tried, because ODIAL_BLENDER is not set");
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let job = Job::new();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blender/view.py");
+    let mut process = Command::new(program)
+        .args(["--factory-startup", "--enable-event-simulate", "--no-window-focus"])
+        .args(["--window-geometry", "60", "60", "1600", "1000", "--python", script, "--"])
+        .arg(folder.path())
+        // Without these, it would replace the last session of the user.
+        .envs(["BLENDER_USER_RESOURCES", "TMP", "TEMP"].map(|name| (name, folder.path())))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    job.add(HANDLE(process.as_raw_handle()));
+    let mut read = |name: &str| {
+        let (file, start) = (folder.path().join(name), Instant::now());
+        while !file.exists() {
+            assert!(start.elapsed() < Duration::from_secs(90), "Blender takes too long");
+            assert_eq!(process.try_wait().unwrap(), None, "Blender has ended");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        fs::read_to_string(file).unwrap()
+    };
+
+    let window = read("window");
+    let [width, height, scale] =
+        window.split(' ').map(|number| number.parse().unwrap()).collect::<Vec<f64>>()[..]
+    else {
+        panic!("{window}")
+    };
+    let area = Area { left: 0, top: 0, width: width as i32, height: height as i32 };
+    let (mut uses, mut expected) = (vec![], vec![]);
+    for x in [3, area.width / 2, area.width - 4] {
+        for y in [3, area.height / 2, area.height - 4] {
+            for (entry, name) in VIEWS.iter().enumerate() {
+                let (bounds, cursor) = (Some(area), Some((x, y)));
+                let view = View { screens: area, bounds, scale, cursor, ..GAME };
+                let events = events_of(view, &TOUCH, entry).await;
+                uses.push(format!("{x},{y};{}", events.join(";")));
+                expected.push(format!("{x},{y}: {name}"));
+            }
+        }
+    }
+    // The whole file at once: Blender waits for it.
+    fs::write(folder.path().join("new"), uses.join("\n")).unwrap();
+    fs::rename(folder.path().join("new"), folder.path().join("events")).unwrap();
+    let picked = read("picked");
+    let places = expected.iter().map(|name| name.split(':').next().unwrap());
+    let picked: Vec<_> =
+        places.zip(picked.lines()).map(|(place, name)| format!("{place}: {name}")).collect();
+    assert_eq!(picked, expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mouse_first_goes_to_the_middle_of_a_menu_that_was_moved() {
+    for (cursor, middle, last) in [
+        ((500, 400), None, "at 650,400"),
+        ((3, 400), Some("at 210,400"), "at 360,400"),
+        ((990, 790), Some("at 790,665"), "at 940,665"),
+    ] {
+        let bounds = Some(Area { left: 0, top: 0, width: 1000, height: 800 });
+        let mut rig = Rig::new(View { bounds, cursor: Some(cursor), ..GAME });
+        // It is there too if the cursor shall not come back.
+        rig.open(Key::KEY_Z, Aim::Mouse);
+        assert_eq!(rig.take(), ["+0x2c"], "Blender has to see the place of the cursor");
+        rig.point(90.0);
+        assert_eq!(rig.take(), middle.as_slice());
+        wait(300).await;
+        rig.close();
+        wait(300).await;
+        let sent = rig.take();
+        assert_eq!(sent[sent.len() - 2..], [last, "-0x2c"]);
+    }
+}
+
+/// Blender hears nothing of a cursor outside.
+#[tokio::test(start_paused = true)]
+async fn the_mouse_stays_in_the_window_of_blender() {
+    let bounds = Some(Area { left: 400, top: 300, width: 1000, height: 600 });
+    for (degrees, last) in [(0.0, "at 800,300"), (180.0, "at 800,899")] {
+        let cursor = Some((800, if degrees == 0.0 { 310 } else { 890 }));
+        let mut rig = Rig::new(View { bounds, cursor, ..GAME });
+        rig.open(Key::KEY_Z, Aim::Mouse);
+        rig.point(degrees);
+        wait(300).await;
+        assert_eq!(rig.take().last().unwrap(), last);
+    }
+}
+
+/// The app in front can be another one by then, such as that of a message.
+#[tokio::test(start_paused = true)]
+async fn a_cursor_outside_of_the_window_is_not_moved_into_it() {
+    let bounds = Some(Area { left: 800, top: 400, width: 1000, height: 600 });
+    let mut rig = Rig::new(View { bounds, ..APP });
+    rig.open(Key::KEY_Z, Aim::Mouse);
+    rig.point(90.0);
+    wait(300).await;
+    assert_eq!(rig.take()[1], "at 315,200");
+}
+
 // Letting go
 
 #[tokio::test(start_paused = true)]
@@ -641,12 +944,16 @@ struct Hidden(HWND);
 
 impl Hidden {
     fn new(left: i32, top: i32, width: i32, height: i32) -> Self {
+        Self::of(w!("STATIC"), left, top, width, height)
+    }
+
+    fn of(class: PCWSTR, left: i32, top: i32, width: i32, height: i32) -> Self {
         let window = in_pixels(|| {
-            // SAFETY: the class is one of Windows, and the texts live for ever.
+            // SAFETY: the class exists, and the texts live for ever.
             unsafe {
                 CreateWindowExW(
                     WS_EX_NOACTIVATE,
-                    w!("STATIC"),
+                    class,
                     None,
                     WS_POPUP,
                     left,
@@ -681,13 +988,30 @@ fn windows_tells_the_place_of_a_window() {
         let (x, y) = (view.middle.0 - middle.0, view.middle.1 - middle.1);
         assert!((0.0..=0.5).contains(&x) && (0.0..=0.5).contains(&y), "{view:?}");
         assert_eq!(view.screens, screens);
+        assert_eq!(view.bounds, None, "only Blender moves its menus");
     }
     // One that is gone, or none at all.
     let main = view_of(HWND::default());
     assert!(main.middle.0 >= 320.0 && main.middle.1 >= 240.0, "{main:?}");
+    assert_eq!(main.bounds, None);
 }
 
-/// 2.5 on the laptop that odial is for.
+#[test]
+fn a_window_of_blender_is_known_by_its_class() {
+    let class = w!("GHOST_WindowClass");
+    let kind = WNDCLASSW { lpfnWndProc: Some(handle), lpszClassName: class, ..Default::default() };
+    // SAFETY: the name lives for ever, and the class is gone with this program.
+    assert_ne!(unsafe { RegisterClassW(&kind) }, 0);
+    let window = Hidden::of(class, 100, 200, 300, 100);
+    let bounds = Area { left: 100, top: 200, width: 300, height: 100 };
+    assert_eq!(view_of(window.0).bounds, Some(bounds));
+}
+
+extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: these come from Windows.
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
 #[test]
 fn windows_tells_the_scale_of_a_window() {
     let window = Hidden::new(10, 10, 200, 100);
@@ -732,7 +1056,7 @@ fn windows_tells_whether_a_program_takes_input() {
 #[test]
 fn windows_tells_where_the_window_and_the_cursor_are() {
     let desk = WindowsDesk;
-    let View { screens, middle, scale, cursor } = desk.view();
+    let View { screens, middle, bounds: _, scale, cursor } = desk.view();
     println!("{screens:?} {middle:?} {scale} {cursor:?}");
     assert!(screens.width >= 640 && screens.height >= 480);
     assert!((1.0..=5.0).contains(&scale), "{scale}");

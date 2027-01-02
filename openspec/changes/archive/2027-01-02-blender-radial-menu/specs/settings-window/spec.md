@@ -21,7 +21,7 @@ The layout for Blender SHALL end with the function View. It SHALL hold the key l
 - **THEN** its menu has Frame by frame, Keyframes, Zoom, Undo and redo, Brush size and View, and nothing is written before saving
 
 #### Scenario: Choosing a view
-- **WHEN** the cursor is over the 3D view of Blender, away from the edges of its window, the user opens View in the menu of the dial, touches the ring, slides to an entry of Blender's menu and lifts
+- **WHEN** the cursor is over the 3D view of Blender, and on Linux away from the edges of its window, the user opens View in the menu of the dial, touches the ring, slides to an entry of Blender's menu and lifts
 - **THEN** Blender shows that view, and the cursor is where it was before the touch
 
 #### Scenario: Nothing in the way

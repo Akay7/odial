@@ -18,7 +18,8 @@ use iced_test::core::theme::Base;
 use iced_test::futures::futures::executor::block_on;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
-use odial::config::{Aim, Modifier};
+use odial::config::{self, Aim, Modifier};
+use odial::preview::Current;
 use odial::scheme::{Contrast, Scheme, Windows};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
@@ -135,6 +136,16 @@ fn programs() -> Vec<Application> {
     names.map(program).into()
 }
 
+/// A program that is not installed, with more than its name in its title.
+fn unknown() -> Current {
+    let window = config::Window {
+        class: "sketch".into(),
+        executable: "sketch.exe".into(),
+        title: "(Unsaved) — Sketch 2.1".into(),
+    };
+    Current { menu: config::Menu::default(), window }
+}
+
 /// How to get to each page.
 fn pages() -> Vec<(&'static str, Vec<Message>)> {
     let app = || Message::Choose(Menu::App(0));
@@ -142,6 +153,9 @@ fn pages() -> Vec<(&'static str, Vec<Message>)> {
     vec![
         ("menu", vec![app()]),
         ("menu-changed", vec![app(), Message::Move(0, 1), Message::PickPreset(3)]),
+        ("windows-dial", vec![app(), Message::WindowsDial(0, true)]),
+        ("rename-app", vec![app(), Message::Rename]),
+        ("new-app", vec![Message::Recalled(unknown())]),
         ("group", vec![app(), Message::Choose(Menu::App(0).group(2))]),
         ("functions", vec![app(), Message::AddFunction]),
         (

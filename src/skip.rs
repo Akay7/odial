@@ -135,7 +135,10 @@ impl Skipper {
         let place = app.span().start;
         let DeValue::Table(app) = app.get_mut() else { return true };
         let is_reduced = self.unknown::<RawApp>(app) | self.functions(app);
-        if !is_reduced || has(app, "function") && (has(app, "match") || has(app, "title")) {
+        let is_left =
+            app.get("windows_dial").is_some_and(|on| on.get_ref().as_bool() == Some(true));
+        let has_use = has(app, "function") || is_left;
+        if !is_reduced || has_use && (has(app, "match") || has(app, "title")) {
             return true;
         }
         let first = |key| app.get(key)?.get_ref().as_array()?.first()?.get_ref().as_str();

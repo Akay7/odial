@@ -769,6 +769,49 @@ fn the_examples_in_the_readme_are_valid() {
 }
 
 #[test]
+fn an_app_can_have_the_dial_of_windows() {
+    let app = |name: &str, line: &str| {
+        let function = "[[app.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\n";
+        format!("[[app]]\nmatch = [\"{name}\"]\n{line}{function}")
+    };
+    let text = [
+        app("paint", "windows_dial = true\n"),
+        app("game", ""),
+        app("kate", "windows_dial = false\n"),
+    ];
+    let config = parse(&text.concat());
+    let are_left = config.apps.iter().map(|app| app.profile.windows_dial);
+    assert_eq!(are_left.collect::<Vec<_>>(), [true, false, false]);
+    assert!(!config.default.windows_dial && config.ignored.is_empty());
+    assert!(config.apps[0].profile.show, "that is another setting");
+    assert!(rejection(&app("paint", "windows_dial = \"yes\"\n")).contains("windows_dial"));
+    // For all others, there is none.
+    let config = parse(
+        "[default]\nwindows_dial = true\n[[default.function]]\ntitle = \"T\"\npress = { command = \"x\" }\n",
+    );
+    assert!(!config.default.windows_dial && config.ignored[0].contains("windows_dial"));
+}
+
+/// The settings do not show them. On Linux, such an app is then like one without an entry.
+#[test]
+fn an_app_with_the_dial_of_windows_needs_no_functions() {
+    let default = "[[default.function]]\ntitle = \"T\"\nclockwise = { scroll = 1 }\n\
+                   modifier = \"shift\"\n";
+    let app = |line: &str| format!("[[app]]\nmatch = [\"paint\"]\n{line}{default}");
+    for line in ["windows_dial = true\n", "windows_dial = true\nfunction = []\n"] {
+        let config = parse(&app(line));
+        let paint = config.apps[0].profile.clone();
+        assert!(paint.windows_dial && config.ignored.is_empty());
+        assert_eq!(paint.quick.len(), 1);
+        assert_eq!(Profile { windows_dial: false, ..paint }, config.default);
+    }
+    assert!(!parse(&app("windows_dial = true\nshow = false\n")).apps[0].profile.show);
+    for line in ["", "windows_dial = false\n"] {
+        assert!(rejection(&app(line)).contains("functions"), "{line}");
+    }
+}
+
+#[test]
 fn the_picture_can_be_off_for_one_app() {
     let function = "[[app.function]]\ntitle = \"Weapon\"\nclockwise = { scroll = -1 }\n";
     let config = |show: &str| parse(&format!("[[app]]\nmatch = [\"game\"]\n{show}{function}"));

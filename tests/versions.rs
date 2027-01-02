@@ -151,6 +151,7 @@ fn every_setting_of_this_version_is_known() {
     let wheel = Wheel { hold: Key::KEY_TAB, aim: Aim::Mouse, reach: 200.0, back: true };
     assert_eq!(game.functions[0].wheel, Some(wheel));
     assert_eq!(game.functions[0].show, Some(false));
+    assert!(game.windows_dial);
 }
 
 #[test]
@@ -344,4 +345,21 @@ fn a_wheel_of_a_later_version_is_used_as_far_as_it_is_known() {
         assert!(config.ignored.iter().any(|note| note.contains("`W` is left out")));
     }
     assert!(rejection("[[default.function]]\ntitle = \"W\"\nwheel = {}\n").contains("hold"));
+}
+
+#[test]
+fn an_app_with_the_dial_of_windows_works_without_what_is_not_known() {
+    let app = |line: &str| {
+        let function = "[[app.function]]\ntitle = \"T\"\npress = { oops = 1 }\n";
+        parse(&format!("[[app]]\nmatch = [\"paint\"]\n{line}oops = 1\n{function}"))
+    };
+    let config = app("windows_dial = true\n");
+    assert_eq!(config.apps[0].patterns, ["paint"]);
+    assert!(config.apps[0].profile.windows_dial);
+    assert!(!config.ignored.iter().any(|note| note.contains("the app `paint`")));
+    for line in ["", "windows_dial = false\n"] {
+        let config = app(line);
+        assert!(config.apps[0].patterns.is_empty(), "{line}");
+        assert!(config.ignored.iter().any(|note| note.contains("the app `paint` is left out")));
+    }
 }

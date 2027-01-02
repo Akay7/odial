@@ -4,7 +4,7 @@
 use std::{io, ptr, slice};
 
 use tracing::warn;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_BAD_LENGTH, HANDLE};
 use windows::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
     TokenElevationTypeFull, TokenElevationTypeLimited,
@@ -84,6 +84,22 @@ impl Rights {
     }
 }
 
+/// How often Windows is asked for the programs at most.
+pub const TRIES: usize = 5;
+
+/// Asks again if Windows cannot list the programs now. That happens while many of them start, as
+/// after signing in, and is over with the next call.
+pub fn unless_busy<T>(mut ask: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let busy = Some(ERROR_BAD_LENGTH.0 as i32);
+    for _ in 1..TRIES {
+        match ask() {
+            Err(error) if error.raw_os_error() == busy => {}
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 /// The user of the program that has made the desktop, normally Explorer. Nothing if there is none,
 /// or if Windows does not tell: an ordinary user only gets to know this about themselves.
 pub fn desktop_user() -> io::Result<Option<String>> {
@@ -98,7 +114,7 @@ pub fn desktop_user() -> io::Result<Option<String>> {
             return Ok(None);
         }
         // Not by opening the program, which an administrator may not do with those of others.
-        WTSEnumerateProcessesW(None, 0, 1, &mut list, &mut count)?;
+        unless_busy(|| Ok(WTSEnumerateProcessesW(None, 0, 1, &mut list, &mut count)?))?;
         let programs = slice::from_raw_parts(list, count as usize);
         let user = programs.iter().find(|program| program.ProcessId == shell);
         let user = user.map(|program| program.pUserSid).filter(|user| !user.0.is_null());

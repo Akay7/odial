@@ -56,6 +56,7 @@ clockwise = { scroll = 1 }
 
 [[app]]
 match = ["game"]
+windows_dial = true
 
 [[app.function]]
 title = "Weapons"

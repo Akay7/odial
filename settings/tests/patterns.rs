@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use odial_settings::applications::{Application, in_time, merged, recognise};
+use odial_settings::applications::{Application, in_time, merged, name_in_title, recognise};
 
 fn application(name: &str, classes: &[&str]) -> Application {
     let classes = classes.iter().map(|class| class.to_string()).collect();
@@ -76,6 +76,47 @@ fn versions_and_packages_of_a_program_are_one() {
 }
 
 #[test]
+fn programs_are_called_by_their_names_alone() {
+    let names = |names: &[&str]| {
+        // Each with a class of its own, so that they are different programs.
+        let programs = names.iter().map(|name| application(name, &[name]));
+        let found = merged(programs.collect()).into_iter();
+        found.map(|program| program.name).collect::<Vec<_>>()
+    };
+    for (long, short) in [
+        ("Krita (x64)", "Krita"),
+        ("Blender 5.3.1.0", "Blender"),
+        ("Python 3.14 (64-bit)", "Python"),
+        ("Tool (X86) v2", "Tool"),
+        ("Player x64", "Player"),
+        ("Player (64 bit)", "Player"),
+        ("Player v8.6 (64-bit x64)", "Player"),
+        ("Player 7.01 (64-разрядная)", "Player"),
+        ("Tool - 1.2", "Tool"),
+        ("Tool: 1.2", "Tool"),
+        ("Tool, Version 1.2", "Tool"),
+        ("Tool v. 1.2", "Tool"),
+        ("Version 1.2", "Version"),
+        ("- 1.2", "- 1.2"),
+        ("Tool -", "Tool -"),
+        ("Doom 3", "Doom 3"),
+        ("Danganronpa V3", "Danganronpa V3"),
+        ("Paint (old)", "Paint (old)"),
+        ("Paint (640x480)", "Paint (640x480)"),
+        ("Paint)", "Paint)"),
+        ("(x64)", "(x64)"),
+        ("1.2", "1.2"),
+    ] {
+        assert_eq!(names(&[long]), [short]);
+    }
+    assert_eq!(names(&["Tool 1.3", "Tool 1.2"]), ["Tool 1.2", "Tool 1.3"]);
+    assert_eq!(names(&["Tool", "tool (x64)", "Kit 1.0"]), ["Kit", "Tool", "tool (x64)"]);
+    // What two versions have in common can still have such an end.
+    let versions = ["Tool 1.2 (x64)", "Tool 1.3 (x64)"].map(|name| application(name, &["tool"]));
+    assert_eq!(merged(versions.into())[0].name, "Tool");
+}
+
+#[test]
 fn the_window_only_waits_for_the_programs_until_its_deadline() {
     let programs = || vec![application("Kate", &["kate"])];
     let (found, receiver) = channel();
@@ -95,4 +136,31 @@ fn the_window_only_waits_for_the_programs_until_its_deadline() {
     let start = Instant::now();
     assert_eq!(in_time(receiver, start + Duration::from_secs(60)).ok(), Some(Vec::new()));
     assert!(start.elapsed() < Duration::from_secs(30), "nobody looks for them");
+}
+
+#[test]
+fn the_title_of_a_window_has_the_name_of_its_program() {
+    for (title, program, name) in [
+        ("(Unsaved) — Blender 5.3.1", "blender", "Blender"),
+        ("[Not Saved]  (33.5 MiB)  - Krita", "krita", "Krita"),
+        ("notes.txt - Notepad++ v8.6", "notepad++", "Notepad++"),
+        ("Blender | scene", "Blender", "Blender"),
+        ("About Blender – page - Blender", "blender", "Blender"),
+        ("Blender 5.3.1", "blender", "Blender"),
+        ("plan — Ärger 1.2", "ärger", "Ärger"),
+        // It is not a word of its own, or not there.
+        ("encoder.rs - Tool", "code", "encoder.rs - Tool"),
+        ("barcode - Tool", "code", "barcode - Tool"),
+        ("codes - Tool", "code", "codes - Tool"),
+        ("Blue Estate - Chapter 2", "BEGame", "Blue Estate - Chapter 2"),
+        (" Blue Estate 1.5 ", "BEGame", "Blue Estate 1.5"),
+        ("one - two", "", "one - two"),
+        ("", "blender", ""),
+        // The number belongs to the name.
+        ("Doom 3", "doom", "Doom 3"),
+        ("Map - Doom 3", "doom", "Doom 3"),
+        ("1.5 - x", "1.5", "1.5"),
+    ] {
+        assert_eq!(name_in_title(title, program), name, "{title}");
+    }
 }
