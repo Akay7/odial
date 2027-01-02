@@ -15,15 +15,15 @@ Tick what works. If something does not work, start an OpenSpec change for it wit
 
 What differs from this also has to be corrected in the README, section "Windows".
 
-- [ ] Put the pointer on a link, turn a full circle, and tap 20 times on the centre and 20 times at the edge of the dial. The pointer stays where it is and nothing is clicked; beside the dial it moves as always.
-- [ ] Press the touchpad down beside the dial, slide onto the dial and let go there. No mouse button stays pressed: moving the pointer afterwards marks or drags nothing.
-- [ ] Rest a finger, and once your palm, on the dial and use another mouse. Its pointer stands still, its wheel works, and it moves again when you lift your hand. Note if the palm disturbs you in daily use.
+GitHub tries the pointer, taps, a press that ends on the dial, another mouse, a killed odial and the menu of the program in front with a virtual touchpad, so these are not listed here.
+
+- [ ] Rest your palm on the dial and use another mouse. Its pointer stands still, its wheel works, and it moves again when you lift your hand. Note if the palm disturbs you in daily use.
 - [ ] Switch the dial on, lock the screen with Win + L, and turn at the picture and at the password field. Nothing happens; after unlocking, the dial is on if its light is, but only comes to the screen when you touch it.
 - [x] Switch the dial on and leave the laptop alone until it sleeps, then wake it up. While the picture with the clock is shown, turning does nothing and no dial appears, but a swipe can still switch the light, because the driver of ASUS does that. When the picture is gone, the dial is on if its light is. Try it once with all windows minimised, too (`pause-at-lock-picture`).
 - [ ] Turn the dial, meanwhile open a program as administrator with the keyboard (Windows key, its name, Ctrl + Shift + Enter), and go back with another mouse. The dial does nothing during the question and in that program; afterwards it works, the mouse moves, and no key is stuck.
-- [ ] Give the File Explorer a menu, then change between it, Firefox with several tabs, an app from the Store, the settings of Windows, the desktop and the taskbar. The dial always has the menu of the app in front, and on the desktop and the taskbar the one for all other apps.
+- [ ] Give the File Explorer a menu, open a folder and another app in front of it, and start odial again. Then click on the folder and turn the dial, and do the same with the taskbar. The dial has the menu of the folder at the first click, and on the taskbar the one for all other apps (`notice-missed-windows`). If `odial.log` with `ODIAL_LOG=odial=debug` says "Windows has not told that another window is active" each time at the first click, Windows 11 leaves these out like the server of GitHub.
 - [ ] Start odial after a restart, and use it after a night of sleep. Each time the dial is on if its light is, and a swipe switches both.
-- [ ] Type `Start-Sleep 5; Get-Process odial | Sort-Object CPU | Select-Object -Last 1 | Stop-Process` in PowerShell, and rest a finger on the dial within the five seconds. When odial ends, another mouse moves the pointer at once although the finger is still there, and after about three seconds the dial works again.
+- [ ] Type `Get-Process odial | Sort-Object CPU | Select-Object -Last 1 | Stop-Process` in PowerShell while odial runs from sign-in. After about three seconds the dial works again.
 - [ ] In PowerShell as administrator, type `Start-Service ASUSDialService` while odial's dial is on, and later `Stop-Service ASUSDialService`. Within three seconds odial's dial goes off and `odial.log` names the service, then it works again; while the service is stopped, nothing of ASUS appears when you swipe or turn.
 - [x] If you have a second account, change to it with "Switch user" while the dial is on. The dial does nothing in the first account until you are back there.
 
@@ -66,6 +66,8 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [ ] In a game with a weapon wheel, add **Radial menu** with its key and **Cursor**. Touch the ring, slide to an entry and lift: the game takes it. Turn several times, fast and slowly: the cursor stays on its circle around the middle of the window.
 - [ ] In a game that hides the cursor, do the same with **Mouse**. Turn several times and stop where you began: the same entry is marked. Note if the view turns along with your finger, because such a game also gets the movement of the finger itself.
 - [ ] In Blender, use **Mouse** with the key Z and **Bring the cursor back afterwards**. The entry where your finger is gets picked, and the cursor is back where it was, also close to the edge of the screen.
+- [ ] Add Blender in the settings, or reset its menu. With the cursor over the 3D view, open **View** on the dial: the dial leaves the screen. Slide to each of the eight entries and lift: Blender shows that view, and the cursor is back. A press on the centre brings the menu of the dial back. Note what happens with the cursor close to the left edge of the window (`blender-radial-menu`).
+- [ ] The same with Blender from the Microsoft Store, added from the list in the settings. Its menu is probably not used, because its window has another id.
 - [x] Hold the menu open and press Ctrl + Shift + Esc, so that the Task Manager comes to the front. Lift, and go back: the key is not stuck. Tried with the page in Firefox.
 - [ ] Type `Start-Sleep 10; Start-Process notepad -Verb RunAs` in PowerShell, go to the game and hold the menu open until Windows asks for an administrator. Lift, and choose **No**: the key is not stuck.
 - [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.

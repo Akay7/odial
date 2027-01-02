@@ -797,6 +797,35 @@ async fn a_late_touch_does_not_keep_the_dial_with_hidden_settings() {
     assert!(log.contains(&"switch false".into()), "{log:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_touch_has_the_functions_of_the_window_that_came_before_it() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    // The loop picks one of two things that are ready by chance.
+    for _ in 0..50 {
+        for (class, steps) in [("org.kde.kate", "scroll 2"), ("firefox", "scroll 1")] {
+            rig.windows.send_replace(window(class, false));
+            rig.touch(&[TOP, TURN, Touch::Up]).await;
+            let log = rig.take_log();
+            assert_eq!(log[1..], ["hold true", steps, "hold false"], "{log:?}");
+        }
+    }
+}
+
+/// The user has begun with the menu that was there. So the touch must not go on with another one.
+#[tokio::test(start_paused = true)]
+async fn a_window_that_comes_during_a_touch_counts_from_the_next_one() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.touch(&[TOP]).await;
+    rig.windows.send_replace(window("org.kde.kate", false));
+    rig.wait(0.01).await;
+    rig.touch(&[TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold true", "profile Undo", "hold false"]);
+    rig.touch(&[TOP, TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold true", "scroll 2", "hold false"]);
+}
+
 /// The settings end while they are hidden: the menus and the windows change at the same time.
 #[tokio::test(start_paused = true)]
 async fn a_reload_does_not_hide_news_about_the_windows() {

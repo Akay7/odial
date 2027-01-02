@@ -34,7 +34,7 @@ const CONTRAST: Windows = Windows::Contrast(Contrast {
 });
 
 /// Where each icon is used first, and its name.
-const ICONS: [(&str, &str); 25] = [
+const ICONS: [(&str, &str); 26] = [
     ("Scroll", "rotation-allowed-symbolic"),
     ("Volume", "audio-volume-medium-symbolic"),
     ("Brightness", "brightness-high"),
@@ -60,6 +60,7 @@ const ICONS: [(&str, &str); 25] = [
     ("Scale", "transform-scale"),
     ("Tracks", "view-media-track"),
     ("Change slide", "view-presentation"),
+    ("View", "view-visible"),
 ];
 
 const fn mode(accent_light: Rgb, accent_dark: Rgb) -> Windows {

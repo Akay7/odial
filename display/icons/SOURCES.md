@@ -31,3 +31,4 @@ Only `odial-display` for Windows contains them. To add one, put the file here, a
 | `transform-scale.svg` | `resize` |
 | `view-media-track.svg` | `timeline` |
 | `view-presentation.svg` | `slide_text` |
+| `view-visible.svg` | `eye` |

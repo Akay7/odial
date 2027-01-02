@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use odial::config::{Active, Config, Menu, Window};
 use odial::windows::events::{self, Events};
 use odial::windows::messages::{Kind, Message, MessageThread};
-use odial::windows::window::{self, Seen, describe};
+use odial::windows::window::{self, LOOK_LIMIT, Seen, describe};
 use tokio::sync::watch;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -18,8 +18,9 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_MINIMIZESTART,
-    OBJID_WINDOW, RegisterClassW, SetWindowTextW, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_MINIMIZESTART, MSG,
+    OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, RegisterClassW, SetWindowTextW, WINDOW_EX_STYLE,
+    WNDCLASSW, WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
@@ -292,7 +293,7 @@ fn news_that_nobody_has_seen_yet_do_not_pile_up() {
 /// Follows what the test calls the active window.
 struct Following {
     active: Arc<AtomicIsize>,
-    thread: MessageThread,
+    follower: window::Following,
     windows: watch::Receiver<Active>,
 }
 
@@ -300,15 +301,15 @@ impl Following {
     fn start(active: HWND) -> Self {
         let active = Arc::new(AtomicIsize::new(active.0 as isize));
         let asked = active.clone();
-        let (thread, windows) =
+        let (follower, windows) =
             window::follow_with(move || HWND(asked.load(Relaxed) as _), SETTINGS.into()).unwrap();
-        Self { active, thread, windows }
+        Self { active, follower, windows }
     }
 
     /// As when Windows tells it.
     fn activate(&self, window: HWND) {
         self.active.store(window.0 as isize, Relaxed);
-        self.thread.post(events::NEWS, 0, 0).unwrap();
+        self.follower.thread.post(events::NEWS, 0, 0).unwrap();
     }
 
     fn until(&self, title: &str) {
@@ -333,6 +334,104 @@ fn another_window_and_each_of_its_titles_are_reported() {
     }
     following.activate(one.window());
     following.until("one");
+}
+
+#[test]
+fn a_window_that_windows_does_not_tell_about_is_found_on_request() {
+    let (one, two) = (window_named("one", None), window_named("two", None));
+    let following = Following::start(one.window());
+    following.until("one");
+    let look = following.follower.looker(PATIENCE);
+    for (window, title) in [(two.window(), "two"), (one.window(), "one")].repeat(20) {
+        following.active.store(window.0 as isize, Relaxed);
+        look();
+        // Without waiting: whoever has asked can rely on it.
+        assert_eq!(following.windows.borrow().window.title, title);
+    }
+}
+
+/// While it finds something out, Windows can let other messages through.
+#[test]
+fn looking_waits_for_a_follower_that_is_busy() {
+    let (one, two) = (window_named("one", None), window_named("two", None));
+    let active = Arc::new(AtomicIsize::new(one.window().0 as isize));
+    let (asked, (is_busy, busy)) = (active.clone(), mpsc::channel());
+    let mut is_first = true;
+    let slow = move || {
+        let window = asked.load(Relaxed);
+        // The first time is before `follow_with` returns.
+        if !std::mem::take(&mut is_first) {
+            let _ = is_busy.send(());
+            let (start, mut message) = (Instant::now(), MSG::default());
+            while start.elapsed() < Duration::from_millis(50) {
+                // SAFETY: `message` lives long enough. Nothing is taken out of the queue.
+                let _ = unsafe { PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE) };
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        HWND(window as _)
+    };
+    let (follower, windows) = window::follow_with(slow, SETTINGS.into()).unwrap();
+    let look = follower.looker(PATIENCE);
+    for (window, title) in [(two.window(), "two"), (one.window(), "one")].repeat(3) {
+        follower.thread.post(events::NEWS, 0, 0).unwrap();
+        // It has already asked for the window by then.
+        busy.recv_timeout(PATIENCE).unwrap();
+        active.store(window.0 as isize, Relaxed);
+        look();
+        assert_eq!(windows.borrow().window.title, title);
+        let start = Instant::now();
+        while busy.recv_timeout(Duration::from_millis(300)).is_ok() {
+            assert!(start.elapsed() < PATIENCE, "it never ends looking");
+        }
+    }
+}
+
+/// It happens at each touch.
+#[test]
+fn looking_at_the_same_window_only_asks_which_one_it_is() {
+    let one = window_named("one", None);
+    let (handle, count) = (one.window().0 as isize, Arc::new(AtomicIsize::new(0)));
+    let counter = count.clone();
+    let active = move || {
+        counter.fetch_add(1, Relaxed);
+        HWND(handle as _)
+    };
+    let (follower, mut windows) = window::follow_with(active, SETTINGS.into()).unwrap();
+    // Once more after the start, see `look_again`.
+    std::thread::sleep(Duration::from_millis(300));
+    windows.mark_unchanged();
+    let before = count.load(Relaxed);
+    let look = follower.looker(PATIENCE);
+    (0..50).for_each(|_| look());
+    // Two each time if it also read the window. What happens on the computer can add a few.
+    let asked = count.load(Relaxed) - before;
+    assert!((50..75).contains(&asked), "{asked}");
+    assert!(!windows.has_changed().unwrap());
+}
+
+/// The finger must not wait for a window that does not answer.
+#[test]
+fn looking_does_not_take_long() {
+    let delay = Arc::new(AtomicIsize::new(0));
+    let asked = delay.clone();
+    let active = move || {
+        std::thread::sleep(Duration::from_millis(asked.load(Relaxed) as u64));
+        HWND::default()
+    };
+    let (follower, _windows) = window::follow_with(active, SETTINGS.into()).unwrap();
+    let look = follower.looker(LOOK_LIMIT);
+    delay.store(1000, Relaxed);
+    let start = Instant::now();
+    look();
+    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    delay.store(0, Relaxed);
+    // Nobody can answer any more.
+    let look = follower.looker(PATIENCE);
+    drop(follower);
+    let start = Instant::now();
+    look();
+    assert!(start.elapsed() < PATIENCE);
 }
 
 /// Nobody tells when the next one is there.

@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use tracing::{info, warn};
 
+use super::desktop::Desktop;
 use super::output::{self, Output, Uinput};
 use super::touchpad;
 pub use super::touchpad::{TouchReader, Touchpad};
@@ -57,7 +58,7 @@ pub struct Usable {
 
 impl Usable {
     /// Must be called within a Tokio runtime.
-    pub fn start(self) -> anyhow::Result<(TouchReader, Output, Option<Light>)> {
+    pub fn start(self, _desktop: &Desktop) -> anyhow::Result<(TouchReader, Output, Option<Light>)> {
         let touches = TouchReader::new(self.events)
             .with_context(|| format!("cannot read {}", self.touchpad.event.display()))?;
         Ok((touches, Output::new(self.uinput), usable_light(self.light)))

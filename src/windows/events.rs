@@ -88,6 +88,11 @@ pub fn seen() -> bool {
     IS_MORE.replace(false)
 }
 
+/// Whether `NEWS` is on its way.
+pub fn are_posted() -> bool {
+    IS_POSTED.get()
+}
+
 /// Windows only calls this while the thread waits for messages.
 extern "system" fn on_event(
     hook: HWINEVENTHOOK,

@@ -371,6 +371,13 @@ const BUSY: isize = 1000;
 
 /// A reader that gets the reports put into the list instead of those of a real touchpad.
 fn reader() -> (TouchReader, Arc<Mutex<Vec<Input>>>) {
+    reader_that_asks(|| {})
+}
+
+/// The same, which calls `before` at the start of each touch.
+fn reader_that_asks(
+    before: impl FnMut() + Send + 'static,
+) -> (TouchReader, Arc<Mutex<Vec<Input>>>) {
     let inputs = Arc::<Mutex<Vec<Input>>>::default();
     let source = inputs.clone();
     let touchpad = device("ASCF1A03&Col02", PX13, PRECISION_TOUCHPAD);
@@ -380,7 +387,7 @@ fn reader() -> (TouchReader, Arc<Mutex<Vec<Input>>>) {
         }
         source.lock().unwrap().get(index.0 as usize).cloned()
     };
-    (TouchReader::with_source(&touchpad, description(), from).unwrap(), inputs)
+    (TouchReader::with_source(&touchpad, description(), from, before).unwrap(), inputs)
 }
 
 /// The same with these reports, after one without a finger.
@@ -462,6 +469,42 @@ async fn reports_touches_and_cancels_them() -> bool {
     assert_eq!(next(&mut reader).await.unwrap(), [Touch::Cancel], "after each silence");
     end(reader);
     true
+}
+
+/// What is found out then has to be there when the touch comes.
+#[tokio::test]
+async fn the_reader_asks_before_each_start_of_a_touch_and_only_then() {
+    let asked = Arc::<Mutex<usize>>::default();
+    let counter = asked.clone();
+    let (mut reader, inputs) = reader_that_asks(move || {
+        // Long enough to be overtaken by a touch that does not wait.
+        thread::sleep(Duration::from_millis(50));
+        *counter.lock().unwrap() += 1;
+    });
+    let input = |data: Vec<u8>| Input { device: 1, size: data.len(), data };
+    let reports = [made::report(0, &[]), finger_at(10), finger_at(12)];
+    inputs.lock().unwrap().extend(reports.into_iter().map(input));
+    for index in [0, 1, 2, 1, 0, 1, 2, 0] {
+        post(&reader, WM_INPUT, 1, index);
+    }
+    // A busy computer can make a silence, and so more touches.
+    let (mut starts, mut ends, mut was_silent) = (0, 0, false);
+    while ends < 2 {
+        for touch in next(&mut reader).await.unwrap() {
+            match touch {
+                Touch::Down(_) => {
+                    starts += 1;
+                    assert!(*asked.lock().unwrap() >= starts, "start {starts} came first");
+                }
+                Touch::Move(_) => {}
+                Touch::Up => ends += 1,
+                Touch::Cancel => (ends, was_silent) = (ends + 1, true),
+            }
+        }
+    }
+    end(reader);
+    // After a silence, there can be another start that nobody has waited for.
+    assert!(was_silent || *asked.lock().unwrap() == starts);
 }
 
 /// Otherwise a touch would end in the middle of a turn.
@@ -581,6 +624,6 @@ fn the_thread_ends_with_the_reader() {
 #[test]
 fn a_touchpad_that_is_gone_before_the_start_is_an_error() {
     let touchpad = device("ASCF1A03&Col02", PX13, PRECISION_TOUCHPAD);
-    let result = TouchReader::new(&touchpad, description());
+    let result = TouchReader::new(&touchpad, description(), || {});
     assert_eq!(result.err().map(|error| error.kind()), Some(std::io::ErrorKind::NotConnected));
 }

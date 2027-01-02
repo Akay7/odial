@@ -28,7 +28,7 @@ fn icons() -> Vec<String> {
     let files = fs::read_dir(folder()).unwrap();
     let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
     let names: Vec<_> = names.filter(|name| name.ends_with(".svg")).collect();
-    assert!(names.len() >= 25, "{names:?}");
+    assert!(names.len() >= 26, "{names:?}");
     names
 }
 
