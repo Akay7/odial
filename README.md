@@ -206,8 +206,8 @@ Many games and some apps have a round menu, for example for weapons, tools or bu
 
 To set it up, start the app or game, hold the centre of the dial for a second and add it. Then choose **Add function** and **Radial menu**, and:
 
-- **Opens with:** the button that opens the menu there. Record a key, or choose a button of the mouse or of an Xbox controller from the list. If you have changed it in the app, take the one that you have there.
-- **Points with:** where the menu opens decides. **Cursor** is for a menu in the middle of the window, as in many games. **Mouse** is for a menu that opens at the cursor, as in Blender, and for games that hide the cursor. With a button of a controller, usually one of the sticks fits.
+- **Opens with:** the button that opens the menu there. Record a key, or choose a button of the mouse from the list. On Linux, the list also has the buttons of an Xbox controller. If you have changed it in the app, take the one that you have there.
+- **Points with:** where the menu opens decides. **Cursor** is for a menu in the middle of the window, as in many games. **Mouse** is for a menu that opens at the cursor, as in Blender, and for games that hide the cursor. On Linux, there are also the two sticks of a controller, which usually fit one of its buttons.
 - **Distance:** how far the cursor or the mouse goes. If nothing is picked, try a larger one.
 - **Bring the cursor back afterwards:** only with **Mouse**. The cursor then returns to where it was. Leave it off in games that hide the cursor, because it would turn the view.
 
@@ -224,21 +224,16 @@ match = ["steam_app_123"]
 title = "Weapons"
 wheel = { hold = "KEY_TAB" }
 # wheel = { hold = "BTN_MIDDLE", aim = "mouse", reach = 300 }
-# wheel = { hold = "BTN_TL", aim = "right-stick" }  # LB
+# wheel = { hold = "BTN_TL", aim = "right-stick" }  # LB, only on Linux
 # wheel = { hold = "KEY_Z", aim = "mouse", back = true }  # the menu for shading in Blender
 ```
 
 - **In games, only use it if you play alone.** Protection against cheating in multiplayer games can take it for a forbidden program, and ban you.
-- For a controller, odial adds a virtual one to the computer, as long as a radial menu in your configuration needs it. On Windows, this needs [a driver](#a-controller-on-windows). All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
+- On Linux, odial adds a virtual controller to the computer, as long as a radial menu in your configuration needs one. All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
+- On Windows, a function with a button or a stick of a controller does nothing, and `odial.log` names it. Games there only see a controller that a driver adds, and odial needs no drivers. Use a key with the cursor or the mouse, which most games take as well.
 - The menu has to open with a button that you hold. Menus that stay open after one press and need a click do not work.
 
 On Windows, the distance grows with the scale of the screen, except with **Mouse** in a game that hides the cursor. If the mouse goes too far there, choose a smaller distance, or switch **Enhance pointer precision** off in the settings of Windows.
-
-#### A controller on Windows
-
-Windows has no way of its own to add a controller that games see. So the buttons and sticks of a controller need the free driver [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), which many other programs for controllers use as well. Everything else works without it, and a key with the cursor or the mouse is enough for most games.
-
-Think about whether you want it: its author ended the project in 2023, so nobody repairs it any more. It does not come with odial, and removing odial leaves it on the computer. To use it, install version 1.22.0 with the rights of an administrator, and sign out and in again. As long as it is missing, a function that needs a controller does nothing, and `odial.log` names it.
 
 ## On-screen dial
 
@@ -401,7 +396,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
 
   In the window, functions with these shortcuts can be moved and renamed like all others.
 - **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
-- **[Radial menus](#radial-menus-of-apps-and-games)** work as on KDE Plasma, except that a controller needs [a driver](#a-controller-on-windows).
+- **[Radial menus](#radial-menus-of-apps-and-games)** work as on KDE Plasma, except that there is no controller.
 - **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
 - **A touchpad that is switched off** in the settings of Windows has no dial either. Windows can also do that by itself while a mouse is connected.
 - **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked or shows the lock picture, and while Windows asks for an administrator. Afterwards it is on again if the light is.

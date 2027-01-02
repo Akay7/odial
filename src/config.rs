@@ -313,7 +313,7 @@ impl Wheel {
         Self::GAMEPAD.contains(&self.hold)
     }
 
-    fn needs(&self, device: Need) -> bool {
+    pub fn needs(&self, device: Need) -> bool {
         match device {
             Need::Cursor => self.aim == Aim::Cursor,
             Need::Mouse => self.aim == Aim::Mouse,

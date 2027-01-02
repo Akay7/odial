@@ -58,8 +58,9 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 57 | Radial menus (`radial-menu`) | On KDE Plasma, the ring can be for a radial menu of an app or game, such as a weapon wheel: a touch holds its button, and the finger points with the cursor, the mouse or a stick of a virtual gamepad. The settings window sets it up | done |
 | 58 | Dial with radial menus (`show-dial-with-radial-menu`) | While the ring points in a radial menu, the dial is on the screen like with every other function, unless it is switched off for the app or for all | done |
 | 59 | Dial for each function (`show-dial-per-function`) | A function can keep the dial off the screen while it is used, and the menu of the app is still shown. The page for the function has a switch for it | done |
-| 60 | Radial menus on Windows (`radial-menu-on-windows`) | The ring can also be for a radial menu on Windows, with keys, the buttons of the mouse, the cursor and the mouse. Buttons and sticks of a controller work if the driver ViGEmBus is installed | done |
+| 60 | Radial menus on Windows (`radial-menu-on-windows`) | The ring can also be for a radial menu on Windows, with keys, the buttons of the mouse, the cursor and the mouse | done |
 | 61 | Dial of Windows (`take-dial-from-windows`) | On Windows, turning the dial no longer scrolls the window under the pointer as well, and holding the centre no longer opens the round menu of Windows | done |
+| 62 | No driver for controllers (`drop-controller-on-windows`) | Radial menus with a button or a stick of a controller only work on Linux, where the kernel has virtual controllers itself. On Windows, odial uses no driver of somebody else for that, and the settings window does not offer them | done |
 
 ## Windows 11 on the ProArt PX13
 

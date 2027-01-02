@@ -63,7 +63,7 @@ With `mouse` and `back = true`, the system SHALL move the mouse back by as much 
 - **THEN** it is nevertheless where it was before the touch
 
 ### Requirement: Pointing with a stick
-With `right-stick` or `left-stick`, the system SHALL push that stick of a virtual gamepad all the way in the direction of the finger. It SHALL let it go back to the middle only after the button is released, so that the game still knows the direction then.
+On KDE Plasma, with `right-stick` or `left-stick`, the system SHALL push that stick of a virtual gamepad all the way in the direction of the finger. It SHALL let it go back to the middle only after the button is released, so that the game still knows the direction then.
 
 #### Scenario: Left bumper
 - **WHEN** the wheel has the button `BTN_TL`, and the finger moves to the right side and lifts
@@ -76,25 +76,6 @@ With `right-stick` or `left-stick`, the system SHALL push that stick of a virtua
 #### Scenario: Next touch at once
 - **WHEN** the finger touches the ring again right after the lift
 - **THEN** the stick is in the middle before the button is pressed again
-
-### Requirement: Virtual gamepad
-The system SHALL have a virtual gamepad as long as the configuration in use has a wheel with a button or a stick of a gamepad, and the user is at the screen. Otherwise there SHALL be none. It SHALL stay when another window becomes active. On Windows, this SHALL only hold if the driver ViGEmBus is installed, adding the gamepad SHALL NOT make the dial wait, and a change that the driver refuses SHALL be sent again.
-
-#### Scenario: Game starts later
-- **WHEN** odial runs with such a configuration and the game starts
-- **THEN** the game finds the gamepad
-
-#### Scenario: Only keys and the cursor
-- **WHEN** all wheels have keys or mouse buttons and point with the cursor or the mouse
-- **THEN** there is no gamepad
-
-#### Scenario: Gamepad not there yet
-- **WHEN** the finger touches the ring on Windows while the gamepad is still being added
-- **THEN** this touch does nothing, and the next one after the gamepad is there works
-
-#### Scenario: Gamepad that takes long
-- **WHEN** Windows needs ten seconds to install the first gamepad
-- **THEN** it is used after that, without a new configuration
 
 ### Requirement: Letting go in every case
 The system SHALL release the button and the stick also when a second finger touches, the dial is switched off, another program comes to the front, the functions or the virtual devices change, another user comes to the screen, or odial ends. The rest of that touch SHALL do nothing.
@@ -112,8 +93,8 @@ The system SHALL release the button and the stick also when a second finger touc
 - **THEN** the button does not stay down, unless Windows refuses the release at that moment, and the stick does not stay pushed
 
 #### Scenario: Killed
-- **WHEN** odial is killed while the wheel is open
-- **THEN** a button and a stick of the gamepad are released at once, and on Linux every other button too
+- **WHEN** odial is killed on KDE Plasma while the wheel is open
+- **THEN** its button and the stick are released at once
 
 ### Requirement: Wheel beside the rest of the dial
 A touch of the ring with a wheel SHALL bring the dial to the screen and keep it there as with other functions, unless the dial is switched off for that function, for that app or for all. The centre SHALL work as for other functions. While the wheel is open, functions for held keys SHALL NOT be used.
@@ -142,19 +123,8 @@ A touch of the ring with a wheel SHALL bring the dial to the screen and keep it 
 - **WHEN** the button of the wheel is the left Alt key, and a function for all apps has the key Alt
 - **THEN** the finger on the ring opens the wheel and does not use that function
 
-### Requirement: Wheel on Windows
-On Windows, a wheel SHALL work with every key that Windows can hold and with the five buttons of a mouse. With a button or a stick of a controller, it SHALL work if the driver ViGEmBus is installed, and otherwise do nothing. A wheel with a key that Windows cannot hold, such as one for the brightness, SHALL do nothing. The log SHALL name each such function and its app once with the reason, and the rest of the configuration SHALL work.
-
-#### Scenario: Same file
-- **WHEN** a configuration has one wheel with Tab and one with the left bumper, and the driver is not installed
-- **THEN** odial starts, the one with Tab works, and the log names the other one and the driver that it needs
-
-#### Scenario: Driver installed later
-- **WHEN** the driver is installed while odial runs, and the configuration is changed or odial starts again
-- **THEN** the wheel with the left bumper works
-
 ### Requirement: Certain release on Windows
-On Windows, if it is not certain that a key or a mouse button of a wheel was released, because a prompt or a program with more rights is in front, the system SHALL release it as soon as Windows takes that. If odial has ended before, it SHALL release the buttons of all wheels in its configuration file that are down when it starts again and its user is at the screen. Until then, pressing the button itself also ends it.
+On Windows, if it is not certain that a key or a mouse button of a wheel was released, because a prompt or a program with more rights is in front, the system SHALL release it as soon as Windows takes that. If odial has ended before, it SHALL release the buttons of all wheels in its configuration file that work on Windows and are down when it starts again and its user is at the screen. Until then, pressing the button itself also ends it.
 
 #### Scenario: Prompt for an administrator
 - **WHEN** Windows asks for an administrator while the wheel is open, the finger lifts, and the user then answers the prompt
@@ -171,3 +141,29 @@ On Windows, if it is not certain that a key or a mouse button of a wheel was rel
 #### Scenario: Nothing held
 - **WHEN** odial starts and no button of a wheel is down
 - **THEN** it sends nothing
+
+#### Scenario: Key of a wheel that does nothing
+- **WHEN** a wheel has Tab and `aim = "right-stick"`, and the user holds Tab while odial starts
+- **THEN** odial does not release it, because it never holds that one
+
+### Requirement: Gamepad only on KDE Plasma
+On KDE Plasma, the system SHALL have a virtual gamepad as long as the configuration in use has a wheel with a button or a stick of a gamepad, and the user is at the screen. Otherwise there SHALL be none. It SHALL stay when another window becomes active. On Windows, there SHALL never be one, and odial SHALL NOT use a driver of somebody else for it.
+
+#### Scenario: Game starts later
+- **WHEN** odial runs with such a configuration and the game starts
+- **THEN** the game finds the gamepad
+
+#### Scenario: Only keys and the cursor
+- **WHEN** all wheels have keys or mouse buttons and point with the cursor or the mouse
+- **THEN** there is no gamepad
+
+### Requirement: What works on Windows
+On Windows, a wheel SHALL work with every key that Windows can hold and with the five buttons of a mouse, and point with the cursor or the mouse. One with a button or a stick of a controller, or with a key that Windows cannot hold, such as one for the brightness, SHALL do nothing. The log SHALL name each such function and its app once with the reason, and the rest of the configuration SHALL work.
+
+#### Scenario: Same file
+- **WHEN** a configuration has one wheel with Tab and one with the left bumper
+- **THEN** odial starts, the one with Tab works, and the log names the other one and says that odial has no controller on Windows
+
+#### Scenario: Key with a stick
+- **WHEN** the wheel has the button Q and `aim = "left-stick"`, and the finger touches the ring
+- **THEN** Q is not pressed

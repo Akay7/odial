@@ -32,8 +32,8 @@ use super::desktop::Desktop;
 use super::keys;
 use super::modifiers::{Modifiers, is_held, modifier};
 use super::value::Quantity;
-use super::wheel::{Grips, WindowsDesk};
-use crate::config::{Action, App, Config, Key, Modifier, Need};
+use super::wheel::{Grips, WindowsDesk, does_nothing};
+use crate::config::{Action, App, Config, Key, Modifier};
 use crate::dial::Grip;
 use crate::output::{keys_used, run_command};
 
@@ -60,7 +60,7 @@ impl Output {
     pub fn new() -> Self {
         let mut brightness = Brightness::default();
         let change_brightness = move |steps| brightness.step(steps);
-        Self::with(send, change_brightness, is_held, Grips::new(WindowsDesk::default()))
+        Self::with(send, change_brightness, is_held, Grips::new(WindowsDesk))
     }
 
     /// `send` gets the events that belong together, `change_brightness` gets steps, and `is_held`
@@ -87,8 +87,7 @@ impl Output {
     pub fn follow(&mut self, _keys: &Modifiers, _desktop: &Desktop) {}
 
     /// Names the keys that `config` uses and Windows does not have, and the radial menus that do
-    /// nothing. Adds a controller if one of them needs it. The first time, it also releases what was
-    /// held when odial was killed.
+    /// nothing. The first time, it also releases what was held when odial was killed.
     pub fn offer(&mut self, config: &Config) -> io::Result<()> {
         for key in keys_used(config) {
             if !keys::has_match(key) && self.named.insert(key) {
@@ -100,10 +99,7 @@ impl Output {
             config.apps.iter().map(|app| (name_of(app), &app.profile)).chain([others])
         {
             for function in profile.all() {
-                let wheel = function.wheel.as_ref();
-                let Some(reason) = wheel.and_then(|wheel| self.grips.does_nothing(wheel)) else {
-                    continue;
-                };
+                let Some(reason) = function.wheel.as_ref().and_then(does_nothing) else { continue };
                 let line = format!("`{}` for {app} does nothing, because {reason}", function.title);
                 if !self.wheels.contains(&line) {
                     warn!("{line}");
@@ -111,7 +107,6 @@ impl Output {
                 }
             }
         }
-        self.grips.want_controller(config.needs(Need::Gamepad));
         // Later, what is down belongs to the user.
         if !std::mem::replace(&mut self.is_used, true) {
             self.grips.release_all(config.functions().filter_map(|function| function.wheel));
@@ -119,7 +114,7 @@ impl Output {
         Ok(())
     }
 
-    /// The mouse belongs to somebody else now, and they must not see the controller.
+    /// The mouse belongs to somebody else now.
     pub fn withdraw(&mut self) -> io::Result<()> {
         self.grips.leave();
         Ok(())

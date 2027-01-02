@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use odial::config::{Aim, Key, Wheel};
 use odial::dial::Grip;
-use odial::windows::gamepad::Controls;
 use odial::windows::output::MARK;
 use odial::windows::wheel::{
-    Area, Desk, Grips, View, WindowsDesk, in_pixels, takes_input, view_of,
+    Area, Desk, Grips, View, WindowsDesk, does_nothing, in_pixels, takes_input, view_of,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -42,15 +41,6 @@ struct State {
     /// Windows does not tell what rights the program in front has.
     is_secret: bool,
     down: Vec<Key>,
-    controller: Controller,
-}
-
-#[derive(Clone, Copy)]
-enum Controller {
-    NoDriver,
-    /// It is still being added, if somebody wants it.
-    Coming,
-    Ready,
 }
 
 #[derive(Clone)]
@@ -82,32 +72,6 @@ impl Desk for TestDesk {
     fn is_down(&self, button: Key) -> bool {
         self.0.lock().unwrap().down.contains(&button)
     }
-
-    fn has_driver(&self) -> bool {
-        !matches!(self.0.lock().unwrap().controller, Controller::NoDriver)
-    }
-
-    fn want_controller(&self, wanted: bool) {
-        let what = if wanted { "controller wanted" } else { "no controller" };
-        self.0.lock().unwrap().sent.push(what.into());
-    }
-
-    fn has_controller(&self) -> bool {
-        matches!(self.0.lock().unwrap().controller, Controller::Ready)
-    }
-
-    fn control(&self, controls: Controls) {
-        self.0.lock().unwrap().sent.push(state(&controls));
-    }
-}
-
-/// What a controller has, in short words: its buttons, and where the left and the right stick are.
-fn state(controls: &Controls) -> String {
-    let bytes = controls.bytes();
-    let axis = |at: usize| i16::from_le_bytes([bytes[at], bytes[at + 1]]);
-    let buttons = u16::from_le_bytes([bytes[0], bytes[1]]);
-    let triggers = if bytes[2..4] == [0, 0] { "" } else { " trigger" };
-    format!("{buttons:#x}{triggers} {},{} {},{}", axis(4), axis(6), axis(8), axis(10))
 }
 
 /// An event in short words: the scan code of a key, a button by its flags, a movement, or the
@@ -156,7 +120,6 @@ impl Rig {
             turns_deaf: false,
             is_secret: false,
             down: vec![],
-            controller: Controller::NoDriver,
         };
         let state = Arc::new(Mutex::new(state));
         Self { grips: Grips::new(TestDesk(state.clone())), state }
@@ -243,7 +206,7 @@ async fn what_windows_cannot_do_is_left_alone() {
         (Key::BTN_TASK, Aim::Mouse),
     ] {
         let mut rig = Rig::new(GAME);
-        assert!(rig.grips.does_nothing(&wheel(hold, aim)).is_some(), "{hold:?}");
+        assert!(does_nothing(&wheel(hold, aim)).is_some(), "{hold:?}");
         rig.open(hold, aim);
         rig.point(90.0);
         wait(300).await;
@@ -252,8 +215,7 @@ async fn what_windows_cannot_do_is_left_alone() {
         assert!(rig.take().is_empty(), "{hold:?} {aim:?}");
     }
     for hold in [Key::KEY_TAB, Key::KEY_VOLUMEUP, Key::BTN_MIDDLE, Key::BTN_EXTRA] {
-        let grips = Rig::new(GAME).grips;
-        assert_eq!(grips.does_nothing(&wheel(hold, Aim::Mouse)), None, "{hold:?}");
+        assert_eq!(does_nothing(&wheel(hold, Aim::Mouse)), None, "{hold:?}");
     }
 }
 
@@ -468,7 +430,6 @@ async fn the_mouse_does_not_come_back_for_somebody_else() {
     use_menu_at_cursor(&mut rig, 300).await;
     rig.take();
     rig.grips.leave();
-    assert_eq!(rig.take(), ["no controller"]);
     wait(500).await;
     assert!(rig.take().is_empty(), "the user has left the screen");
     use_menu_at_cursor(&mut rig, 300).await;
@@ -666,148 +627,11 @@ async fn what_windows_cannot_hold_is_not_released_either() {
     rig.grips.release_all([
         wheel(Key::BTN_TL, Aim::RightStick),
         wheel(Key::KEY_BRIGHTNESSUP, Aim::Cursor),
-        // The driver can have been there when odial was killed.
+        // odial never holds this one, so it belongs to the user.
         wheel(Key::KEY_TAB, Aim::RightStick),
     ]);
     wait(1000).await;
-    assert_eq!(rig.take(), ["-0xf"]);
-}
-
-// A controller
-
-/// With a driver whose controller is ready.
-fn rig_with_controller() -> Rig {
-    let rig = Rig::new(GAME);
-    rig.change(|state| state.controller = Controller::Ready);
-    rig
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_stick_goes_back_after_the_button() {
-    let mut rig = rig_with_controller();
-    rig.open(Key::BTN_TL, Aim::RightStick);
-    assert_eq!(rig.take(), ["0x100 0,0 0,0"]);
-    rig.point(90.0);
-    rig.point(0.0);
-    assert_eq!(rig.take(), ["0x100 0,0 32767,0", "0x100 0,0 0,32767"]);
-    rig.close();
-    assert_eq!(rig.take(), ["0x0 0,0 0,32767"]);
-    wait(50).await;
-    assert!(rig.take().is_empty(), "the game still has to see where it points");
-    wait(20).await;
-    assert_eq!(rig.take(), ["0x0 0,0 0,0"]);
-    wait(1000).await;
     assert!(rig.take().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_next_touch_finds_the_stick_in_its_middle() {
-    let mut rig = rig_with_controller();
-    rig.open(Key::BTN_TL2, Aim::LeftStick);
-    rig.point(180.0);
-    rig.close();
-    let sent = ["0x0 trigger 0,0 0,0", "0x0 trigger 0,-32767 0,0", "0x0 0,-32767 0,0"];
-    assert_eq!(rig.take(), sent);
-    wait(30).await;
-    rig.open(Key::BTN_TL, Aim::RightStick);
-    assert_eq!(rig.take(), ["0x0 0,0 0,0", "0x100 0,0 0,0"]);
-    wait(500).await;
-    assert!(rig.take().is_empty(), "the time of the touch before does not count");
-}
-
-/// Somebody else has the mouse by then, but the stick is odial's own.
-#[tokio::test(start_paused = true)]
-async fn the_stick_also_goes_back_late() {
-    let mut rig = rig_with_controller();
-    rig.open(Key::BTN_TL, Aim::RightStick);
-    rig.point(90.0);
-    rig.close();
-    rig.take();
-    tokio::time::advance(Duration::from_secs(2)).await;
-    wait(100).await;
-    assert_eq!(rig.take(), ["0x0 0,0 0,0"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_short_touch_leaves_the_stick_alone() {
-    let mut rig = rig_with_controller();
-    rig.open(Key::BTN_TL, Aim::RightStick);
-    rig.close();
-    wait(500).await;
-    assert_eq!(rig.take(), ["0x100 0,0 0,0", "0x0 0,0 0,0"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_key_goes_with_a_stick_and_a_button_of_a_controller_with_the_cursor() {
-    let mut rig = rig_with_controller();
-    rig.open(Key::KEY_Q, Aim::LeftStick);
-    rig.point(270.0);
-    rig.close();
-    wait(100).await;
-    assert_eq!(rig.take(), ["+0x10", "0x0 -32767,0 0,0", "-0x10", "0x0 0,0 0,0"]);
-    rig.open(Key::BTN_TR, Aim::Cursor);
-    rig.point(0.0);
-    rig.close();
-    wait(500).await;
-    let sent = ["0x200 0,0 0,0", "at 959,390", "at 960,390", "0x0 0,0 0,0"];
-    assert_eq!(rig.take(), sent);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_controller_that_is_not_there_yet_is_left_alone() {
-    let mut rig = Rig::new(GAME);
-    rig.change(|state| state.controller = Controller::Coming);
-    for (hold, aim) in [(Key::BTN_TL, Aim::RightStick), (Key::KEY_TAB, Aim::LeftStick)] {
-        assert_eq!(rig.grips.does_nothing(&wheel(hold, aim)), None);
-        rig.open(hold, aim);
-        // The rest of this touch does nothing either.
-        rig.change(|state| state.controller = Controller::Ready);
-        rig.point(90.0);
-        rig.close();
-        wait(500).await;
-        assert!(rig.take().is_empty(), "{hold:?}");
-        rig.open(hold, aim);
-        assert_eq!(rig.take().len(), 1, "the next one works");
-        rig.close();
-        rig.take();
-        rig.change(|state| state.controller = Controller::Coming);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn everything_is_released_before_the_controller_goes() {
-    for (hold, aim) in [(Key::BTN_TL, Aim::Cursor), (Key::KEY_TAB, Aim::RightStick)] {
-        let mut rig = rig_with_controller();
-        rig.grips.want_controller(true);
-        rig.open(hold, aim);
-        rig.take();
-        rig.grips.want_controller(false);
-        let sent = rig.take();
-        let release = if hold == Key::KEY_TAB { "-0xf" } else { "0x0 0,0 0,0" };
-        assert_eq!(sent, [release, "no controller"]);
-        rig.point(90.0);
-        rig.close();
-        wait(500).await;
-        assert!(rig.take().is_empty(), "the rest of the touch does nothing");
-    }
-    // A wheel without it goes on.
-    let mut rig = rig_with_controller();
-    rig.open(Key::KEY_TAB, Aim::Cursor);
-    rig.take();
-    rig.grips.want_controller(false);
-    assert_eq!(rig.take(), ["no controller"]);
-    rig.close();
-    assert_eq!(rig.take(), ["-0xf"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_mouse_comes_back_without_the_controller() {
-    let mut rig = Rig::new(GAME);
-    use_menu_at_cursor(&mut rig, 300).await;
-    rig.take();
-    rig.grips.want_controller(false);
-    wait(500).await;
-    assert_eq!(rig.take(), ["no controller", "by -150,0"]);
 }
 
 // The real Windows. This only asks, and has windows that nobody sees.
@@ -849,7 +673,7 @@ impl Drop for Hidden {
 
 #[test]
 fn windows_tells_the_place_of_a_window() {
-    let screens = WindowsDesk::default().view().screens;
+    let screens = WindowsDesk.view().screens;
     for (left, top, width, height) in [(100, 200, 300, 100), (0, 0, 640, 480), (40, 30, 201, 55)] {
         let window = Hidden::new(left, top, width, height);
         let view = view_of(window.0);
@@ -885,7 +709,7 @@ fn windows_tells_where_a_cursor_is_that_can_be_seen() {
     // Somebody can move the mouse meanwhile, or hide the cursor by typing.
     for _ in 0..1000 {
         let before = ask();
-        let cursor = WindowsDesk::default().view().cursor;
+        let cursor = WindowsDesk.view().cursor;
         if before == ask() {
             return assert!(before.is_none() || cursor == before, "{cursor:?} {before:?}");
         }
@@ -907,7 +731,7 @@ fn windows_tells_whether_a_program_takes_input() {
 
 #[test]
 fn windows_tells_where_the_window_and_the_cursor_are() {
-    let desk = WindowsDesk::default();
+    let desk = WindowsDesk;
     let View { screens, middle, scale, cursor } = desk.view();
     println!("{screens:?} {middle:?} {scale} {cursor:?}");
     assert!(screens.width >= 640 && screens.height >= 480);
@@ -921,7 +745,4 @@ fn windows_tells_where_the_window_and_the_cursor_are() {
     // Nobody can hold this one.
     assert!(!desk.is_down(Key::KEY_F24));
     println!("takes input: {:?}", desk.takes_input());
-    // Nobody has asked for one.
-    assert!(!desk.has_controller());
-    println!("driver for a controller: {}", desk.has_driver());
 }

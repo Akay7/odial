@@ -21,7 +21,7 @@ use odial::preview::{self, Current};
 use crate::applications::{Application, bare, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu, Use, Wheel};
-use crate::keys::{Recorder, button_label, buttons_for, is_kept_part, label};
+use crate::keys::{Recorder, button_label, buttons_for, is_kept_part, is_of_controller, label};
 use crate::platform::{applications, words};
 use crate::{file, layouts, presets};
 
@@ -1589,9 +1589,8 @@ fn describe(function: &Function) -> String {
         return format!("Group: {titles}");
     }
     if let Some(wheel) = &function.wheel {
-        let needs_controller = needs_controller(Some(&wheel.hold), wheel.aim);
-        let needs = if needs_controller { words::CONTROLLER_NEEDS } else { "" };
-        return format!("{WHEEL}: {}{needs}", button_label(&wheel.hold));
+        let limit = if works_here(Some(&wheel.hold), wheel.aim) { "" } else { ONLY_ON_LINUX };
+        return format!("{WHEEL}: {}{limit}", button_label(&wheel.hold));
     }
     let parts = [
         ("Right", &function.clockwise),
@@ -1691,11 +1690,14 @@ impl fmt::Display for ListedButton {
     }
 }
 
-/// Whether a button or a way to point is one of a controller.
-fn needs_controller(hold: Option<&str>, aim: Option<Aim>) -> bool {
-    let hold = hold.and_then(|hold| hold.parse().ok());
-    hold.is_some_and(|hold| config::Wheel::GAMEPAD.contains(&hold))
-        || aim.is_some_and(Aim::is_stick)
+/// Behind a radial menu that needs a controller where there is none, and on the page for it.
+const ONLY_ON_LINUX: &str = ", only works on Linux";
+const NO_CONTROLLER: &str = "odial has no controller on Windows, so this does nothing here. Choose \
+                             a key or a button of the mouse, and the cursor or the mouse.";
+
+/// Whether a radial menu with these does something on this system.
+fn works_here(hold: Option<&str>, aim: Option<Aim>) -> bool {
+    words::HAS_CONTROLLER || !hold.is_some_and(is_of_controller) && !aim.is_some_and(Aim::is_stick)
 }
 
 /// How each way to point is called, and when it fits.
@@ -2069,17 +2071,20 @@ impl Editor {
         .spacing(8)
         .align_y(Center)
         .into();
-        let aims = Aim::ALL.map(|aim| {
+        // One that the file has stays in sight until another one is chosen.
+        let is_there = |aim: &Aim| works_here(None, Some(*aim)) || *aim == self.aim();
+        let aims = Aim::ALL.into_iter().filter(is_there).map(|aim| {
             let choice = radio(describe_aim(aim).0, aim, Some(self.aim()), Message::Aim);
             let choice = choice.size(colours.sizes().choice);
             let choice = choice.style(move |_, status| colours.radio(status));
             container(choice).id(format!("aim-{}", aim.name())).into()
         });
-        let note = words::CONTROLLER_NOTE
-            .filter(|_| needs_controller(self.hold.as_deref(), self.aim))
-            .map(|note| hint(note, colours));
-        let points = column![row(aims).spacing(24), hint(describe_aim(self.aim()).1, colours)];
-        let points = points.push(note);
+        let note =
+            (!works_here(self.hold.as_deref(), self.aim)).then(|| hint(NO_CONTROLLER, colours));
+        // What it says about a stick is not true without a controller.
+        let about =
+            works_here(None, Some(self.aim())).then(|| hint(describe_aim(self.aim()).1, colours));
+        let points = column![row(aims).spacing(24)].push(about).push(note);
         let distance = (!self.aim().is_stick()).then(|| {
             let field = field("", &self.reach, colours).id("reach").on_input(Message::Reach);
             let about = hint("From the middle, 10 to 2000", colours);

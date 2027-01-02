@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use odial::config::{Action, Config, Key, Modifier};
 use odial::dial::Grip;
-use odial::windows::gamepad::Controls;
 use odial::windows::keys::{self, code, from_code, shortcut};
 use odial::windows::output::{MARK, Output};
 use odial::windows::wheel::{Area, Desk, Grips, View};
@@ -592,7 +591,7 @@ fn a_key_without_a_match_is_named_once() {
 
 /// Says that Tab is down, and keeps what would be sent.
 #[derive(Clone, Default)]
-struct TestDesk(Arc<Mutex<Vec<Event>>>, Arc<Mutex<Option<&'static str>>>);
+struct TestDesk(Arc<Mutex<Vec<Event>>>);
 
 impl Desk for TestDesk {
     fn send(&self, inputs: &[INPUT]) -> io::Result<()> {
@@ -618,23 +617,6 @@ impl Desk for TestDesk {
     fn is_down(&self, button: Key) -> bool {
         button == Key::KEY_TAB
     }
-
-    fn has_driver(&self) -> bool {
-        *self.1.lock().unwrap() != Some("no driver")
-    }
-
-    fn want_controller(&self, wanted: bool) {
-        let mut controller = self.1.lock().unwrap();
-        if *controller != Some("no driver") {
-            *controller = wanted.then_some("wanted");
-        }
-    }
-
-    fn has_controller(&self) -> bool {
-        false
-    }
-
-    fn control(&self, _: Controls) {}
 }
 
 impl TestDesk {
@@ -659,8 +641,7 @@ fn wheels(all: &[(&str, &str)]) -> Config {
 
 #[test]
 fn a_wheel_that_windows_cannot_use_is_named_once_with_the_reason() {
-    let (mut output, desk) = output_with_desk();
-    *desk.1.lock().unwrap() = Some("no driver");
+    let (mut output, _) = output_with_desk();
     let config = wheels(&[
         ("Weapons", "hold = \"KEY_TAB\""),
         ("Items", "hold = \"BTN_TL\""),
@@ -670,8 +651,7 @@ fn a_wheel_that_windows_cannot_use_is_named_once_with_the_reason() {
     let log = logged(|| output.offer(&config).unwrap());
     let line = |title: &str| log.lines().find(|line| line.contains(title)).unwrap_or_default();
     for title in ["Items", "Gadgets"] {
-        assert!(line(title).contains("does nothing, because it needs a controller"), "{log}");
-        assert!(line(title).contains("ViGEmBus"), "{log}");
+        assert!(line(title).contains("does nothing, because odial has no controller"), "{log}");
     }
     assert!(line("Lamp").contains("does nothing, because Windows cannot hold"), "{log}");
     assert!(!log.contains("Weapons"), "{log}");
@@ -684,8 +664,7 @@ fn a_wheel_that_windows_cannot_use_is_named_once_with_the_reason() {
 /// The settings window calls each new one the same.
 #[test]
 fn wheels_with_the_same_name_are_told_apart_by_their_app() {
-    let (mut output, desk) = output_with_desk();
-    *desk.1.lock().unwrap() = Some("no driver");
+    let (mut output, _) = output_with_desk();
     let wheel = |which: &str, hold: &str| {
         format!("[[{which}.function]]\ntitle = \"Menu\"\nwheel = {{ hold = \"{hold}\" }}\n")
     };
@@ -702,32 +681,13 @@ fn wheels_with_the_same_name_are_told_apart_by_their_app() {
     let log = logged(|| output.offer(&config).unwrap());
     assert_eq!(log.lines().count(), 3, "{log}");
     for (app, reason) in [
-        ("`Menu` for `racer.exe` does nothing", "ViGEmBus"),
-        ("`Menu` for `farm` does nothing", "ViGEmBus"),
+        ("`Menu` for `racer.exe` does nothing", "no controller"),
+        ("`Menu` for `farm` does nothing", "no controller"),
         ("`Menu` for all other apps does nothing", "cannot hold"),
     ] {
         assert!(log.lines().any(|line| line.contains(app) && line.contains(reason)), "{log}");
     }
     assert_eq!(logged(|| output.offer(&config).unwrap()), "");
-}
-
-/// Whoever does not need one has none that other games see.
-#[test]
-fn there_is_a_controller_while_a_wheel_needs_it_and_the_user_is_there() {
-    let (mut output, desk) = output_with_desk();
-    let is_wanted = || desk.1.lock().unwrap().is_some();
-    let (with, without) =
-        (wheels(&[("A", "hold = \"BTN_TL\"")]), wheels(&[("A", "hold = \"KEY_Q\"")]));
-    let log = logged(|| output.offer(&with).unwrap());
-    assert!(is_wanted() && log.is_empty(), "{log}");
-    output.withdraw().unwrap();
-    assert!(!is_wanted());
-    output.offer(&with).unwrap();
-    output.offer(&without).unwrap();
-    assert!(!is_wanted());
-    let stick = wheels(&[("A", "hold = \"KEY_Q\", aim = \"left-stick\"")]);
-    output.offer(&stick).unwrap();
-    assert!(is_wanted());
 }
 
 #[tokio::test(start_paused = true)]

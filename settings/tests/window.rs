@@ -13,7 +13,9 @@ use iced_test::core::widget::operation::scrollable::scroll_to;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{self, Action, Config, Display, Modifier, Size, Style, Window as ActiveWindow};
+use odial::config::{
+    self, Action, Aim, Config, Display, Key, Modifier, Size, Style, Window as ActiveWindow,
+};
 use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
@@ -2931,7 +2933,7 @@ const WHEEL_GAME: &str =
     "[[app]]\nmatch = [\"game\"]\n[[app.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n";
 
 mod radial_menu {
-    use odial::config::{Aim, Key, Wheel};
+    use odial::config::Wheel;
 
     use super::*;
 
@@ -3048,7 +3050,7 @@ mod radial_menu {
         rig.send(vec![Message::Hold("BTN_TL".into())]);
         assert!(!rig.shows("Distance"), "a stick is always pushed all the way");
         rig.finish();
-        assert!(rig.shows(&format!("Radial menu: LB (Xbox controller){DRIVER}")));
+        assert!(rig.shows(&format!("Radial menu: LB (Xbox controller){ELSEWHERE}")));
         rig.click("Save");
         assert!(rig.file().unwrap().ends_with("wheel = { hold = \"BTN_TL\" }\n"));
         assert_eq!(rig.saved("game")[1].wheel.unwrap().aim, Aim::RightStick);
@@ -3072,7 +3074,7 @@ mod radial_menu {
         let wheel = saved_wheel(&mut rig);
         assert_eq!((wheel.hold, wheel.aim), (Key::BTN_TL, Aim::Mouse));
         rig.click_id("change-1".into());
-        rig.click_id("aim-left-stick".into());
+        choose_stick(&mut rig, Aim::LeftStick);
         assert_eq!(saved_wheel(&mut rig).aim, Aim::LeftStick);
     }
 
@@ -3092,7 +3094,7 @@ mod radial_menu {
         assert!(saved_wheel(&mut rig).back);
         rig.click_id("change-1".into());
         assert!(!rig.window.is_changed());
-        rig.click_id("aim-right-stick".into());
+        rig.click_id("aim-cursor".into());
         assert!(!rig.shows(BACK));
         assert!(!saved_wheel(&mut rig).back);
         assert!(!rig.file().unwrap().contains("back"));
@@ -3109,7 +3111,7 @@ mod radial_menu {
             assert!(notice.contains("from 10 to 2000"), "{wrong}: {notice}");
         }
         // A stick has none.
-        rig.click_id("aim-right-stick".into());
+        choose_stick(&mut rig, Aim::RightStick);
         rig.finish();
         rig.click_id("change-1".into());
         rig.click_id("aim-cursor".into());
@@ -3179,8 +3181,8 @@ fn a_wheel_with_another_way_to_point_keeps_everything_beside_it() {
 #[test]
 fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
     for (wheel, aim) in [
-        ("{ hold = \"KEY_TAB\", aim = \"cursor\" }", "aim-cursor"),
-        ("{ hold = \"BTN_TL\", aim = \"left-stick\" }", "aim-left-stick"),
+        ("{ hold = \"KEY_TAB\", aim = \"cursor\" }", Aim::Cursor),
+        ("{ hold = \"BTN_TL\", aim = \"left-stick\" }", Aim::LeftStick),
     ] {
         let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
         let mut rig = Rig::new(&file);
@@ -3188,29 +3190,35 @@ fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
         rig.click_id("change-0".into());
         rig.click_id("aim-mouse".into());
         rig.click_id("back".into());
-        if aim == "aim-left-stick" {
+        if aim == Aim::LeftStick {
             rig.send(vec![Message::Reach("300".into())]);
         }
         assert!(rig.window.is_changed());
-        rig.click_id(aim.into());
+        if aim.is_stick() {
+            choose_stick(&mut rig, aim);
+        } else {
+            rig.click_id(format!("aim-{}", aim.name()));
+        }
         assert!(!rig.window.is_changed(), "{wheel}");
     }
 }
 
-/// The driver, or nothing on Linux, where odial adds a controller itself.
-const DRIVER: &str = if cfg!(target_os = "windows") { ", needs the driver ViGEmBus" } else { "" };
-const DRIVER_NOTE: &str = "A controller needs the driver ViGEmBus, which does not come with odial. \
-                           The README says more about it.";
+/// Only Linux has a way to add one that games see.
+const HAS_CONTROLLER: bool = cfg!(target_os = "linux");
+/// Behind a wheel that does nothing on this system.
+const ELSEWHERE: &str = if HAS_CONTROLLER { "" } else { ", only works on Linux" };
+const NOTE: &str = "odial has no controller on Windows, so this does nothing here. Choose a key \
+                    or a button of the mouse, and the cursor or the mouse.";
 
 #[test]
-fn a_wheel_in_the_list_says_if_it_needs_the_driver() {
+fn a_wheel_in_the_list_says_if_it_only_works_on_linux() {
     for (wheel, expected) in [
         ("{ hold = \"KEY_TAB\" }", "Radial menu: Tab".to_owned()),
-        ("{ hold = \"BTN_TL\" }", format!("Radial menu: LB (Xbox controller){DRIVER}")),
-        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", format!("Radial menu: Q{DRIVER}")),
+        ("{ hold = \"BTN_TL\" }", format!("Radial menu: LB (Xbox controller){ELSEWHERE}")),
+        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", format!("Radial menu: Q{ELSEWHERE}")),
         (
             "{ hold = \"BTN_TR\", aim = \"cursor\" }",
-            format!("Radial menu: RB (Xbox controller){DRIVER}"),
+            format!("Radial menu: RB (Xbox controller){ELSEWHERE}"),
         ),
     ] {
         let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
@@ -3220,31 +3228,117 @@ fn a_wheel_in_the_list_says_if_it_needs_the_driver() {
     }
 }
 
+/// Chooses a stick on the page, where it can be there from the file without working.
+fn choose_stick(rig: &mut Rig, stick: Aim) {
+    if HAS_CONTROLLER {
+        rig.click_id(format!("aim-{}", stick.name()));
+    } else {
+        rig.send(vec![Message::Aim(stick)]);
+    }
+}
+
+/// The ways to point that the page has, by their names in the file.
+fn aims(rig: &Rig) -> Vec<&'static str> {
+    let names = Aim::ALL.map(Aim::name).into_iter();
+    names.filter(|name| rig.ui().find(selector::id(format!("aim-{name}"))).is_ok()).collect()
+}
+
+/// Those with this one, if it is not there anyway.
+fn with(other: Option<&'static str>) -> Vec<&'static str> {
+    let is_there = |name: &&str| {
+        HAS_CONTROLLER || !name.contains("stick") || other.is_some_and(|other| other == *name)
+    };
+    Aim::ALL.map(Aim::name).into_iter().filter(is_there).collect()
+}
+
 #[test]
-fn the_page_of_a_wheel_says_if_it_needs_the_driver() {
-    let has_note = cfg!(target_os = "windows");
+fn a_new_wheel_only_has_what_works_here() {
     let mut rig = Rig::new(WHEEL_GAME);
     rig.click("game");
     rig.click("Add function");
     rig.click("Radial menu");
-    assert!(!rig.shows(DRIVER_NOTE));
-    rig.send(vec![Message::Hold("BTN_TL".into())]);
-    assert_eq!(rig.shows(DRIVER_NOTE), has_note);
-    rig.click_id("aim-cursor".into());
-    assert_eq!(rig.shows(DRIVER_NOTE), has_note, "its button is still one of a controller");
-    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
-    assert!(!rig.shows(DRIVER_NOTE));
-    rig.click_id("aim-left-stick".into());
-    assert_eq!(rig.shows(DRIVER_NOTE), has_note);
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
 }
 
 #[test]
-fn the_list_has_the_buttons_that_a_mouse_has_here() {
+fn a_controller_from_the_file_is_shown_until_something_else_is_chosen() {
+    for (wheel, stick) in [
+        ("{ hold = \"BTN_TL\" }", "right-stick"),
+        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", "left-stick"),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        assert_eq!(aims(&rig), with(Some(stick)), "{wheel}");
+        assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER, "{wheel}");
+        assert!(!rig.window.is_changed());
+
+        rig.click_id("aim-cursor".into());
+        assert_eq!(aims(&rig), with(None), "{wheel}");
+        let is_still_held = wheel.contains("BTN_TL");
+        assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER && is_still_held, "{wheel}");
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(!rig.shows(NOTE), "{wheel}");
+        rig.finish();
+        rig.click("Save");
+        let wheel = rig.saved("game")[0].wheel.unwrap();
+        assert_eq!((wheel.hold, wheel.aim), (Key::BTN_MIDDLE, Aim::Cursor));
+    }
+}
+
+/// Then another button is not enough, and the page has to go on saying so.
+#[test]
+fn a_stick_that_the_file_names_stays_with_another_button() {
+    let wheel = "wheel = { hold = \"BTN_TL\", aim = \"right-stick\" }";
+    let mut rig = Rig::new(&WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel));
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+    assert_eq!(aims(&rig), with(Some("right-stick")));
+    assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER);
+    rig.click_id("aim-mouse".into());
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
+}
+
+#[test]
+fn the_page_does_not_promise_a_controller_where_there_is_none() {
+    const PROMISE: &str = "For games with a controller. There is a virtual one for it as long as \
+                           this is in use. Start the game afterwards, because many only look for a \
+                           controller then.";
+    let mut rig = Rig::new(WHEEL_GAME);
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.click_id("for-wheel".into());
+    rig.send(vec![Message::Hold("BTN_TL".into())]);
+    assert_eq!((rig.shows(PROMISE), rig.shows(NOTE)), (HAS_CONTROLLER, !HAS_CONTROLLER));
+}
+
+/// The right stick was never chosen. It came with the button.
+#[test]
+fn a_stick_goes_with_the_button_of_its_controller() {
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", "wheel = { hold = \"BTN_TL\" }");
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.saved("game")[0].wheel.unwrap().aim, Aim::Cursor);
+}
+
+#[test]
+fn the_list_has_the_buttons_that_there_are_here() {
     let of_the_mouse = buttons_for(None).iter().filter(|name| !is_of_controller(name)).count();
     assert_eq!(of_the_mouse, if cfg!(target_os = "windows") { 5 } else { 8 });
-    assert_eq!(buttons_for(None).len() - of_the_mouse, 17);
+    let of_a_controller = buttons_for(None).len() - of_the_mouse;
+    assert_eq!(of_a_controller, if HAS_CONTROLLER { 17 } else { 0 });
     // What is chosen already is always there, and only once.
-    for hold in ["KEY_TAB", "BTN_TASK", "BTN_SIDE"] {
+    for hold in ["KEY_TAB", "BTN_TASK", "BTN_SIDE", "BTN_TL"] {
         let names = buttons_for(Some(hold));
         assert_eq!(names.iter().filter(|name| **name == hold).count(), 1, "{hold}");
     }

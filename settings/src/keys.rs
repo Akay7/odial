@@ -1,7 +1,7 @@
 //! Keys as the window reports them, as the configuration names them, and as people read them.
 
 use iced::keyboard::key::{Code, Physical};
-use odial::config::Key;
+use odial::config::{Key, Wheel};
 
 use crate::platform::{keys as platform, words};
 
@@ -124,10 +124,17 @@ pub const BUTTONS: [(&str, &str); 25] = [
 /// The buttons that a list shows for a radial menu: what is chosen now, also a key, and all that
 /// there are on this system.
 pub fn buttons_for(chosen: Option<&str>) -> Vec<&str> {
-    let names = BUTTONS.iter().map(|(name, _)| *name);
-    let listed: Vec<_> = names.filter(|name| !words::MISSING_BUTTONS.contains(name)).collect();
+    let is_there = |name: &&str| {
+        !words::MISSING_BUTTONS.contains(name) && (words::HAS_CONTROLLER || !is_of_controller(name))
+    };
+    let listed: Vec<_> = BUTTONS.iter().map(|(name, _)| *name).filter(is_there).collect();
     let other = chosen.filter(|chosen| !listed.contains(chosen));
     other.into_iter().chain(listed).collect()
+}
+
+/// Whether this is a button of a controller.
+pub fn is_of_controller(name: &str) -> bool {
+    name.parse().is_ok_and(|button| Wheel::GAMEPAD.contains(&button))
 }
 
 /// Of a key or a button.

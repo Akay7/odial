@@ -11,7 +11,6 @@ pub mod devices;
 pub mod ending;
 pub mod events;
 pub mod files;
-pub mod gamepad;
 pub mod keys;
 pub mod link;
 pub mod log;

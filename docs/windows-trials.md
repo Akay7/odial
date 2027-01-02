@@ -69,7 +69,7 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [x] Hold the menu open and press Ctrl + Shift + Esc, so that the Task Manager comes to the front. Lift, and go back: the key is not stuck. Tried with the page in Firefox.
 - [ ] Type `Start-Sleep 10; Start-Process notepad -Verb RunAs` in PowerShell, go to the game and hold the menu open until Windows asks for an administrator. Lift, and choose **No**: the key is not stuck.
 - [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.
-- [ ] Install ViGEmBus 1.22.0, sign out and in, and set up a radial menu with LB. `joy.cpl` shows a controller as long as this is in the configuration, a game takes LB and the right stick, and the controller is gone after you remove the function.
+- [ ] Write a function with `wheel = { hold = "BTN_TL" }` into the file, as it could come from Linux. The settings say that it only works on Linux, `odial.log` names it once, and a touch of the ring does nothing.
 
 ## Dial of Windows (`take-dial-from-windows`)
 

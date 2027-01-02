@@ -28,9 +28,5 @@ pub const KEPT_SHORTCUT: Option<&str> =
 
 /// Buttons of the mouse that do not exist here. Two of them would be the fourth and fifth again.
 pub const MISSING_BUTTONS: &[&str] = &["BTN_FORWARD", "BTN_BACK", "BTN_TASK"];
-/// Behind a radial menu that needs a controller, and on the page for it.
-pub const CONTROLLER_NEEDS: &str = ", needs the driver ViGEmBus";
-pub const CONTROLLER_NOTE: Option<&str> = Some(
-    "A controller needs the driver ViGEmBus, which does not come with odial. The README says more \
-     about it.",
-);
+/// Whether odial can add a controller for radial menus. On Windows, that would need a driver.
+pub const HAS_CONTROLLER: bool = false;

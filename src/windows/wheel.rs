@@ -1,9 +1,8 @@
-//! Holds a button for the radial menu of an app or game and points in it: with the cursor, the
-//! mouse or a stick. Windows does not release a key when odial ends, so this has to be certain
-//! itself.
+//! Holds a button for the radial menu of an app or game and points in it with the cursor or the
+//! mouse. Windows does not release a key when odial ends, so this has to be certain itself.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
@@ -27,10 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::Owned;
 
-use super::gamepad::{self, Controls, Gamepad};
 use super::window::program_of;
 use super::{keys, output};
-use crate::config::{Aim, Key, Wheel};
+use crate::config::{Aim, Key, Need, Wheel};
 use crate::dial::Grip;
 use crate::wheel::{AFTER, PATIENCE, Task, Way, direction};
 
@@ -80,26 +78,25 @@ pub trait Desk: Send + Sync + 'static {
     /// Whether a button or key is down, whoever holds it. This is only certain if `takes_input`
     /// says yes.
     fn is_down(&self, button: Key) -> bool;
-    /// Whether there is a driver that can add a controller.
-    fn has_driver(&self) -> bool;
-    /// Adds a controller, which takes a while, or removes it.
-    fn want_controller(&self, wanted: bool);
-    /// Whether it is there by now.
-    fn has_controller(&self) -> bool;
-    /// What is held and pushed on it from now on.
-    fn control(&self, controls: Controls);
 }
 
-fn needs_controller(wheel: &Wheel) -> bool {
-    wheel.holds_gamepad() || wheel.aim.is_stick()
+/// Why this wheel does nothing on Windows, if it does not. It is the end of a sentence.
+pub fn does_nothing(wheel: &Wheel) -> Option<&'static str> {
+    if wheel.needs(Need::Gamepad) {
+        // Games only see one that a driver adds.
+        Some("odial has no controller on Windows")
+    } else if keys::held(wheel.hold).is_none() {
+        Some("Windows cannot hold its button")
+    } else {
+        None
+    }
 }
 
 /// At most one wheel, and what is still to do after it.
 pub struct Grips {
     desk: Arc<dyn Desk>,
     open: Option<Open>,
-    controls: Controls,
-    /// What puts the mouse or the stick back.
+    /// What puts the mouse back.
     back: Option<Back>,
     /// What still has to release these buttons.
     releases: Vec<(Key, Task)>,
@@ -143,62 +140,19 @@ impl Origin {
 }
 
 struct Back {
-    what: Pointer,
+    movement: INPUT,
     task: Task,
 }
 
-/// What points, and how it gets back.
-#[derive(Clone, Copy)]
-enum Pointer {
-    Mouse(INPUT),
-    /// Nothing else is held on the controller by then.
-    Stick,
-}
-
-impl Pointer {
-    fn put_back(self, desk: &dyn Desk) {
-        match self {
-            Self::Mouse(event) => {
-                if let Err(error) = desk.send(&[event]) {
-                    warn!("cannot bring the mouse back: {error}");
-                }
-            }
-            Self::Stick => desk.control(Controls::default()),
-        }
+fn bring_back(desk: &dyn Desk, movement: INPUT) {
+    if let Err(error) = desk.send(&[movement]) {
+        warn!("cannot bring the mouse back: {error}");
     }
 }
 
 impl Grips {
     pub fn new(desk: impl Desk) -> Self {
-        Self {
-            desk: Arc::new(desk),
-            open: None,
-            controls: Controls::default(),
-            back: None,
-            releases: Vec::new(),
-        }
-    }
-
-    /// Why this wheel does nothing now, if it does not. It is the end of a sentence.
-    pub fn does_nothing(&self, wheel: &Wheel) -> Option<&'static str> {
-        if needs_controller(wheel) && !self.desk.has_driver() {
-            Some("it needs a controller, and the driver ViGEmBus for that is not installed")
-        } else if !wheel.holds_gamepad() && keys::held(wheel.hold).is_none() {
-            Some("Windows cannot hold its button")
-        } else {
-            None
-        }
-    }
-
-    /// Adds a controller that games see, or removes it. What it holds is released first.
-    pub fn want_controller(&mut self, wanted: bool) {
-        if !wanted {
-            if self.open.as_ref().is_some_and(|open| needs_controller(&open.wheel)) {
-                self.close();
-            }
-            self.back.take_if(|back| matches!(back.what, Pointer::Stick));
-        }
-        self.desk.want_controller(wanted);
+        Self { desk: Arc::new(desk), open: None, back: None, releases: Vec::new() }
     }
 
     /// Never fails: if Windows takes nothing now, that passes. Must be called within a Tokio
@@ -213,26 +167,20 @@ impl Grips {
 
     fn open(&mut self, wheel: Wheel) {
         self.close();
-        if let Some(Back { what, task }) = self.back.take()
+        if let Some(Back { movement, task }) = self.back.take()
             && !task.is_finished()
         {
-            what.put_back(&*self.desk);
+            bring_back(&*self.desk, movement);
         }
-        if needs_controller(&wheel) && !self.desk.has_controller() {
-            return debug!("no controller yet, so this touch does nothing");
-        }
-        let press = keys::held(wheel.hold);
-        if press.is_none() && !wheel.holds_gamepad() {
+        if does_nothing(&wheel).is_some() {
             return;
         }
+        let Some((press, _)) = keys::held(wheel.hold) else { return };
         // It belongs to this touch now.
         self.releases
             .retain(|(button, task)| !keys::is_same(*button, wheel.hold) && !task.is_finished());
         self.open = Some(Open { wheel, has_pointed: false, mouse: None });
-        match press {
-            Some((press, _)) => self.send(&[press]),
-            None => self.hold(wheel.hold, true),
-        }
+        self.send(&[press]);
     }
 
     fn point(&mut self, degrees: f64) {
@@ -240,10 +188,6 @@ impl Grips {
         let (x, y) = direction(degrees);
         let reach = open.wheel.reach;
         let is_first = !std::mem::replace(&mut open.has_pointed, true);
-        if open.wheel.aim.is_stick() {
-            self.controls.push(open.wheel.aim, (x, y));
-            return self.desk.control(self.controls);
-        }
         if open.wheel.aim == Aim::Cursor {
             let View { screens, middle, scale, .. } = self.desk.view();
             let reach = reach * scale;
@@ -274,61 +218,44 @@ impl Grips {
 
     /// Releases the button, if one is held. The rest of the touch then does nothing.
     fn close(&mut self) {
-        let Some(Open { wheel, has_pointed, mouse }) = self.open.take() else { return };
+        let Some(Open { wheel, mouse, .. }) = self.open.take() else { return };
         if let Some((way, origin)) = mouse {
             let (x, y) = way.end();
             if wheel.back && (x, y) != (0, 0) {
-                self.put_back(Pointer::Mouse(origin.movement((-x, -y), (0, 0))));
+                self.put_back(origin.movement((-x, -y), (0, 0)));
             }
-        } else if has_pointed && wheel.aim.is_stick() {
-            self.put_back(Pointer::Stick);
         }
-        if wheel.holds_gamepad() {
-            self.hold(wheel.hold, false);
-        } else {
-            self.release(wheel.hold, false);
-        }
-        // The stick follows a little later.
-        self.controls = Controls::default();
+        self.release(wheel.hold, false);
     }
 
-    /// Presses or releases a button of the controller.
-    fn hold(&mut self, button: Key, down: bool) {
-        self.controls.hold(button, down);
-        self.desk.control(self.controls);
-    }
-
-    fn put_back(&mut self, what: Pointer) {
+    fn put_back(&mut self, movement: INPUT) {
         let desk = self.desk.clone();
         let start = Instant::now();
         let task = Task::start(async move {
             sleep(AFTER).await;
             // After a long time, somebody else can have the mouse.
-            if matches!(what, Pointer::Stick) || start.elapsed() <= PATIENCE {
-                what.put_back(&*desk);
+            if start.elapsed() <= PATIENCE {
+                bring_back(&*desk, movement);
             }
         });
-        self.back = Some(Back { what, task });
+        self.back = Some(Back { movement, task });
     }
 
-    /// For when the user has left the screen: the mouse is not theirs any more, and nobody else
-    /// gets a controller.
+    /// For when the user has left the screen: the mouse is not theirs any more.
     pub fn leave(&mut self) {
         self.back = None;
-        self.want_controller(false);
     }
 
     /// Releases the buttons of these wheels that are down, for when odial was killed while it held
-    /// one. Must be called within a Tokio runtime.
+    /// one. It never holds those that do nothing. Must be called within a Tokio runtime.
     pub fn release_all(&mut self, wheels: impl IntoIterator<Item = Wheel>) {
-        for wheel in wheels {
+        for wheel in wheels.into_iter().filter(|wheel| does_nothing(wheel).is_none()) {
             self.release(wheel.hold, true);
         }
     }
 
     /// Tries until it is certain that the button is up.
     fn release(&mut self, button: Key, may_be_up: bool) {
-        // Those of a controller go up with it.
         let Some((_, event)) = keys::held(button) else { return };
         let desk = self.desk.clone();
         let mut release = Release { button, event, may_be_up };
@@ -405,10 +332,7 @@ fn cursor((x, y): (i32, i32), screens: Area) -> INPUT {
 }
 
 /// The real one.
-#[derive(Default)]
-pub struct WindowsDesk {
-    gamepad: Mutex<Option<Gamepad>>,
-}
+pub struct WindowsDesk;
 
 impl Desk for WindowsDesk {
     fn send(&self, events: &[INPUT]) -> io::Result<()> {
@@ -427,27 +351,6 @@ impl Desk for WindowsDesk {
 
     fn is_down(&self, button: Key) -> bool {
         keys::is_down(button)
-    }
-
-    fn has_driver(&self) -> bool {
-        gamepad::has_driver()
-    }
-
-    fn want_controller(&self, wanted: bool) {
-        gamepad::keep(&mut self.gamepad.lock().unwrap(), wanted, || {
-            let add = || Gamepad::add().map_err(|error| warn!("cannot add a controller: {error}"));
-            self.has_driver().then(add)?.ok()
-        });
-    }
-
-    fn has_controller(&self) -> bool {
-        self.gamepad.lock().unwrap().as_ref().is_some_and(Gamepad::is_ready)
-    }
-
-    fn control(&self, controls: Controls) {
-        if let Some(gamepad) = &*self.gamepad.lock().unwrap() {
-            gamepad.set(controls);
-        }
     }
 }
 

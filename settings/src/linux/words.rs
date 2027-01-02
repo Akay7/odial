@@ -26,6 +26,5 @@ pub const KEPT_SHORTCUT: Option<&str> = None;
 
 /// Buttons of the mouse that do not exist here.
 pub const MISSING_BUTTONS: &[&str] = &[];
-/// Behind a radial menu that needs a controller, and on the page for it: odial has one itself.
-pub const CONTROLLER_NEEDS: &str = "";
-pub const CONTROLLER_NOTE: Option<&str> = None;
+/// Whether odial can add a controller for radial menus.
+pub const HAS_CONTROLLER: bool = true;
