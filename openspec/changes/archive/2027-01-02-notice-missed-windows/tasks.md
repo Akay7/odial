@@ -14,4 +14,4 @@
 ## 3. Checks and review
 
 - [x] 3.1 Run the checks for both systems
-- [ ] 3.2 Ask for an independent review and resolve its findings
+- [x] 3.2 Ask for an independent review and resolve its findings

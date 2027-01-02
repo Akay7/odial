@@ -4,7 +4,7 @@ name: Windows touchpad
 
 on:
   push:
-    branches: [main, windows-touchpad-trial]
+    branches: [main]
   pull_request:
 
 permissions:
