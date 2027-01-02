@@ -17,9 +17,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
     CM_Get_Device_Interface_ListW, CR_SUCCESS,
 };
-use windows::Win32::Foundation::{
-    ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HANDLE, WAIT_TIMEOUT, WIN32_ERROR,
-};
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HANDLE, WAIT_TIMEOUT};
 use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 use windows::Win32::System::IO::{
     CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
@@ -330,14 +328,6 @@ pub struct Driver {
     pub limit: Duration,
 }
 
-/// With the number that Windows has for it, and not as `windows` packs it.
-fn plain(error: windows::core::Error) -> io::Error {
-    match WIN32_ERROR::from_error(&error) {
-        Some(number) => io::Error::from_raw_os_error(number.0 as i32),
-        None => error.into(),
-    }
-}
-
 impl Bus for Driver {
     fn control(&self, code: u32, input: &[u8]) -> io::Result<()> {
         let driver = HANDLE(self.file.as_raw_handle());
@@ -352,7 +342,7 @@ impl Bus for Driver {
                 DeviceIoControl(driver, code, from, length, None, 0, None, Some(&mut request));
             match started {
                 Err(error) if error.code() != ERROR_IO_PENDING.to_hresult() => {
-                    return Err(plain(error));
+                    return Err(error.into());
                 }
                 _ => {}
             }
@@ -363,7 +353,7 @@ impl Bus for Driver {
                 if CancelIoEx(driver, Some(&request)).is_ok() {
                     let _ = GetOverlappedResult(driver, &request, &mut done, true);
                 }
-                return Err(plain(error));
+                return Err(error.into());
             }
         }
         Ok(())

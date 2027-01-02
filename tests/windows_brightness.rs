@@ -292,9 +292,10 @@ fn the_real_screen_has_a_brightness() {
             assert!(percent <= 100, "{percent}");
             // What it would send for a change. It is not sent.
             let (path, arguments) = panel.request(45).unwrap();
-            assert!(path.to_string().contains("WmiMonitorBrightnessMethods."), "{path}");
+            let path = path.display().to_string();
+            assert!(path.contains("WmiMonitorBrightnessMethods."), "{path}");
             // SAFETY: it only reads.
-            let text = unsafe { arguments.GetObjectText(0) }.unwrap().to_string();
+            let text = unsafe { arguments.GetObjectText(0) }.unwrap().display().to_string();
             for line in ["Timeout = 0;", "Brightness = 45;"] {
                 assert!(text.contains(line), "{text}");
             }

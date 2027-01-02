@@ -147,7 +147,7 @@ mod on_windows {
                     // SAFETY: the file is open, and the length is that of the buffer.
                     let done = unsafe {
                         let file = HANDLE(file.as_raw_handle());
-                        HidD_SetFeature(file, padded.as_ptr().cast(), length as u32)
+                        HidD_SetFeature(file, padded.as_ptr().cast(), length as u32) != 0
                     };
                     let error = io::Error::last_os_error();
                     let result = if done { "works".into() } else { format!("fails: {error}") };
@@ -317,7 +317,7 @@ mod on_windows {
         let has_id = |value: &&HIDP_VALUE_CAPS| {
             // SAFETY: a value that is no range has this one.
             let usage = || unsafe { value.Anonymous.NotRange.Usage };
-            value.UsagePage == DIGITIZER && !value.IsRange && usage() == CONTACT_ID
+            value.UsagePage == DIGITIZER && value.IsRange == 0 && usage() == CONTACT_ID
         };
         Ok(values.iter().filter(has_id).map(|value| value.LinkCollection).collect())
     }

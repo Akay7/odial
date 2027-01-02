@@ -63,7 +63,7 @@ impl Description {
             let is_wanted = move |value: &&HIDP_VALUE_CAPS| {
                 // SAFETY: a value that is no range has this one.
                 let own = || unsafe { value.Anonymous.NotRange.Usage };
-                value.UsagePage == page && !value.IsRange && own() == usage
+                value.UsagePage == page && value.IsRange == 0 && own() == usage
             };
             values.iter().filter(is_wanted)
         };

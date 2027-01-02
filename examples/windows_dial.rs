@@ -173,7 +173,7 @@ mod on_windows {
             }
             // SAFETY: it is a single usage if it is not a range, and that is then the first one.
             let (first, last) = unsafe {
-                if field.IsRange {
+                if field.IsRange != 0 {
                     (field.Anonymous.Range.UsageMin, field.Anonymous.Range.UsageMax)
                 } else {
                     (field.Anonymous.NotRange.Usage, field.Anonymous.NotRange.Usage)

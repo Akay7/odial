@@ -80,7 +80,7 @@ impl Light {
             // SAFETY: the file is open, and the length is the one of the buffer.
             let is_done = unsafe {
                 let file = HANDLE(self.file.as_raw_handle());
-                HidD_SetFeature(file, report.as_ptr().cast(), report.len() as u32)
+                HidD_SetFeature(file, report.as_ptr().cast(), report.len() as u32) != 0
             };
             if !is_done {
                 return Err(io::Error::last_os_error());

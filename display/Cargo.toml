@@ -25,7 +25,7 @@ smithay-client-toolkit = { version = "0.21.1", default-features = false, feature
 # One feature in a line, so that changes made at the same time can be merged.
 [target.'cfg(target_os = "windows")'.dependencies]
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_DirectWrite",
@@ -41,7 +41,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-windows-core = "0.62"
+windows-core = "0.101"
 
 # For the icon and the name in the program. Windows is the computer that builds here.
 [target.'cfg(target_os = "windows")'.build-dependencies]
@@ -53,7 +53,7 @@ tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
 
 # For the tests
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Security",
     "Win32_System_StationsAndDesktops",
 ] }
