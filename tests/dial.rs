@@ -2203,3 +2203,133 @@ fn holding_the_centre_still_opens_the_settings_with_a_wheel() {
     assert_eq!(opens_settings(&rig.wait(1.0)), 1);
     assert_eq!(grips(&rig.slide(at(90.0))), []);
 }
+
+// An app with the dial of Windows
+
+/// The same functions for an app that has it. The keys of all others count there, too.
+fn left_to_windows(functions: &str) -> Arc<Profile> {
+    let functions = functions.replace("[[default.function", "[[app.function");
+    let app = format!("[[app]]\nmatch = [\"paint\"]\nwindows_dial = true\n{functions}");
+    Arc::new(Config::parse(&format!("{KEYS}{app}")).unwrap().apps[0].profile.clone())
+}
+
+impl Rig {
+    /// The driver of the touchpad has switched the dial on.
+    fn followed(functions: &str) -> Self {
+        let mut rig = Self::off(functions);
+        rig.dial.follow(Some(true));
+        rig
+    }
+}
+
+#[test]
+fn a_touch_only_holds_the_pointer_if_windows_has_the_dial() {
+    for functions in [ONE, MENU, PROGRAM, KEYS, WEAPONS] {
+        let mut rig = Rig::followed(MENU);
+        assert_eq!(rig.dial.set_profile(left_to_windows(functions)), []);
+        assert!(!rig.dial.uses_keys());
+        for key in [None, SHIFT] {
+            rig.dial.hold_key(key);
+            assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true)]);
+            for degrees in (10..=720).step_by(10) {
+                assert_eq!(rig.slide(at(f64::from(degrees))), [], "{functions}");
+            }
+            assert_eq!(rig.slide(BUTTON), []);
+            assert!(!rig.dial.waits_for_keys());
+            assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+            assert_eq!(rig.press(), [Effect::HoldPointer(true), Effect::HoldPointer(false)]);
+            rig.down(BUTTON);
+            assert_eq!(rig.dial.deadline(), None, "the settings do not open");
+            assert_eq!(rig.wait(5.0), []);
+            assert_eq!(rig.touch(Touch::Cancel), [Effect::HoldPointer(false)]);
+        }
+    }
+}
+
+#[test]
+fn the_dial_is_not_on_the_screen_while_windows_has_it() {
+    let mut rig = Rig::followed(MENU);
+    rig.down(at(315.0));
+    rig.up();
+    assert_eq!(rig.dial.set_profile(left_to_windows(ONE)), HIDDEN);
+    rig.press();
+    assert_eq!(rig.dial.set_profile(profile(MENU)), [view(None, None)], "it is there again");
+    // Also if the swipe has switched it on there.
+    let mut rig = Rig::off(MENU);
+    rig.dial.follow(Some(false));
+    rig.dial.set_profile(left_to_windows(ONE));
+    let mut on = vec![Effect::Switch(true)];
+    on.extend(HIDDEN);
+    assert_eq!(rig.dial.swiped(Some(true), rig.now), on);
+    assert_eq!(rig.dial.set_profile(profile(MENU)), [view(None, None)]);
+}
+
+#[test]
+fn a_function_for_a_key_ends_when_windows_gets_the_dial() {
+    let mut rig = Rig::followed(KEYS);
+    rig.dial.hold_key(SHIFT);
+    assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), VOLUME]);
+    assert_eq!(rig.dial.set_profile(left_to_windows(ONE)), HIDDEN);
+    assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL);
+    assert_eq!(rig.up(), [Effect::HoldPointer(false)]);
+    assert_eq!(rig.dial.hold_key(None), []);
+}
+
+#[test]
+fn what_a_touch_does_ends_when_windows_gets_the_dial() {
+    for (functions, start) in [(MENU, at(0.0)), (MENU, BUTTON), (WEAPONS, at(0.0))] {
+        let mut rig = Rig::followed(functions);
+        rig.down(at(0.0));
+        rig.up();
+        rig.down(start);
+        let effects = rig.dial.set_profile(left_to_windows(ONE));
+        assert!(closes(&effects), "{effects:?}");
+        let released = Effect::Feedback(Feedback::Press(false));
+        assert_eq!(effects.contains(&released), start == BUTTON);
+        assert_eq!(grips(&effects).len(), usize::from(functions == WEAPONS));
+        assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL);
+        assert_eq!(rig.wait(2.0), []);
+        assert_eq!(rig.up(), [Effect::HoldPointer(false)], "the pointer stays still until then");
+    }
+}
+
+/// As on Linux. Then Windows has no dial that somebody could use.
+#[test]
+fn nobody_gets_the_dial_if_odial_switches_it_itself() {
+    let mut rig = Rig::on(MENU);
+    rig.dial.set_profile(left_to_windows(ONE));
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 90.0), [1, 1, 1]);
+    rig.up();
+    rig.down(BUTTON);
+    assert_eq!(opens_settings(&rig.wait(1.0)), 1);
+}
+
+#[test]
+fn a_function_for_a_key_does_not_come_back_with_the_dial() {
+    for (mut rig, before) in [(Rig::on(KEYS), vec![]), (Rig::open(KEYS), vec![view(None, None)])] {
+        rig.dial.set_profile(left_to_windows(KEYS));
+        rig.dial.hold_key(SHIFT);
+        assert_eq!(rig.down(at(0.0)), [Effect::HoldPointer(true), VOLUME]);
+        assert_eq!(rig.dial.follow(Some(true)), HIDDEN);
+        rig.up();
+        assert_eq!(rig.dial.follow(None), before, "closed or open, as before the key");
+    }
+}
+
+/// It can come and go while odial runs.
+#[test]
+fn windows_gets_the_dial_when_its_driver_comes() {
+    let mut rig = Rig::on(MENU);
+    rig.dial.set_profile(left_to_windows(ONE));
+    rig.down(at(0.0));
+    assert_eq!(rig.dial.follow(Some(true)), HIDDEN);
+    assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL);
+    rig.up();
+    rig.down(at(0.0));
+    assert_eq!(rig.dial.follow(None), [view(None, Some(0))]);
+    assert_eq!(rig.turn(0.0, 90.0), NO_SCROLL, "this touch was for Windows");
+    rig.up();
+    rig.down(at(0.0));
+    assert_eq!(rig.turn(0.0, 90.0), [1, 1, 1]);
+}

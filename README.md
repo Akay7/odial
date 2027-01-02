@@ -121,7 +121,7 @@ Do step 1 again to switch the dial off. To let it also switch off by itself when
 
 ## Configure
 
-Click on the dial on the screen, hold its centre on the touchpad for a second, or open **odial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then ask whether to add it. This also works while the game has the mouse. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
+Click on the dial on the screen, hold its centre on the touchpad for a second, or open **odial settings** from the program menu, to give an app its own dial menu, or to change the menu for all other apps. Common programs start with a ready-made menu, and the search can be limited to them. If an app is not in the search, such as a game, start it and hold the centre of the dial: the settings then ask whether to add it. This also works while the game has the mouse. **Rename** gives an app another name in the list. Add functions from the ready-made list, or make your own by pressing the keys for turning right and left. **Add group** puts several functions behind one entry of the menu. **Save** makes odial use the changes at once.
 
 **Reset to default** brings back the menu that odial came with, for all other apps and for each app with a ready-made menu. What you added there is gone then. On the page of a ready-made function, such as Volume, the same button only resets this function, with its key. Without a default there is no such button. As with every change to a menu, nothing is final before **Save**.
 
@@ -365,6 +365,8 @@ Get-Service ASUSDialService | Select-Object Status, StartType
 Leave the service `AsusDialPadService` on. It belongs to the driver of the touchpad, which switches the dial and its light.
 
 **Windows reacts to this dial as well**, because that driver reports it as one like the Surface Dial: turning scrolls, and holding the centre opens a round menu with Volume, Scroll and Undo. So odial takes the dial from Windows while its light is on. This changes no setting and needs no administrator, and ends with odial. A real Surface Dial probably does nothing meanwhile, which has not been tried; to use it, swipe the dial of the touchpad off and go to another window once. When another window comes to the front while your finger turns, Windows can scroll for a moment.
+
+**An app can keep the dial of Windows**, for example one that supports the Surface Dial, though none of those has been tried yet: open the app in the settings of odial and switch **Use the Windows dial in this app** on. Its functions leave the page and stay in the file. odial then does nothing while that app is active, and is back in the next one. Holding the centre opens the menu of Windows there, so open the settings of odial from the Start menu. If Windows does not react right after you have changed this, go to another window once.
 
 **An update by ASUS** can switch the service on again. Then odial waits. Open Setup once more, which offers to switch it off again, or type the commands above.
 

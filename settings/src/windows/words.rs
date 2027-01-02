@@ -30,3 +30,5 @@ pub const KEPT_SHORTCUT: Option<&str> =
 pub const MISSING_BUTTONS: &[&str] = &["BTN_FORWARD", "BTN_BACK", "BTN_TASK"];
 /// Whether odial can add a controller for radial menus. On Windows, that would need a driver.
 pub const HAS_CONTROLLER: bool = false;
+/// Whether the system has a dial of its own, which an app can have instead of that of odial.
+pub const HAS_OWN_DIAL: bool = true;

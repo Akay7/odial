@@ -101,6 +101,7 @@ unit = "%"
 # name = "Editors"  # only for the settings window
 # match = ["code", "notepad"]
 # show = true  # `false` keeps the dial off the screen here, for example in a game
+# windows_dial = false  # `true` leaves the dial of ASUS to Windows here; no functions are needed then
 #
 # [[app.function]]
 # title = "Undo"

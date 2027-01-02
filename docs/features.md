@@ -61,7 +61,9 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 60 | Radial menus on Windows (`radial-menu-on-windows`) | The ring can also be for a radial menu on Windows, with keys, the buttons of the mouse, the cursor and the mouse | done |
 | 61 | Dial of Windows (`take-dial-from-windows`) | On Windows, turning the dial no longer scrolls the window under the pointer as well, and holding the centre no longer opens the round menu of Windows | done |
 | 62 | No driver for controllers (`drop-controller-on-windows`) | Radial menus with a button or a stick of a controller only work on Linux, where the kernel has virtual controllers itself. On Windows, odial uses no driver of somebody else for that, and the settings window does not offer them | done |
-| 65 | View menu of Blender (`blender-radial-menu`) | The ready-made menu for Blender has View: the ring points in Blender's own round menu with the sides, the camera and what is selected. On Windows, this also works at the edge of its window | in progress |
+| 63 | Dial of Windows in an app (`windows-dial-in-apps`) | On Windows, chosen apps can have the dial of Windows: turning scrolls, holding the centre opens its round menu, and odial does nothing there | done |
+| 64 | Names of apps (`name-apps`) | An app can be renamed in the settings, and a new one is called "Blender" instead of "(Unsaved) — Blender 5.3.1". The title of a menu is only the name, and what it is for stands below it | done |
+| 65 | View menu of Blender (`blender-radial-menu`) | The ready-made menu for Blender has View: the ring points in Blender's own round menu with the sides, the camera and what is selected. On Windows, this also works at the edge of its window | done |
 | 66 | Window in front (`notice-missed-windows`) | On Windows, the dial also has the menu of the right app if Windows does not tell that a window has come to the front, as happens with folders and the taskbar | done |
 
 ## Windows 11 on the ProArt PX13

@@ -91,6 +91,13 @@ GitHub tries the pointer, taps, a press that ends on the dial, another mouse, a 
 - [ ] Turn the dial over a long text in a PowerShell that runs as administrator. Note if Windows scrolls, because odial cannot react there.
 - [ ] End odial and turn with the light on: now Windows scrolls. Start odial again, and it stops.
 
+## Dial of Windows in an app (`windows-dial-in-apps`)
+
+- [x] In the settings, open a browser and switch **Use the Windows dial in this app** on. Go to the browser with a long page and turn: the page scrolls, and odial's dial does not appear. Tried with Edge.
+- [x] Hold the centre there: the round menu of Windows opens, and the settings of odial do not.
+- [x] Go to another app and turn: only odial reacts. Go back to the browser: only Windows does.
+- [ ] The same with an app from the Store, and with one that supports the Surface Dial.
+
 ## Installer (`install-on-windows`)
 
 All of this was tried before 0.5.0. The whole list for a release is in [releasing.md](releasing.md).

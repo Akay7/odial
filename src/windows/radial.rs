@@ -1,6 +1,6 @@
 //! Windows has a dial too: the touchpad driver of ASUS reports its own as one like the Surface
 //! Dial. Windows scrolls with that, and opens a menu while it is pressed. This takes those
-//! reports as long as odial's dial is on, so that not both react.
+//! reports as long as odial's dial is on and in use, so that not both react.
 
 use std::io;
 use std::sync::{Arc, Once};
@@ -39,7 +39,7 @@ pub enum Step {
 /// Decides when to take the dial and when to give it back. Pure.
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// Whether odial's dial is on.
+    /// Whether odial's dial is on, and the app is not one that is to have the dial of Windows.
     is_on: bool,
     /// When Windows has decided about the last window that has come to the front.
     settled_at: Option<Instant>,
@@ -167,7 +167,7 @@ pub fn start<Taken: 'static>(
     })
 }
 
-/// Has the dial of Windows while `dial`, that of odial, is on, if `switch`, which is that of
+/// Has the dial of Windows while `dial`, that of odial, is on and in use, if `switch`, which is that of
 /// `Dial::follow`, has a value: then there is the driver that reports it. When the sender of
 /// `dial` or `touches` is gone, the thread ends and gives the dial back.
 ///

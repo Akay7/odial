@@ -81,7 +81,7 @@ impl Desktop {
     }
 }
 
-/// Takes the dial of Windows while that of odial is on.
+/// Takes the dial of Windows while that of odial is on and in use.
 fn take_dial(
     is_on: watch::Receiver<bool>,
     touches: watch::Receiver<bool>,

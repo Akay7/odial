@@ -213,7 +213,7 @@ impl Dial {
 
     /// Whether `hold_key` makes a difference before a touch.
     pub fn uses_keys(&self) -> bool {
-        self.on && !self.profile.quick.is_empty()
+        self.on && !self.is_left_to_windows() && !self.profile.quick.is_empty()
     }
 
     /// Whether it makes one without a touch.
@@ -312,10 +312,7 @@ impl Dial {
         if self.layout != layout {
             self.layout = layout;
             // The finger is somewhere else on the new dial.
-            self.abandon_touch(&mut effects);
-            if self.contact != Contact::None {
-                self.contact = Contact::Ignored;
-            }
+            self.ignore_touch(&mut effects);
         }
         effects
     }
@@ -325,23 +322,37 @@ impl Dial {
     /// stays as it is and has its own swipe. It does not come to the screen by this.
     pub fn follow(&mut self, switch: Option<bool>) -> Vec<Effect> {
         let mut effects = Vec::new();
+        let was_left = self.is_left_to_windows();
         self.is_switched_elsewhere = switch.is_some();
-        let Some(on) = switch else { return effects };
-        if let Contact::Swipe { .. } = self.contact {
-            self.contact = Contact::Ignored;
-        }
-        if self.on != on {
-            self.abandon_touch(&mut effects);
-            if on {
-                self.switch_on(&mut effects);
-            } else {
-                self.switch_off(&mut effects);
-            }
-            if self.contact != Contact::None {
+        if let Some(on) = switch {
+            if let Contact::Swipe { .. } = self.contact {
                 self.contact = Contact::Ignored;
+            }
+            if self.on != on {
+                self.ignore_touch(&mut effects);
+                if on {
+                    self.switch_on(&mut effects);
+                } else {
+                    self.switch_off(&mut effects);
+                }
+            }
+        }
+        if self.is_left_to_windows() != was_left {
+            // The touch was for the one that had the dial when it began.
+            self.ignore_touch(&mut effects);
+            let was_visible = self.is_visible();
+            self.quick = None;
+            if was_visible {
+                effects.push(self.view());
             }
         }
         effects
+    }
+
+    /// Whether Windows has the dial now, because the user wants that for this app. It only has one
+    /// while the driver of the touchpad switches it. What was on the screen is remembered.
+    fn is_left_to_windows(&self) -> bool {
+        self.is_switched_elsewhere && self.profile.windows_dial
     }
 
     /// `follow` for a change while odial runs. If the driver has switched its dial on, the user has
@@ -421,6 +432,14 @@ impl Dial {
         self.contact = Contact::Ignored;
     }
 
+    /// Ends whatever the touch does. Its rest does nothing.
+    fn ignore_touch(&mut self, effects: &mut Vec<Effect>) {
+        self.abandon_touch(effects);
+        if self.contact != Contact::None {
+            self.contact = Contact::Ignored;
+        }
+    }
+
     fn show_press(&self, pressed: bool, effects: &mut Vec<Effect>) {
         if self.shown {
             effects.push(Effect::Feedback(Feedback::Press(pressed)));
@@ -470,7 +489,10 @@ impl Dial {
         } else if self.on && self.radius(point) <= self.layout.diameter / 2.0 {
             self.pointer_held = true;
             effects.push(Effect::HoldPointer(true));
-            if self.radius(point) < self.button_radius() {
+            if self.is_left_to_windows() {
+                // Windows scrolls what is below the pointer.
+                Contact::Ignored
+            } else if self.radius(point) < self.button_radius() {
                 // The centre is not for turning, so it is about what was there before.
                 self.leave_quick(effects);
                 self.show_press(true, effects);
@@ -692,6 +714,7 @@ impl Dial {
     /// What is on the screen now.
     fn view(&self) -> Effect {
         Effect::Feedback(match self.quick {
+            _ if self.is_left_to_windows() => Feedback::Closed,
             Some(index) => Feedback::Quick(index),
             None if !self.shown => Feedback::Closed,
             None => {

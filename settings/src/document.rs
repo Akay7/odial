@@ -120,6 +120,13 @@ pub struct App {
     pub titles: Vec<String>,
 }
 
+impl App {
+    /// Whether it is recognised by the same. It can have got another name.
+    fn is_same(&self, other: &Self) -> bool {
+        (&self.patterns, &self.titles) == (&other.patterns, &other.titles)
+    }
+}
+
 fn count<T: PartialEq>(list: &[T], wanted: &T) -> usize {
     list.iter().filter(|item| *item == wanted).count()
 }
@@ -157,8 +164,13 @@ struct Menus {
 struct SavedApp {
     app: App,
     show: Option<bool>,
+    windows_dial: Option<bool>,
     functions: Vec<Function>,
 }
+
+/// The switches of an application.
+const SHOW: &str = "show";
+const WINDOWS_DIAL: &str = "windows_dial";
 
 /// Some programs put it at the start of a text.
 const BYTE_ORDER_MARK: char = '\u{feff}';
@@ -207,20 +219,44 @@ impl Document {
     fn menus(&self) -> Menus {
         let saved = |(index, app)| SavedApp {
             app,
-            show: self.show_of(index),
+            show: self.switch_of(index, SHOW),
+            windows_dial: self.switch_of(index, WINDOWS_DIAL),
             functions: self.functions(Menu::App(index)),
         };
         let apps = self.apps().into_iter().enumerate();
         Menus { normal: self.functions(Menu::Normal), apps: apps.map(saved).collect() }
     }
 
+    /// Which application of the file each one is, by its place there. `None` for a new one. A file
+    /// can have several entries for the same windows, or some that this version cannot compare, so
+    /// those with the same name come first.
+    fn places_in_file(&self) -> Vec<Option<usize>> {
+        let apps = self.apps();
+        let mut places = vec![None; apps.len()];
+        let mut is_taken = vec![false; self.saved.apps.len()];
+        for fits in [App::eq as fn(&App, &App) -> bool, App::is_same] {
+            for (app, place) in apps.iter().zip(&mut places).filter(|(_, place)| place.is_none()) {
+                let mut saved = self.saved.apps.iter().zip(&is_taken);
+                *place = saved.position(|(saved, is_taken)| !is_taken && fits(&saved.app, app));
+                if let Some(place) = *place {
+                    is_taken[place] = true;
+                }
+            }
+        }
+        places
+    }
+
     /// What the file has for an application. `None` if that is new.
     fn saved_app(&self, index: usize) -> Option<&SavedApp> {
+        let place = (*self.places_in_file().get(index)?)?;
+        self.saved.apps.get(place)
+    }
+
+    /// Where the application is now, also if it has got another name.
+    pub fn place_of(&self, app: &App) -> Option<usize> {
         let apps = self.apps();
-        let app = apps.get(index)?;
-        // A file can have several entries for the same windows.
-        let earlier = count(&apps[..index], app);
-        self.saved.apps.iter().filter(|saved| saved.app == *app).nth(earlier)
+        let place = apps.iter().position(|other| other == app);
+        place.or_else(|| apps.iter().position(|other| other.is_same(app)))
     }
 
     /// The functions that the file has for an application or for all others.
@@ -231,10 +267,13 @@ impl Document {
         }
     }
 
-    /// Whether the application already had no functions in the file. A later version can use
-    /// something else instead.
-    pub fn was_empty(&self, index: usize) -> bool {
-        self.saved_app(index).is_some_and(|saved| saved.functions.is_empty())
+    /// Whether odial takes the application without functions, because it is to have the dial of
+    /// Windows, or because the file has it like that. A later version can use something else
+    /// instead.
+    pub fn can_be_empty(&self, index: usize) -> bool {
+        let is_of_later_version =
+            |saved: &SavedApp| saved.functions.is_empty() && saved.windows_dial != Some(true);
+        self.uses_windows_dial(index) || self.saved_app(index).is_some_and(is_of_later_version)
     }
 
     /// Whether the file has the same function in the menu.
@@ -244,14 +283,15 @@ impl Document {
 
     /// Whether the menu of an application, or of all others, differs from the file.
     pub fn is_menu_unsaved(&self, menu: Menu) -> bool {
-        let is_shown_as_saved = match menu.outer() {
-            Menu::App(index) => {
-                let saved = self.saved_app(index).and_then(|saved| saved.show);
-                saved.unwrap_or(true) == self.is_shown_for(index)
-            }
+        let is_app_as_saved = match menu.outer() {
+            Menu::App(index) => self.saved_app(index).is_some_and(|saved| {
+                self.apps().get(index) == Some(&saved.app)
+                    && self.is_shown_for(index) == saved.show.unwrap_or(true)
+                    && self.uses_windows_dial(index) == saved.windows_dial.unwrap_or(false)
+            }),
             _ => true,
         };
-        !is_shown_as_saved || self.saved_functions(menu) != Some(&self.functions(menu.outer()))
+        !is_app_as_saved || self.saved_functions(menu) != Some(&self.functions(menu.outer()))
     }
 
     /// Which functions of the menu are new or changed. Those of a group are compared with the
@@ -280,11 +320,10 @@ impl Document {
 
     /// The applications that are only in the file.
     pub fn removed_apps(&self) -> Vec<&App> {
-        let apps = self.apps();
-        let saved: Vec<_> = self.saved.apps.iter().map(|saved| &saved.app).collect();
-        let is_removed =
-            |index: &usize| count(&saved[..*index], &saved[*index]) >= count(&apps, saved[*index]);
-        (0..saved.len()).filter(is_removed).map(|index| saved[index]).collect()
+        let places = self.places_in_file();
+        let saved = self.saved.apps.iter().enumerate();
+        let removed = saved.filter(|(place, _)| !places.contains(&Some(*place)));
+        removed.map(|(_, saved)| &saved.app).collect()
     }
 
     /// What is in the file, without the changes made here.
@@ -401,31 +440,75 @@ impl Document {
 
     /// Whether the dial appears on the screen for this application, if it does at all.
     pub fn is_shown_for(&self, index: usize) -> bool {
-        self.show_of(index).unwrap_or(true)
-    }
-
-    fn show_of(&self, index: usize) -> Option<bool> {
-        tables(self.toml.get("app")?).get(index)?.get("show")?.as_bool()
+        self.switch_of(index, SHOW).unwrap_or(true)
     }
 
     pub fn show_for(&mut self, index: usize, show: bool) {
-        if show == self.is_shown_for(index) {
-            return;
+        if show != self.is_shown_for(index) {
+            let is_in_file = self.saved_app(index).is_some_and(|saved| saved.show.is_some());
+            self.switch(index, SHOW, show, !show || is_in_file);
         }
-        // Only written if it has to be, or if the user has it in the file.
-        let is_in_file = self.saved_app(index).is_some_and(|saved| saved.show.is_some());
-        let app: Option<&mut dyn TableLike> = match self.toml.get_mut("app") {
-            Some(Item::ArrayOfTables(apps)) => apps.get_mut(index).map(|app| app as _),
-            Some(Item::Value(Value::Array(apps))) => {
-                apps.get_mut(index).and_then(Value::as_inline_table_mut).map(|app| app as _)
-            }
-            _ => None,
-        };
-        let Some(app) = app else { return };
-        if show && !is_in_file {
-            app.remove("show");
+    }
+
+    /// Whether the user wants the dial of Windows for this application, where there is one.
+    pub fn uses_windows_dial(&self, index: usize) -> bool {
+        self.switch_of(index, WINDOWS_DIAL).unwrap_or(false)
+    }
+
+    pub fn use_windows_dial(&mut self, index: usize, on: bool) {
+        if on != self.uses_windows_dial(index) {
+            let saved = self.saved_app(index);
+            let is_in_file = saved.is_some_and(|saved| saved.windows_dial.is_some());
+            self.switch(index, WINDOWS_DIAL, on, on || is_in_file);
+        }
+    }
+
+    fn switch_of(&self, index: usize, key: &str) -> Option<bool> {
+        tables(self.toml.get("app")?).get(index)?.get(key)?.as_bool()
+    }
+
+    /// It is only written if it has to be, or if the user has it in the file.
+    fn switch(&mut self, index: usize, key: &str, on: bool, is_written: bool) {
+        let Some(app) = self.app_mut(index) else { return };
+        if is_written {
+            set_value(app, key, on.into());
         } else {
-            set_value(app, "show", show.into());
+            app.remove(key);
+        }
+    }
+
+    /// Whether the mistake that odial would refuse this for is in the functions of one of these
+    /// applications.
+    pub fn is_refused_for(&self, apps: &[usize]) -> bool {
+        let Err(error) = self.text() else { return false };
+        let mut without = self.clone();
+        for index in apps {
+            if let Some(app) = without.app_mut(*index) {
+                app.remove("function");
+                // Then it needs none.
+                set_value(app, WINDOWS_DIAL, true.into());
+            }
+        }
+        without.text().err() != Some(error)
+    }
+
+    /// Changes what people see, and not which windows it is for. `shown` is what they see if the
+    /// file has no name. That is only written if it had one.
+    pub fn rename_app(&mut self, index: usize, name: &str, shown: &str) {
+        let has_name = self.saved_app(index).is_some_and(|saved| saved.app.name.is_some());
+        let Some(app) = self.app_mut(index) else { return };
+        if name == shown && !has_name {
+            app.remove("name");
+        } else {
+            set_value(app, "name", name.into());
+        }
+    }
+
+    fn app_mut(&mut self, index: usize) -> Option<&mut dyn TableLike> {
+        match self.toml.get_mut("app")? {
+            Item::ArrayOfTables(apps) => Some(apps.get_mut(index)?),
+            Item::Value(Value::Array(apps)) => Some(apps.get_mut(index)?.as_inline_table_mut()?),
+            _ => None,
         }
     }
 
@@ -638,13 +721,22 @@ impl Document {
         function.functions.as_ref().is_some_and(Vec::is_empty) && !self.is_saved(menu, function)
     }
 
+    /// Removes the groups of the menu that got no functions yet.
+    pub fn remove_empty_groups(&mut self, menu: Menu) {
+        for (index, function) in self.functions(menu).iter().enumerate().rev() {
+            if self.is_unfinished(menu, function) {
+                self.remove_function(menu, index);
+            }
+        }
+    }
+
     /// Whether a `draft` has the application. It then is at the same place as in the file, if
     /// nothing was changed.
     fn is_drafted(&self, index: usize) -> bool {
         let menu = Menu::App(index);
         let functions = self.functions(menu);
         functions.iter().any(|function| !self.is_unfinished(menu, function))
-            || functions.is_empty() && self.was_empty(index)
+            || functions.is_empty() && self.can_be_empty(index)
     }
 
     /// What the dial can show of this now, with the menu that is chosen: without the groups and
@@ -657,11 +749,7 @@ impl Document {
         };
         let apps = self.apps().len();
         for owner in (0..apps).map(Menu::App).chain([Menu::Normal]) {
-            for (index, function) in self.functions(owner).iter().enumerate().rev() {
-                if self.is_unfinished(owner, function) {
-                    document.remove_function(owner, index);
-                }
-            }
+            document.remove_empty_groups(owner);
         }
         for index in (0..apps).rev() {
             if self.is_drafted(index) {

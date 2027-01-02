@@ -14,11 +14,11 @@ use iced::widget::{
     self, Button, Column, Row, Scrollable, Text, TextInput, Toggler, column, container, mouse_area,
     opaque, pick_list, radio, row, rule, space, stack, text,
 };
-use iced::{Center, Element, Fill, Theme, padding, theme, window};
+use iced::{Center, Element, Fill, Shrink, Theme, padding, theme, window};
 use odial::config::{self, Aim, HIDE_AFTER, Modifier, REACHES, Size, Style};
 use odial::preview::{self, Current};
 
-use crate::applications::{Application, bare, recognise};
+use crate::applications::{Application, bare, name_in_title, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu, Use, Wheel};
 use crate::keys::{Recorder, button_label, buttons_for, is_kept_part, is_of_controller, label};
@@ -95,6 +95,8 @@ pub enum Message {
     RemoveApp(usize),
     /// Whether the dial appears on the screen for the open app.
     ShowFor(usize, bool),
+    /// Whether the open app has the dial of Windows instead of that of odial.
+    WindowsDial(usize, bool),
     /// Whether the dial is on the screen while the function on the page is used.
     ShowFunction(bool),
     AddGroup,
@@ -224,8 +226,8 @@ enum Page {
     AddApp,
     AddFunction,
     Edit(Box<Editor>),
-    /// The name of a new group, or of the open one.
-    NameGroup {
+    /// The name of a new group, or of the open one, or of the open app.
+    Name {
         original: Option<String>,
         title: String,
     },
@@ -338,7 +340,7 @@ impl Window {
     fn is_editing(&self) -> bool {
         match &self.page {
             Page::Edit(editor) => editor.is_changed(),
-            Page::NameGroup { original, title } => title != original.as_deref().unwrap_or_default(),
+            Page::Name { original, title } => title != original.as_deref().unwrap_or_default(),
             Page::Screen { .. } => self.is_time_wrong(),
             _ => false,
         }
@@ -353,7 +355,7 @@ impl Window {
     fn finish(&self) -> &'static str {
         let is_new = match &self.page {
             Page::Edit(editor) => editor.index.is_none(),
-            Page::NameGroup { original, .. } => original.is_none(),
+            Page::Name { original, .. } => original.is_none(),
             _ => false,
         };
         if is_new { "Add to menu" } else { "Keep changes" }
@@ -365,7 +367,13 @@ impl Window {
 
     /// Whether the page ends with a button that finishes it, and one to cancel.
     fn is_form(&self) -> bool {
-        matches!(self.page, Page::Edit(_) | Page::NameGroup { .. })
+        matches!(self.page, Page::Edit(_) | Page::Name { .. })
+    }
+
+    /// Whether the page is for the name of the open app, and not for that of a group.
+    fn is_renaming_app(&self) -> bool {
+        let is_old = matches!(self.page, Page::Name { original: Some(_), .. });
+        is_old && matches!(self.menu, Menu::App(_))
     }
 
     /// Whether something else than a time was entered. It is not in the document then.
@@ -387,12 +395,11 @@ impl Window {
                 self.current = window;
                 let addition = self.addition();
                 let document = self.document.as_ref()?;
-                let apps = document.apps();
                 let place = match menu {
                     config::Menu::App(place) => self.drafted.get(place),
                     config::Menu::Others => None,
                 };
-                let place = place.and_then(|app| apps.iter().position(|other| other == app));
+                let place = place.and_then(|app| document.place_of(app));
                 // odial does not know those without functions.
                 let place = place.or_else(|| document.app_for_window(&self.current));
                 let menu = place.map_or(Menu::Normal, Menu::App);
@@ -588,17 +595,35 @@ impl Window {
                     self.notice = None;
                 }
             }
+            Message::WindowsDial(index, on) => {
+                // Not below a form, whose new group nobody would see.
+                if self.menu == Menu::App(index) && matches!(self.page, Page::Functions) {
+                    if on {
+                        // Nobody would see what keeps the menu from being saved.
+                        document.remove_empty_groups(self.menu);
+                    }
+                    document.use_windows_dial(index, on);
+                    self.notice = None;
+                }
+            }
             Message::AddGroup => {
                 if matches!(self.menu, Menu::Group { .. }) {
                     return None;
                 }
-                self.page = Page::NameGroup { original: None, title: String::new() };
+                self.page = Page::Name { original: None, title: String::new() };
             }
             Message::Rename => {
-                let Menu::Group { index, .. } = self.menu else { return None };
-                let group = document.functions(self.menu.outer()).into_iter().nth(index)?;
-                self.page =
-                    Page::NameGroup { original: Some(group.title.clone()), title: group.title };
+                let name = match self.menu {
+                    Menu::Normal => return None,
+                    Menu::App(index) => {
+                        let app = document.apps().into_iter().nth(index)?;
+                        self.app_name(&app)
+                    }
+                    Menu::Group { index, .. } => {
+                        document.functions(self.menu.outer()).into_iter().nth(index)?.title
+                    }
+                };
+                self.page = Page::Name { original: Some(name.clone()), title: name };
             }
             Message::AddFunction => self.page = Page::AddFunction,
             Message::PickPreset(index) => {
@@ -637,20 +662,34 @@ impl Window {
                     }
                     Err(reason) => self.notice = Some(reason.into()),
                 },
-                Page::NameGroup { title, .. } if title.trim().is_empty() => {
-                    self.notice = Some("Give the group a name.".into());
+                Page::Name { title, .. } if title.trim().is_empty() => {
+                    let what = if self.is_renaming_app() { "app" } else { "group" };
+                    self.notice = Some(format!("Give the {what} a name."));
                 }
-                Page::NameGroup { title, .. } => {
+                Page::Name { original, title } => {
                     let title = title.trim();
-                    if let Menu::Group { index, .. } = self.menu {
-                        let menu = self.menu.outer();
-                        let group = document.functions(menu).into_iter().nth(index)?;
-                        let group = Function { title: title.into(), ..group };
-                        document.set_function(menu, index, &group);
-                        self.open(self.menu);
-                    } else {
-                        document.add_function(self.menu, &presets::group(title));
-                        self.open(self.menu.group(functions));
+                    match (self.menu, original) {
+                        (Menu::Group { index, .. }, _) => {
+                            let menu = self.menu.outer();
+                            let group = document.functions(menu).into_iter().nth(index)?;
+                            let group = Function { title: title.into(), ..group };
+                            document.set_function(menu, index, &group);
+                            self.open(self.menu);
+                        }
+                        (Menu::App(index), Some(original)) => {
+                            if title != original.trim() {
+                                let title = title.to_owned();
+                                let app = document.apps().into_iter().nth(index)?;
+                                let shown = self.app_name(&App { name: None, ..app });
+                                let document = self.document.as_mut()?;
+                                document.rename_app(index, &title, &shown);
+                            }
+                            self.open(self.menu);
+                        }
+                        _ => {
+                            document.add_function(self.menu, &presets::group(title));
+                            self.open(self.menu.group(functions));
+                        }
                     }
                 }
                 _ => {}
@@ -696,7 +735,7 @@ impl Window {
                         self.notice = Some(news.into());
                     }
                 }
-                Page::NameGroup { title, .. } => {
+                Page::Name { title, .. } => {
                     if let Message::Title(text) = message {
                         *title = text;
                     }
@@ -734,10 +773,16 @@ impl Window {
         let document = self.document.as_ref()?;
         let saved = match self.empty_menu(document) {
             Some(reason) => Err(reason),
-            None => document.text().and_then(|text| {
-                file::save(&self.path, &self.original, &text)?;
-                Ok(text)
-            }),
+            None => match document.text() {
+                Ok(text) => file::save(&self.path, &self.original, &text).map(|()| text),
+                Err(error) => {
+                    let apps = 0..document.apps().len();
+                    let hidden: Vec<_> =
+                        apps.filter(|index| is_left_to_windows(document, *index)).collect();
+                    let is_hidden = document.is_refused_for(&hidden);
+                    Err(if is_hidden { format!("{error}{OWN_DIAL_HIDES}") } else { error })
+                }
+            },
         };
         match saved {
             Ok(text) => {
@@ -828,7 +873,7 @@ impl Window {
         let of_app = apps.iter().enumerate().find_map(|(index, app)| {
             let menu = Menu::App(index);
             let name = self.app_name(app);
-            if document.functions(menu).is_empty() && !document.was_empty(index) {
+            if document.functions(menu).is_empty() && !document.can_be_empty(index) {
                 return Some(format!("{name} has no functions. Add one, or remove the app."));
             }
             of_group(menu, &name)
@@ -886,10 +931,14 @@ impl Window {
                 editor.view(finish, default, is_shown, self.colours, self.is_asking)
             }
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
-            Page::NameGroup { original, title } => {
-                let heading = if original.is_none() { "New group" } else { "Rename group" };
+            Page::Name { original, title } => {
                 let is_empty = original.is_none() || document.functions(self.menu).is_empty();
-                let when = if is_empty { USED_LATER } else { USED };
+                let (heading, when) = match original {
+                    _ if self.is_renaming_app() => ("Rename app", ONLY_HERE),
+                    None => ("New group", USED_LATER),
+                    Some(_) if is_empty => ("Rename group", USED_LATER),
+                    Some(_) => ("Rename group", USED),
+                };
                 view_name(heading, title, self.finish(), when, self.colours)
             }
         };
@@ -974,22 +1023,30 @@ impl Window {
             Menu::App(index) => self.app_name(&apps[index]),
             _ => "all other apps".into(),
         };
-        let (name, change) = match self.menu {
-            Menu::Normal => (format!("The menu for {outer}"), None),
-            Menu::App(index) => {
-                let remove = plain_button(text("Remove app"), colours);
-                (format!("The menu for {outer}"), Some(remove.on_press(Message::RemoveApp(index))))
-            }
+        let name = match self.menu {
+            Menu::Normal => "All other apps".into(),
+            Menu::App(_) => outer.clone(),
             Menu::Group { index, .. } => {
                 let group = document.functions(self.menu.outer()).into_iter().nth(index);
-                let rename = plain_button(text("Rename"), colours);
-                (
-                    group.map(|group| group.title).unwrap_or_default(),
-                    Some(rename.on_press(Message::Rename)),
-                )
+                group.map(|group| group.title).unwrap_or_default()
             }
         };
+        let can_rename = self.menu != Menu::Normal;
+        let (switches, remove, is_left) = match self.menu {
+            Menu::App(index) => {
+                let is_left = is_left_to_windows(document, index);
+                let switches = view_switches(document, index, colours);
+                (Some(switches), Some(Message::RemoveApp(index)), is_left)
+            }
+            _ => (None, None, false),
+        };
         let is_group = matches!(self.menu, Menu::Group { .. });
+        let comment = match self.menu {
+            Menu::Normal => Some("The dial has this menu in every app that is not in the list."),
+            Menu::App(_) if !is_left => Some("The dial has this menu while the app is active."),
+            // The sentence about the dial of Windows, and the line above the title, say enough.
+            _ => None,
+        };
         let functions = document.functions(self.menu);
         let last = functions.len().saturating_sub(1);
         let mut list = Column::new().spacing(8);
@@ -1034,23 +1091,25 @@ impl Window {
                     .style(move |_| colours.view()),
             );
         }
-        let show = match self.menu {
-            Menu::App(index) => {
-                const NAME: &str = "Show the dial on the screen for this app";
-                // Without it, there is nothing to switch off.
-                let is_usable = document.is_dial_shown();
-                let switch = switch(NAME, document.is_shown_for(index), colours).on_toggle_maybe(
-                    is_usable.then_some(move |show| Message::ShowFor(index, show)),
-                );
-                Some(container(switch).id("show-app"))
-            }
-            _ => None,
-        };
         let default = document.default_functions(self.menu);
-        let reset = (!default.is_empty())
-            .then(|| reset_button(Message::ResetMenu, default != functions, colours));
-        let heading = row![heading(name, colours).width(Fill)].push(reset).push(change);
-        let heading = heading.spacing(8).align_y(Center);
+        let can_reset = (!default.is_empty() && !is_left).then(|| default != functions);
+        let heading = widget::responsive(move |space| {
+            let name = heading(name.clone(), colours).wrapping(Wrapping::WordOrGlyph);
+            let name = container(name).id("menu-name").width(Fill);
+            let button = |name, message| plain_button(text(name), colours).on_press(message);
+            let buttons = Row::new()
+                .push(can_reset.map(|can| reset_button(Message::ResetMenu, can, colours)))
+                .push(can_rename.then(|| button("Rename", Message::Rename)))
+                .push(remove.clone().map(|message| button("Remove app", message)));
+            let buttons = container(buttons.spacing(8)).id("menu-buttons");
+            let comment = comment.map(|comment| hint(comment, colours));
+            if space.width < WIDE {
+                column![column![name].push(comment).spacing(4), buttons].spacing(12).into()
+            } else {
+                let name = row![name, buttons].spacing(8).align_y(Center);
+                column![name].push(comment).spacing(4).into()
+            }
+        });
         let where_it_is = is_group.then(|| {
             let back = plain_button(text("Back"), colours);
             let back = back.on_press(Message::Choose(self.menu.outer()));
@@ -1065,11 +1124,10 @@ impl Window {
         let tip = (!is_group && needs_tip(&functions)).then(|| hint(TIP, colours));
         Column::new()
             .push(where_it_is)
-            .push(heading)
-            .push(show)
-            .push(list)
-            .push(add)
-            .push(tip)
+            .push(heading.height(Shrink))
+            .push(switches)
+            // odial does nothing of this while Windows has the dial.
+            .push((!is_left).then(|| column![list, add].push(tip).spacing(16)))
             .spacing(16)
             .into()
     }
@@ -1208,11 +1266,18 @@ impl Window {
     }
 
     fn view_addition<'a>(&'a self, addition: &'a Addition) -> Element<'a, Message> {
+        let colours = self.colours;
+        let comment = |comment| hint(comment, colours).wrapping(Wrapping::WordOrGlyph);
         let app = if addition.program.is_some() {
-            text(format!("{} has no menu of its own yet.", addition.name)).into()
+            let about = comment("It has no menu of its own yet.".to_owned());
+            column![text(&addition.name), about].spacing(2).into()
         } else {
-            let name = field("Name", &addition.name, self.colours).id("app-name");
-            name.on_input(Message::AppName).into()
+            let name = field("Name", &addition.name, colours).id("app-name");
+            let name = name.on_input(Message::AppName);
+            let title = addition.title.as_ref();
+            let title =
+                title.map(|title| comment(format!("The title of its window is \"{title}\".")));
+            column![hint("Name", colours), name].push(title).spacing(6).into()
         };
         let choices = [
             self.choice("add-add", "Add", addition.is_complete().then_some(Message::AddCurrent)),
@@ -1465,10 +1530,22 @@ const USED: &str = "The dial then uses your changes while this window is open. S
 /// The same for a group without functions, which the dial cannot show and odial would refuse.
 const USED_LATER: &str = "The dial shows the group as soon as it has a function. It can only be \
                           saved then.";
+/// The same for the name of an app.
+const ONLY_HERE: &str = "Only this window shows the name. Save makes it permanent.";
 /// So many names have room beside the button.
 const NAMES: usize = 3;
 const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
                    without opening them. Choose it under Change.";
+/// What is different in an app with the dial of Windows.
+const OWN_DIAL: &str = "odial does nothing in this app. Turning the ring scrolls or does what the \
+                        app uses it for, and holding the centre opens the round menu of Windows. \
+                        Without the touchpad driver of ASUS, odial keeps the dial.";
+const OWN_DIAL_KEPT: &str = " The functions of the app come back when you switch this off.";
+/// Behind the reason why such an app cannot be saved.
+const OWN_DIAL_HIDES: &str = ". To see the functions of the app, switch off \"Use the Windows dial \
+                              in this app\".";
+/// From this width on, the buttons of a menu are beside its name.
+const WIDE: f32 = 500.0;
 const WHEEL: &str = "Radial menu";
 const ONE_KEY: &str = "A radial menu is opened with one key, so press only that one.";
 const WRONG_REACH: &str = "Enter a distance from 10 to 2000.";
@@ -1490,6 +1567,9 @@ fn which_have_layouts(programs: &[Application]) -> Vec<bool> {
     programs.iter().map(has_layout).collect()
 }
 
+/// So many letters of a title are shown at most. The buttons below it have to stay in the window.
+const LONGEST_TITLE: usize = 200;
+
 /// An app that the user may want to add.
 struct Addition {
     /// What it will be recognised by.
@@ -1497,6 +1577,8 @@ struct Addition {
     /// As it is entered.
     name: String,
     suggested: String,
+    /// That of its window, if it has more than the name.
+    title: Option<String>,
     /// Its place in the list of installed programs, which have their own name.
     program: Option<usize>,
 }
@@ -1513,9 +1595,14 @@ impl Addition {
         let name = match program {
             Some(index) => programs[index].name.as_str(),
             None if window.title.trim().is_empty() => file,
-            None => window.title.trim(),
+            None => name_in_title(&window.title, file),
         };
-        Some(Self { name: name.into(), suggested: name.into(), program, pattern })
+        let title = Some(window.title.trim()).filter(|title| !title.is_empty() && *title != name);
+        let title = title.map(|title| match title.char_indices().nth(LONGEST_TITLE) {
+            Some((end, _)) => format!("{}…", &title[..end]),
+            None => title.to_owned(),
+        });
+        Some(Self { name: name.into(), suggested: name.into(), title, program, pattern })
     }
 
     fn is_complete(&self) -> bool {
@@ -1530,6 +1617,34 @@ fn add_program(document: &mut Document, program: &Application) -> usize {
         document.add_function(Menu::App(app), &function);
     }
     app
+}
+
+/// Whether Windows, and not odial, uses the dial in the app.
+fn is_left_to_windows(document: &Document, index: usize) -> bool {
+    words::HAS_OWN_DIAL && document.uses_windows_dial(index)
+}
+
+/// What is set for an app as a whole.
+fn view_switches<'a>(document: &Document, index: usize, colours: Colours) -> Element<'a, Message> {
+    const SHOW: &str = "Show the dial on the screen for this app";
+    const LEAVE: &str = "Use the Windows dial in this app";
+    let is_left = is_left_to_windows(document, index);
+    let leave = words::HAS_OWN_DIAL.then(|| {
+        let leave = switch(LEAVE, is_left, colours);
+        container(leave.on_toggle(move |on| Message::WindowsDial(index, on))).id("windows-dial")
+    });
+    // At the top, so that it stays where it is.
+    let switches = Column::new().push(leave).spacing(8);
+    if is_left {
+        let has_functions = !document.functions(Menu::App(index)).is_empty();
+        let kept = if has_functions { OWN_DIAL_KEPT } else { "" };
+        return switches.push(hint(format!("{OWN_DIAL}{kept}"), colours)).into();
+    }
+    // Without it, there is nothing to switch off.
+    let is_usable = document.is_dial_shown();
+    let show = switch(SHOW, document.is_shown_for(index), colours)
+        .on_toggle_maybe(is_usable.then_some(move |show| Message::ShowFor(index, show)));
+    switches.push(container(show).id("show-app")).into()
 }
 
 fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {

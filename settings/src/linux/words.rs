@@ -28,3 +28,5 @@ pub const KEPT_SHORTCUT: Option<&str> = None;
 pub const MISSING_BUTTONS: &[&str] = &[];
 /// Whether odial can add a controller for radial menus.
 pub const HAS_CONTROLLER: bool = true;
+/// Whether the system has a dial of its own, which an app can have instead of that of odial.
+pub const HAS_OWN_DIAL: bool = false;

@@ -217,6 +217,8 @@ pub struct Profile {
     pub quick: Vec<Function>,
     /// Whether the dial appears on the screen, if it does at all.
     pub show: bool,
+    /// Whether the user wants the dial of Windows here, if there is one, and not that of odial.
+    pub windows_dial: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -455,6 +457,8 @@ pub(crate) struct RawApp {
     #[serde(default, rename = "title")]
     titles: Vec<String>,
     show: Option<bool>,
+    #[serde(default)]
+    windows_dial: bool,
     #[serde(default, rename = "function")]
     functions: Vec<Function>,
 }
@@ -604,7 +608,8 @@ impl Config {
             return invalid(format!("`margin` must be at most {MAX_MARGIN}"));
         }
         let default = Profile::new(default.functions, true, "the default profile")?;
-        let mut apps: Vec<_> = raw.apps.into_iter().map(App::try_from).collect::<Result<_, _>>()?;
+        let apps = raw.apps.into_iter().map(|app| App::new(app, &default));
+        let mut apps: Vec<_> = apps.collect::<Result<_, _>>()?;
         apps.iter_mut().for_each(|app| app.profile.add_keys_of(&default));
         // The settings window names an application by its place in the file. One that is left out
         // is for no window, and has the functions of all others.
@@ -716,10 +721,8 @@ pub fn fits(pattern: &str, class: &str, executable: &str) -> bool {
     !name.is_empty() && ([class, file, program].contains(&name) || id == Some(name))
 }
 
-impl TryFrom<RawApp> for App {
-    type Error = ConfigError;
-
-    fn try_from(raw: RawApp) -> Result<Self, ConfigError> {
+impl App {
+    fn new(raw: RawApp, default: &Profile) -> Result<Self, ConfigError> {
         let mut all = raw.patterns.iter().chain(&raw.titles).peekable();
         if all.peek().is_none() {
             return invalid("an [[app]] entry needs `match` or `title`");
@@ -736,10 +739,17 @@ impl TryFrom<RawApp> for App {
         }
         let name = format!("app {:?}", raw.patterns.first().or(raw.titles.first()).unwrap());
         let lowercase = |list: Vec<String>| list.iter().map(|p| p.trim().to_lowercase()).collect();
+        let show = raw.show.unwrap_or(true);
+        // Where Windows has no dial, such an app is then like one without an entry.
+        let profile = if raw.windows_dial && raw.functions.is_empty() {
+            Profile { show, ..default.clone() }
+        } else {
+            Profile::new(raw.functions, show, &name)?
+        };
         Ok(Self {
             patterns: lowercase(raw.patterns),
             titles: lowercase(raw.titles),
-            profile: Profile::new(raw.functions, raw.show.unwrap_or(true), &name)?,
+            profile: Profile { windows_dial: raw.windows_dial, ..profile },
         })
     }
 }
@@ -779,7 +789,7 @@ impl Profile {
 
     fn new(functions: Vec<Function>, show: bool, owner: &str) -> Result<Self, ConfigError> {
         check_list(&functions, owner)?;
-        let mut profile = Self { functions, quick: Vec::new(), show };
+        let mut profile = Self { functions, quick: Vec::new(), show, windows_dial: false };
         let is_menu = profile.is_menu();
         for function in &profile.functions {
             let title = &function.title;
