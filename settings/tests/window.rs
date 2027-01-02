@@ -13,11 +13,14 @@ use iced_test::core::widget::operation::scrollable::scroll_to;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 use iced_test::{Simulator, selector};
-use odial::config::{self, Action, Config, Display, Modifier, Size, Style, Window as ActiveWindow};
+use odial::config::{
+    self, Action, Aim, Config, Display, Key, Modifier, Size, Style, Window as ActiveWindow,
+};
 use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::{Document, Function, Menu};
+use odial_settings::keys::buttons_for;
 use odial_settings::layouts;
 use odial_settings::platform::words;
 use odial_settings::presets;
@@ -1478,6 +1481,78 @@ fn the_picture_can_be_off_for_an_app() {
     assert!(!rig.window.is_changed(), "it is off for all apps");
 }
 
+#[test]
+fn the_picture_can_be_off_for_a_function() {
+    const TWO: &str = "[[app]]\nmatch = [\"kate\"]\n[[app.function]]\ntitle = \"A\"\n\
+                       clockwise = { scroll = 1 }\n[[app.function]]\ntitle = \"B\"\n\
+                       clockwise = { scroll = 2 }\n";
+    let shown = |rig: &Rig| -> Vec<bool> {
+        let config = Config::parse(&rig.file().unwrap()).unwrap();
+        config.apps[0].profile.functions.iter().map(|function| function.is_shown()).collect()
+    };
+    let mut rig = Rig::new(TWO);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    assert!(!rig.window.is_changed());
+    rig.click_id("show-function".into());
+    assert!(rig.window.is_changed());
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(shown(&rig), [true, false]);
+    rig.click_id("change-1".into());
+    rig.click_id("show-function".into());
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), TWO);
+
+    // What is in the file stays there.
+    let file = format!("{TWO}show = true\n");
+    let mut rig = Rig::new(&file);
+    rig.click("Kate");
+    rig.click_id("change-1".into());
+    rig.type_into("title", "s");
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), file.replace("\"B\"", "\"Bs\""));
+}
+
+#[test]
+fn the_picture_of_a_function_follows_the_app_and_all_apps() {
+    for file in [
+        format!("[display]\nshow = false\n{KATE}"),
+        KATE.replace("[[app]]\n", "[[app]]\nshow = false\n"),
+    ] {
+        let mut rig = Rig::new(&file);
+        rig.click("Kate");
+        rig.click_id("change-0".into());
+        rig.click_id("show-function".into());
+        assert!(!rig.window.is_changed(), "{file}");
+    }
+    // In a group of such an app, too.
+    for (app, is_usable) in [("[[app]]\n", true), ("[[app]]\nshow = false\n", false)] {
+        let group = GROUP.replace("[[app]]\n", app);
+        let mut rig = Rig::new(
+            &group.replace("press = { command = \"konsole\" }", "clockwise = { scroll = 1 }"),
+        );
+        rig.click("Kate");
+        rig.click_id("change-1".into());
+        rig.click_id("change-0".into());
+        rig.click_id("show-function".into());
+        assert_eq!(rig.window.is_changed(), is_usable);
+    }
+}
+
+#[test]
+fn a_function_for_pressing_has_no_picture_to_switch_off() {
+    let mut rig = Rig::new(KATE);
+    rig.click("Kate");
+    rig.click_id("change-0".into());
+    let has_switch = |rig: &Rig| rig.ui().find(selector::id("show-function")).is_ok();
+    assert!(has_switch(&rig));
+    rig.click_id("for-pressing".into());
+    assert!(!has_switch(&rig));
+}
+
 // The current app
 
 const ADDS: &str = "Add a menu for this app?";
@@ -1764,7 +1839,7 @@ fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
     let later = include_str!("../../tests/configs/later.toml");
     // An application and a group can have something else than functions there.
     let file = format!(
-        "{later}\n[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nwheel = 1\n"
+        "{later}\n[[app]]\nmatch = [\"spinner\"]\nspinner = 1\n\n[[default.function]]\ntitle = \"Ring\"\nfunction = []\nspinner = 1\n"
     );
     let mut rig = Rig::new(&file);
     rig.click_id("delete-0".into());
@@ -1773,7 +1848,7 @@ fn what_a_later_version_wrote_does_not_keep_anyone_from_saving() {
     assert!(rig.window.draft().is_none_or(|draft| draft.text.is_some()));
     let saved = rig.file().unwrap();
     assert!(
-        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("wheel = 1")
+        !saved.contains("Undo") && saved.contains("desktop_file") && saved.contains("spinner = 1")
     );
 
     // One that becomes empty here is still a mistake.
@@ -1791,7 +1866,7 @@ fn an_app_without_functions_of_a_later_version_does_not_shift_the_others() {
     let function =
         |title| format!("[[app.function]]\ntitle = \"{title}\"\npress = {{ scroll = 1 }}\n");
     let file = format!(
-        "[[app]]\nmatch = [\"wheel\"]\nwheel = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
+        "[[app]]\nmatch = [\"spinner\"]\nspinner = 1\n[[app]]\nmatch = [\"one\"]\n{}[[app]]\nmatch = [\"two\"]\n{}",
         function("One"),
         function("Two")
     );
@@ -2850,4 +2925,440 @@ fn only_a_function_with_the_name_of_a_ready_made_one_can_be_reset() {
     rig.click_id("change-1".into());
     rig.click_id("change-0".into());
     assert!(rig.can_click(RESET));
+}
+
+// Radial menu
+
+const WHEEL_GAME: &str =
+    "[[app]]\nmatch = [\"game\"]\n[[app.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n";
+
+mod radial_menu {
+    use odial::config::Wheel;
+
+    use super::*;
+
+    /// The page for an own function that is a wheel, in the menu of a game.
+    fn rig() -> Rig {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        rig.click("Own function");
+        rig.type_into("title", "Weapons");
+        rig.click_id("for-wheel".into());
+        rig
+    }
+
+    fn saved_wheel(rig: &mut Rig) -> Wheel {
+        rig.finish();
+        rig.click("Save");
+        assert_eq!(rig.window.notice(), Some("Saved."));
+        rig.saved("game")[1].wheel.unwrap()
+    }
+
+    #[test]
+    fn a_wheel_is_set_up_with_a_key() {
+        let mut rig = rig();
+        assert!(rig.shows("Opens with") && !rig.shows("Turn right"));
+        assert!(!rig.shows("With a key held"), "a wheel is not for held keys");
+        rig.click_id("record-wheel".into());
+        assert!(rig.window.is_recording() && rig.shows("Press the key now"));
+        rig.press_keys(&[Code::Tab]);
+        assert!(!rig.window.is_recording());
+        rig.finish();
+        assert!(rig.shows("Radial menu: Tab"));
+        let draft = rig.window.draft().unwrap();
+        assert!(draft.text.unwrap().contains("KEY_TAB"), "it can be tried before it is saved");
+        rig.click("Save");
+        assert!(rig.file().unwrap().ends_with("wheel = { hold = \"KEY_TAB\" }\n"));
+    }
+
+    #[test]
+    fn the_list_for_adding_a_function_begins_with_the_radial_menu() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        let top = |text: &str| rig.ui().find(text).unwrap().bounds().y;
+        assert!(top("Radial menu") < top(&presets::all()[0].title));
+        rig.click("Radial menu");
+        assert!(rig.shows("Opens with"));
+        assert!(!rig.window.is_changed(), "nothing has been entered yet");
+        rig.click("Cancel");
+        rig.click("Add function");
+        rig.click("Radial menu");
+        rig.click_id("record-wheel".into());
+        rig.press_keys(&[Code::Tab]);
+        assert!(rig.window.is_changed());
+        assert_eq!(saved_wheel(&mut rig).hold, Key::KEY_TAB);
+        assert_eq!(rig.saved("game")[1].title, "Radial menu");
+    }
+
+    #[test]
+    fn a_new_wheel_can_become_something_else() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click("Add function");
+        rig.click("Radial menu");
+        rig.click_id("for-turning".into());
+        assert!(rig.window.is_changed());
+        rig.click_id("record-right".into());
+        rig.press_keys(&[Code::KeyA]);
+        rig.finish();
+        rig.click("Save");
+        let function = &rig.saved("game")[1];
+        assert!(function.wheel.is_none() && function.clockwise.is_some());
+    }
+
+    #[test]
+    fn a_wheel_needs_a_button() {
+        let mut rig = rig();
+        rig.finish();
+        assert_eq!(rig.window.notice(), Some("Choose what opens the menu."));
+        assert!(rig.shows("Opens with"), "the page is still open");
+    }
+
+    #[test]
+    fn a_wheel_can_have_one_of_the_keys_that_are_usually_held() {
+        for (code, key) in [
+            (Code::AltLeft, Key::KEY_LEFTALT),
+            (Code::ControlLeft, Key::KEY_LEFTCTRL),
+            (Code::ShiftLeft, Key::KEY_LEFTSHIFT),
+        ] {
+            let mut rig = rig();
+            rig.click_id("record-wheel".into());
+            rig.press_keys(&[code]);
+            assert_eq!(saved_wheel(&mut rig).hold, key);
+        }
+    }
+
+    #[test]
+    fn two_keys_are_not_recorded_for_a_wheel() {
+        let mut rig = rig();
+        rig.click_id("record-wheel".into());
+        rig.press_keys(&[Code::ControlLeft, Code::KeyQ]);
+        assert!(rig.window.notice().unwrap().contains("one key"));
+        assert!(rig.window.is_recording() && rig.shows("Press the key now"));
+        rig.press_keys(&[Code::KeyQ]);
+        assert!(!rig.window.is_recording() && rig.window.notice().is_none());
+        assert_eq!(saved_wheel(&mut rig).hold, Key::KEY_Q);
+    }
+
+    #[test]
+    fn a_button_of_the_mouse_or_a_gamepad_is_chosen_from_a_list() {
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(rig.shows("Distance"));
+        rig.send(vec![Message::Hold("BTN_TL".into())]);
+        assert!(!rig.shows("Distance"), "a stick is always pushed all the way");
+        rig.finish();
+        assert!(rig.shows(&format!("Radial menu: LB (Xbox controller){ELSEWHERE}")));
+        rig.click("Save");
+        assert!(rig.file().unwrap().ends_with("wheel = { hold = \"BTN_TL\" }\n"));
+        assert_eq!(rig.saved("game")[1].wheel.unwrap().aim, Aim::RightStick);
+    }
+
+    #[test]
+    fn choosing_from_the_list_ends_the_recording() {
+        let mut rig = rig();
+        rig.click_id("record-wheel".into());
+        rig.send(vec![Message::Hold("BTN_TR".into())]);
+        assert!(!rig.window.is_recording());
+        rig.press_keys(&[Code::KeyA]);
+        assert_eq!(saved_wheel(&mut rig).hold, Key::BTN_TR);
+    }
+
+    #[test]
+    fn what_points_stays_as_the_user_has_chosen_it() {
+        let mut rig = rig();
+        rig.click_id("aim-mouse".into());
+        rig.send(vec![Message::Hold("BTN_TL".into())]);
+        let wheel = saved_wheel(&mut rig);
+        assert_eq!((wheel.hold, wheel.aim), (Key::BTN_TL, Aim::Mouse));
+        rig.click_id("change-1".into());
+        choose_stick(&mut rig, Aim::LeftStick);
+        assert_eq!(saved_wheel(&mut rig).aim, Aim::LeftStick);
+    }
+
+    #[test]
+    fn the_cursor_comes_back_if_the_user_wants_it() {
+        const BACK: &str = "For apps. In games, this would turn the view.";
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(!rig.shows(BACK), "it points with the cursor");
+        rig.click_id("aim-mouse".into());
+        assert!(rig.shows(BACK));
+        assert!(!saved_wheel(&mut rig).back);
+        assert!(!rig.file().unwrap().contains("back"));
+        rig.click_id("change-1".into());
+        rig.click_id("back".into());
+        assert!(rig.window.is_changed());
+        assert!(saved_wheel(&mut rig).back);
+        rig.click_id("change-1".into());
+        assert!(!rig.window.is_changed());
+        rig.click_id("aim-cursor".into());
+        assert!(!rig.shows(BACK));
+        assert!(!saved_wheel(&mut rig).back);
+        assert!(!rig.file().unwrap().contains("back"));
+    }
+
+    #[test]
+    fn the_distance_is_checked() {
+        let mut rig = rig();
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        for wrong in ["", "far", "9", "2001", "-5", "NaN"] {
+            rig.send(vec![Message::Reach(wrong.into())]);
+            rig.finish();
+            let notice = rig.window.notice().unwrap();
+            assert!(notice.contains("from 10 to 2000"), "{wrong}: {notice}");
+        }
+        // A stick has none.
+        choose_stick(&mut rig, Aim::RightStick);
+        rig.finish();
+        rig.click_id("change-1".into());
+        rig.click_id("aim-cursor".into());
+        rig.send(vec![Message::Reach(" 250 ".into())]);
+        assert_eq!(saved_wheel(&mut rig).reach, 250.0);
+        rig.click_id("change-1".into());
+        assert!(!rig.window.is_changed());
+    }
+
+    #[test]
+    fn a_wheel_and_turning_replace_each_other() {
+        let mut rig = Rig::new(WHEEL_GAME);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.click_id("for-wheel".into());
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        rig.finish();
+        rig.click("Save");
+        assert!(!rig.file().unwrap().contains("clockwise"));
+        assert_eq!(rig.saved("game")[0].wheel.unwrap().hold, Key::BTN_MIDDLE);
+
+        rig.click_id("change-0".into());
+        rig.click_id("for-turning".into());
+        rig.finish();
+        assert_eq!(rig.window.notice(), Some("Choose what the function does."));
+        rig.click_id("record-right".into());
+        rig.press_keys(&[Code::KeyA]);
+        rig.finish();
+        rig.click("Save");
+        assert!(!rig.file().unwrap().contains("wheel"));
+        assert!(rig.saved("game")[0].clockwise.is_some());
+    }
+}
+
+#[test]
+fn a_wheel_that_was_not_changed_stays_as_it_is() {
+    let wheel = "wheel = { hold = \"KEY_TAB\", reach = 99.5, rumble = 2 } # as in the game";
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    assert!(rig.shows("Radial menu: Tab"));
+    rig.click_id("change-0".into());
+    assert!(!rig.window.is_changed());
+    rig.type_into("title", "s");
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
+}
+
+#[test]
+fn a_wheel_with_another_way_to_point_keeps_everything_beside_it() {
+    for wheel in [
+        "wheel = { hold = \"KEY_TAB\", aim = \"gyro\", back = true }",
+        "wheel = { hold = \"BTN_TL\", aim = \"gyro\", reach = 100 }",
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.type_into("title", "s");
+        rig.finish();
+        rig.click("Save");
+        assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
+    }
+}
+
+#[test]
+fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
+    for (wheel, aim) in [
+        ("{ hold = \"KEY_TAB\", aim = \"cursor\" }", Aim::Cursor),
+        ("{ hold = \"BTN_TL\", aim = \"left-stick\" }", Aim::LeftStick),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        rig.click_id("aim-mouse".into());
+        rig.click_id("back".into());
+        if aim == Aim::LeftStick {
+            rig.send(vec![Message::Reach("300".into())]);
+        }
+        assert!(rig.window.is_changed());
+        if aim.is_stick() {
+            choose_stick(&mut rig, aim);
+        } else {
+            rig.click_id(format!("aim-{}", aim.name()));
+        }
+        assert!(!rig.window.is_changed(), "{wheel}");
+    }
+}
+
+/// Only Linux has a way to add one that games see.
+const HAS_CONTROLLER: bool = cfg!(target_os = "linux");
+/// Behind a wheel that does nothing on this system.
+const ELSEWHERE: &str = if HAS_CONTROLLER { "" } else { ", only works on Linux" };
+const NOTE: &str = "odial has no controller on Windows, so this does nothing here. Choose a key \
+                    or a button of the mouse, and the cursor or the mouse.";
+
+#[test]
+fn a_wheel_in_the_list_says_if_it_only_works_on_linux() {
+    for (wheel, expected) in [
+        ("{ hold = \"KEY_TAB\" }", "Radial menu: Tab".to_owned()),
+        ("{ hold = \"BTN_TL\" }", format!("Radial menu: LB (Xbox controller){ELSEWHERE}")),
+        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", format!("Radial menu: Q{ELSEWHERE}")),
+        (
+            "{ hold = \"BTN_TR\", aim = \"cursor\" }",
+            format!("Radial menu: RB (Xbox controller){ELSEWHERE}"),
+        ),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        assert!(rig.shows(&expected), "{expected}");
+    }
+}
+
+/// Chooses a stick on the page, where it can be there from the file without working.
+fn choose_stick(rig: &mut Rig, stick: Aim) {
+    if HAS_CONTROLLER {
+        rig.click_id(format!("aim-{}", stick.name()));
+    } else {
+        rig.send(vec![Message::Aim(stick)]);
+    }
+}
+
+/// The ways to point that the page has, by their names in the file.
+fn aims(rig: &Rig) -> Vec<&'static str> {
+    let names = Aim::ALL.map(Aim::name).into_iter();
+    names.filter(|name| rig.ui().find(selector::id(format!("aim-{name}"))).is_ok()).collect()
+}
+
+/// Those with this one, if it is not there anyway.
+fn with(other: Option<&'static str>) -> Vec<&'static str> {
+    let is_there = |name: &&str| {
+        HAS_CONTROLLER || !name.contains("stick") || other.is_some_and(|other| other == *name)
+    };
+    Aim::ALL.map(Aim::name).into_iter().filter(is_there).collect()
+}
+
+#[test]
+fn a_new_wheel_only_has_what_works_here() {
+    let mut rig = Rig::new(WHEEL_GAME);
+    rig.click("game");
+    rig.click("Add function");
+    rig.click("Radial menu");
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
+}
+
+#[test]
+fn a_controller_from_the_file_is_shown_until_something_else_is_chosen() {
+    for (wheel, stick) in [
+        ("{ hold = \"BTN_TL\" }", "right-stick"),
+        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", "left-stick"),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        rig.click_id("change-0".into());
+        assert_eq!(aims(&rig), with(Some(stick)), "{wheel}");
+        assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER, "{wheel}");
+        assert!(!rig.window.is_changed());
+
+        rig.click_id("aim-cursor".into());
+        assert_eq!(aims(&rig), with(None), "{wheel}");
+        let is_still_held = wheel.contains("BTN_TL");
+        assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER && is_still_held, "{wheel}");
+        rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+        assert!(!rig.shows(NOTE), "{wheel}");
+        rig.finish();
+        rig.click("Save");
+        let wheel = rig.saved("game")[0].wheel.unwrap();
+        assert_eq!((wheel.hold, wheel.aim), (Key::BTN_MIDDLE, Aim::Cursor));
+    }
+}
+
+/// Then another button is not enough, and the page has to go on saying so.
+#[test]
+fn a_stick_that_the_file_names_stays_with_another_button() {
+    let wheel = "wheel = { hold = \"BTN_TL\", aim = \"right-stick\" }";
+    let mut rig = Rig::new(&WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel));
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+    assert_eq!(aims(&rig), with(Some("right-stick")));
+    assert_eq!(rig.shows(NOTE), !HAS_CONTROLLER);
+    rig.click_id("aim-mouse".into());
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
+}
+
+#[test]
+fn the_page_does_not_promise_a_controller_where_there_is_none() {
+    const PROMISE: &str = "For games with a controller. There is a virtual one for it as long as \
+                           this is in use. Start the game afterwards, because many only look for a \
+                           controller then.";
+    let mut rig = Rig::new(WHEEL_GAME);
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.click_id("for-wheel".into());
+    rig.send(vec![Message::Hold("BTN_TL".into())]);
+    assert_eq!((rig.shows(PROMISE), rig.shows(NOTE)), (HAS_CONTROLLER, !HAS_CONTROLLER));
+}
+
+/// The right stick was never chosen. It came with the button.
+#[test]
+fn a_stick_goes_with_the_button_of_its_controller() {
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", "wheel = { hold = \"BTN_TL\" }");
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    rig.click_id("change-0".into());
+    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+    assert_eq!(aims(&rig), with(None));
+    assert!(!rig.shows(NOTE));
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.saved("game")[0].wheel.unwrap().aim, Aim::Cursor);
+}
+
+#[test]
+fn the_list_has_the_buttons_that_there_are_here() {
+    let of_the_mouse = buttons_for(None).iter().filter(|name| !is_of_controller(name)).count();
+    assert_eq!(of_the_mouse, if cfg!(target_os = "windows") { 5 } else { 8 });
+    let of_a_controller = buttons_for(None).len() - of_the_mouse;
+    assert_eq!(of_a_controller, if HAS_CONTROLLER { 17 } else { 0 });
+    // What is chosen already is always there, and only once.
+    for hold in ["KEY_TAB", "BTN_TASK", "BTN_SIDE", "BTN_TL"] {
+        let names = buttons_for(Some(hold));
+        assert_eq!(names.iter().filter(|name| **name == hold).count(), 1, "{hold}");
+    }
+    assert_eq!(buttons_for(Some("KEY_TAB"))[0], "KEY_TAB");
+}
+
+fn is_of_controller(name: &str) -> bool {
+    odial::config::Wheel::GAMEPAD.contains(&name.parse().unwrap())
+}
+
+#[test]
+fn a_button_that_a_mouse_does_not_have_here_stays_in_the_file() {
+    let wheel = "wheel = { hold = \"BTN_TASK\" }";
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
+    let mut rig = Rig::new(&file);
+    rig.click("game");
+    assert!(rig.shows("Radial menu: Mouse button 8"));
+    rig.click_id("change-0".into());
+    rig.type_into("title", "s");
+    rig.finish();
+    rig.click("Save");
+    assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
 }

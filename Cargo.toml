@@ -31,8 +31,10 @@ zbus = { version = "6", default-features = false, features = ["proxy", "service"
 # One feature in a line, so that changes made at the same time can be merged.
 [target.'cfg(target_os = "windows")'.dependencies]
 tokio = { version = "1", features = ["io-util"] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
+    "Foundation",
     "UI",
+    "UI_Input",
     "UI_ViewManagement",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
@@ -62,8 +64,10 @@ windows = { version = "0.62", features = [
     "Win32_System_Variant",
     "Win32_System_Wmi",
     "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Radial",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -82,7 +86,7 @@ zbus = { version = "6", default-features = false, features = ["p2p"] }
 
 # For the example and the tests
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_System_Console",
     "Win32_System_SystemServices",
 ] }

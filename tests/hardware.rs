@@ -174,8 +174,8 @@ fn another_device_is_only_needed_for_missing_keys() {
 
 #[test]
 fn a_file_that_makes_no_devices_is_an_error() {
-    let file = tempfile::tempfile().unwrap();
-    let mut output = output::Output::new(file);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut output = output::Output::new(output::Uinput::open(file.path()).unwrap());
     assert!(output.offer(&Config::parse("").unwrap()).is_err());
 }
 

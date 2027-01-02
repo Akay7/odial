@@ -23,3 +23,8 @@ pub const KEYS_NEED: &str = " This needs KDE Plasma 6.6 or newer.";
 
 /// Nothing keeps shortcuts for itself: the window gets every key while it is active.
 pub const KEPT_SHORTCUT: Option<&str> = None;
+
+/// Buttons of the mouse that do not exist here.
+pub const MISSING_BUTTONS: &[&str] = &[];
+/// Whether odial can add a controller for radial menus.
+pub const HAS_CONTROLLER: bool = true;

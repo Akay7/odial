@@ -68,6 +68,21 @@ pub trait Station {
     fn facts(&mut self) -> io::Result<Facts>;
 }
 
+/// Whether odial may act now.
+pub fn standing(station: &mut impl Station) -> Standing {
+    if let Some(reason) = asus::why_in_the_way(station.dial_of_asus()) {
+        return Standing::Away(reason);
+    }
+    match station.facts() {
+        Ok(facts) => match why_away(&facts) {
+            Some(reason) => Standing::Away(reason.into()),
+            None => Standing::Here,
+        },
+        // It is asked again soon.
+        Err(error) => Standing::Away(format!("cannot tell who is at the screen ({error})")),
+    }
+}
+
 /// Asks a station again when there is news, and now and then: nobody tells about the service of
 /// ASUS, and Windows can tell about a session before it answers differently.
 pub struct Watcher<S> {
@@ -97,17 +112,7 @@ impl<S: Station> Presence for Watcher<S> {
     }
 
     async fn check(&mut self) -> io::Result<Standing> {
-        if let Some(reason) = asus::why_in_the_way(self.station.dial_of_asus()) {
-            return Ok(Standing::Away(reason));
-        }
-        Ok(match self.station.facts() {
-            Ok(facts) => match why_away(&facts) {
-                Some(reason) => Standing::Away(reason.into()),
-                None => Standing::Here,
-            },
-            // It is asked again soon.
-            Err(error) => Standing::Away(format!("cannot tell who is at the screen ({error})")),
-        })
+        Ok(standing(&mut self.station))
     }
 }
 

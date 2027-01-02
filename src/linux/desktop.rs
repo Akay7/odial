@@ -14,7 +14,7 @@ use zbus::Connection;
 use zbus::connection::Builder;
 
 use super::files;
-use super::kde::{self, PointerHold, Reports};
+use super::kde::{self, Place, PointerHold, Reports};
 use super::touchpad::Touchpad;
 use crate::config::Active;
 use crate::daemon::UserError;
@@ -27,8 +27,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Desktop {
     /// The active window.
     pub windows: watch::Receiver<Active>,
+    /// Where the active window is, as long as a radial menu needs that.
+    pub places: watch::Receiver<Option<Place>>,
     /// Holds the pointer while it is true. Drop all copies before `close`.
     pub pointer: Option<watch::Sender<bool>>,
+    /// Wants to know whether odial's dial is on. Nobody on Linux does.
+    pub dial: Option<watch::Sender<bool>>,
     /// For `Dial::follow`. No driver on Linux has a dial of its own.
     pub switch: watch::Receiver<Option<bool>>,
     /// For `link`, which gets them over the same connection.
@@ -44,9 +48,15 @@ impl Desktop {
     ) -> anyhow::Result<Self> {
         let switch = watch::channel(None).1;
         match Kde::connect(&touchpad.event, setups).await {
-            Ok((kde, Reports { windows, previews }, pointer)) => {
-                Ok(Self { windows, pointer: Some(pointer), switch, previews, kde: Some(kde) })
-            }
+            Ok((kde, Reports { windows, places, previews }, pointer)) => Ok(Self {
+                windows,
+                places,
+                pointer: Some(pointer),
+                dial: None,
+                switch,
+                previews,
+                kde: Some(kde),
+            }),
             Err(zbus::Error::NameTaken) => bail!(UserError::AlreadyRunning),
             Err(error) => {
                 warn!(
@@ -54,7 +64,8 @@ impl Desktop {
                 );
                 let windows = watch::channel(Active::default()).1;
                 let previews = watch::channel(None).1;
-                Ok(Self { windows, pointer: None, switch, previews, kde: None })
+                let places = watch::channel(None).1;
+                Ok(Self { windows, places, pointer: None, dial: None, switch, previews, kde: None })
             }
         }
     }
@@ -79,6 +90,8 @@ struct Kde {
     pointer_task: JoinHandle<()>,
     script: PathBuf,
     script_task: JoinHandle<()>,
+    place_script: PathBuf,
+    place_task: JoinHandle<()>,
 }
 
 impl Kde {
@@ -87,7 +100,7 @@ impl Kde {
         setups: watch::Receiver<Arc<Setup>>,
     ) -> zbus::Result<(Self, Reports, watch::Sender<bool>)> {
         let connecting = async {
-            let (connection, reports) = kde::connect(Builder::session(), setups).await?;
+            let (connection, reports) = kde::connect(Builder::session(), setups.clone()).await?;
             kde::claim_name(&connection).await?;
             zbus::Result::Ok((connection, reports))
         };
@@ -112,7 +125,17 @@ impl Kde {
                 }
             }
         });
-        Ok((Self { connection, pointer_task, script, script_task }, reports, pointer))
+        let place_script = files::session().join("odial-window-place.js");
+        let place_task = tokio::spawn({
+            let (connection, script) = (connection.clone(), place_script.clone());
+            async move {
+                if let Err(error) = kde::keep_place_known(&connection, &script, setups).await {
+                    warn!("no longer learning where windows are: {error}");
+                }
+            }
+        });
+        let kde = Self { connection, pointer_task, script, script_task, place_script, place_task };
+        Ok((kde, reports, pointer))
     }
 
     /// Everybody has to have dropped the sender for the pointer.
@@ -123,6 +146,10 @@ impl Kde {
         self.script_task.abort();
         if let Err(error) = kde::unload_script(&self.connection, &self.script).await {
             warn!("cannot remove the script from KWin: {error}");
+        }
+        self.place_task.abort();
+        if let Err(error) = kde::forget_place(&self.connection, &self.place_script).await {
+            warn!("cannot remove the script for windows from KWin: {error}");
         }
     }
 }

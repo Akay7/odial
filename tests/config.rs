@@ -2,9 +2,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use odial::config::{
-    Action, Active, Config, Display, Function, Key, Layout, Menu, Modifier, Position, Profile,
-    Size, Style, Window,
+    Action, Active, Aim, Config, Display, Function, Key, Layout, Menu, Modifier, Need, Position,
+    Profile, Size, Style, Wheel, Window,
 };
+use odial::output::keys_used;
 
 const PROART: &str = "[layout]\nicon_width = 1\nicon_height = 2\ncenter_x = 100\ncenter_y = 100\ndiameter = 90\nbutton_diameter = 30\n";
 
@@ -309,6 +310,7 @@ fn every_part_of_a_function_is_kept() {
         value = "echo 5"
         unit = "%"
         modifier = "ctrl"
+        show = false
         "#,
     );
     let expected = Function {
@@ -321,6 +323,8 @@ fn every_part_of_a_function_is_kept() {
         value: Some("echo 5".into()),
         unit: Some("%".into()),
         modifier: Some(Modifier::Ctrl),
+        wheel: None,
+        show: Some(false),
         functions: None,
     };
     assert_eq!(config.default.functions, [expected]);
@@ -816,4 +820,139 @@ fn an_app_can_have_a_name_for_people() {
     assert!(error.contains("name"), "{error}");
     let error = rejection(&format!("[[app]]\nname = \"Blue Estate\"\n{T}"));
     assert!(error.contains("match"), "{error}");
+}
+
+// Radial menu
+
+fn wheel(text: &str) -> Wheel {
+    let config =
+        Config::parse(&format!("[[default.function]]\ntitle = \"Weapons\"\nwheel = {text}\n"));
+    config.unwrap_or_else(|error| panic!("{text}: {error}")).default.functions[0].wheel.unwrap()
+}
+
+fn wheel_problem(function: &str) -> String {
+    let text = format!("[[default.function]]\ntitle = \"Weapons\"\n{function}\n");
+    Config::parse(&text).unwrap_err().to_string()
+}
+
+#[test]
+fn a_wheel_only_needs_its_button() {
+    let tab = Wheel { hold: Key::KEY_TAB, aim: Aim::Cursor, reach: 150.0, back: false };
+    assert_eq!(wheel("{ hold = \"KEY_TAB\" }"), tab);
+    let bumper = Wheel { hold: Key::BTN_TL, aim: Aim::RightStick, ..tab };
+    assert_eq!(wheel("{ hold = \"BTN_TL\" }"), bumper);
+}
+
+#[test]
+fn a_wheel_says_how_it_points() {
+    let middle = "{ hold = \"BTN_MIDDLE\", aim = \"mouse\", reach = 300 }";
+    let expected = Wheel { hold: Key::BTN_MIDDLE, aim: Aim::Mouse, reach: 300.0, back: false };
+    assert_eq!(wheel(middle), expected);
+    for back in [true, false] {
+        let back_or_not = middle.replace(" }", &format!(", back = {back} }}"));
+        assert_eq!(wheel(&back_or_not), Wheel { back, ..expected });
+    }
+    for (name, aim) in [
+        ("cursor", Aim::Cursor),
+        ("mouse", Aim::Mouse),
+        ("right-stick", Aim::RightStick),
+        ("left-stick", Aim::LeftStick),
+    ] {
+        assert_eq!(wheel(&format!("{{ hold = \"BTN_TL\", aim = \"{name}\" }}")).aim, aim);
+        assert_eq!(wheel(&format!("{{ hold = \"KEY_Q\", aim = \"{name}\" }}")).aim, aim);
+    }
+}
+
+#[test]
+fn every_button_of_a_controller_opens_a_wheel() {
+    for name in [
+        "BTN_SOUTH",
+        "BTN_EAST",
+        "BTN_NORTH",
+        "BTN_WEST",
+        "BTN_TL",
+        "BTN_TR",
+        "BTN_TL2",
+        "BTN_TR2",
+        "BTN_SELECT",
+        "BTN_START",
+        "BTN_MODE",
+        "BTN_THUMBL",
+        "BTN_THUMBR",
+        "BTN_DPAD_UP",
+        "BTN_DPAD_DOWN",
+        "BTN_DPAD_LEFT",
+        "BTN_DPAD_RIGHT",
+    ] {
+        assert_eq!(wheel(&format!("{{ hold = \"{name}\" }}")).aim, Aim::RightStick, "{name}");
+        let action = format!("press = {{ keys = [\"{name}\"] }}");
+        assert!(wheel_problem(&action).contains("is not a key or mouse button"), "{name}");
+    }
+}
+
+#[test]
+fn what_does_not_fit_a_wheel_is_refused() {
+    for (function, problem) in [
+        ("wheel = {}", "hold"),
+        ("wheel = { hold = \"KEY_OOPS\" }", "KEY_OOPS"),
+        ("wheel = { hold = \"BTN_TOUCH\" }", "BTN_TOUCH"),
+        ("wheel = { hold = \"KEY_TAB\", reach = 9 }", "between 10 and 2000"),
+        ("wheel = { hold = \"KEY_TAB\", reach = 2001 }", "between 10 and 2000"),
+        ("wheel = { hold = \"BTN_TL\", reach = 100 }", "stick"),
+        ("wheel = { hold = \"BTN_TL\", back = true }", "`back`"),
+        ("wheel = { hold = \"KEY_TAB\", back = true }", "`back`"),
+        ("wheel = { hold = \"KEY_TAB\" }\nclockwise = { scroll = 1 }", "`Weapons`"),
+        ("wheel = { hold = \"KEY_TAB\" }\npress = { scroll = 1 }", "`Weapons`"),
+        ("wheel = { hold = \"KEY_TAB\" }\nthreshold = 30", "`Weapons`"),
+        ("wheel = { hold = \"KEY_TAB\" }\nvalue = \"echo 1\"", "`Weapons`"),
+        ("wheel = { hold = \"KEY_TAB\" }\nunit = \"%\"", "`Weapons`"),
+        ("wheel = { hold = \"KEY_TAB\" }\nmodifier = \"shift\"", "`Weapons`"),
+        (
+            "wheel = { hold = \"KEY_TAB\" }\n[[default.function.function]]\ntitle = \"A\"\npress = { scroll = 1 }",
+            "group `Weapons`",
+        ),
+    ] {
+        let message = wheel_problem(function);
+        assert!(message.contains(problem), "{function}: {message}");
+    }
+}
+
+#[test]
+fn a_wheel_can_do_without_the_picture_and_a_group_cannot() {
+    let weapons = "[[default.function]]\ntitle = \"Weapons\"\nshow = false\n";
+    let config = Config::parse(&format!("{weapons}wheel = {{ hold = \"KEY_TAB\" }}\n")).unwrap();
+    assert!(!config.default.functions[0].is_shown() && config.default.show);
+    let group = format!(
+        "{weapons}[[default.function.function]]\ntitle = \"A\"\npress = {{ scroll = 1 }}\n"
+    );
+    let problem = Config::parse(&group).unwrap_err().to_string();
+    assert!(problem.contains("can only have a title, an icon and functions"), "{problem}");
+}
+
+#[test]
+fn a_wheel_can_be_alone_or_in_a_menu() {
+    let alone = "[[default.function]]\ntitle = \"Weapons\"\nwheel = { hold = \"KEY_TAB\" }\n";
+    assert!(!Config::parse(alone).unwrap().default.is_menu());
+    let other = "[[default.function]]\ntitle = \"A\"\nclockwise = { scroll = 1 }\n";
+    assert!(Config::parse(&format!("{alone}{other}")).unwrap().default.is_menu());
+}
+
+#[test]
+fn a_configuration_knows_what_its_wheels_need() {
+    let config = |wheel: &str| {
+        Config::parse(&format!("[[app]]\nmatch = [\"game\"]\n[[app.function]]\ntitle = \"G\"\n[[app.function.function]]\ntitle = \"W\"\nwheel = {wheel}\n")).unwrap()
+    };
+    let needs = |wheel: &str| {
+        let config = config(wheel);
+        (config.needs(Need::Cursor), config.needs(Need::Mouse), config.needs(Need::Gamepad))
+    };
+    assert_eq!(needs("{ hold = \"KEY_TAB\" }"), (true, false, false));
+    assert_eq!(needs("{ hold = \"KEY_TAB\", aim = \"mouse\" }"), (false, true, false));
+    assert_eq!(needs("{ hold = \"KEY_TAB\", aim = \"left-stick\" }"), (false, false, true));
+    assert_eq!(needs("{ hold = \"BTN_TL\", aim = \"cursor\" }"), (true, false, true));
+    let none = Config::parse("").unwrap();
+    assert!(![Need::Cursor, Need::Mouse, Need::Gamepad].into_iter().any(|need| none.needs(need)));
+    // The keyboard of odial has the key, and not the button of the controller.
+    assert!(keys_used(&config("{ hold = \"KEY_F13\" }")).contains(&Key::KEY_F13));
+    assert!(!keys_used(&config("{ hold = \"BTN_TL\" }")).contains(&Key::BTN_TL));
 }

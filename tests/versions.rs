@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use odial::config::{
-    Action, Config, Display, Key, Layout, Modifier, Position, Settings, Size, Style, Window,
+    Action, Aim, Config, Display, Key, Layout, Modifier, Position, Settings, Size, Style, Wheel,
+    Window,
 };
 
 const FIRST: &str = include_str!("configs/0.1.0.toml");
@@ -146,6 +147,10 @@ fn every_setting_of_this_version_is_known() {
     let modifier = |file| parse(file).default.functions[0].modifier;
     let shift = Some(Modifier::Shift);
     assert_eq!([STYLES, MODIFIERS, CURRENT].map(modifier), [None, shift, shift]);
+    let game = &parse(CURRENT).apps[1].profile;
+    let wheel = Wheel { hold: Key::KEY_TAB, aim: Aim::Mouse, reach: 200.0, back: true };
+    assert_eq!(game.functions[0].wheel, Some(wheel));
+    assert_eq!(game.functions[0].show, Some(false));
 }
 
 #[test]
@@ -269,7 +274,7 @@ fn a_name_in_a_report_stays_in_its_line() {
 
 #[test]
 fn mistakes_beside_something_new_are_still_refused() {
-    let new = "[games]\nwheel = 1\n";
+    let new = "[games]\nrumble = 1\n";
     let app = "[[app]]\nmatch = [\"a\"]\n";
     for (text, name) in [
         ("[settings]\nidle_timeout = -1\n".to_string(), "idle_timeout"),
@@ -287,7 +292,7 @@ fn mistakes_beside_something_new_are_still_refused() {
     ] {
         let message = rejection(&format!("{text}{new}"));
         assert!(message.contains(name), "{text}: {message}");
-        assert!(!message.contains("wheel"), "{text}: {message}");
+        assert!(!message.contains("rumble"), "{text}: {message}");
     }
     // As if there were nothing new: with the place in the file.
     let message = rejection("vibration = 1\n[settings]\nthreshold = \"3\"\n");
@@ -320,4 +325,23 @@ fn an_app_with_only_a_title_works_without_what_is_new() {
     let notes = Window { title: "my notes".into(), ..Default::default() };
     assert_eq!(config.profile_for(&notes).functions[0].title, "T");
     assert_eq!(config.ignored.len(), 1);
+}
+
+#[test]
+fn a_wheel_of_a_later_version_is_used_as_far_as_it_is_known() {
+    let last = format!("[[default.function]]\n{PRESS}");
+    let with = |wheel: &str| {
+        parse(&format!("[[default.function]]\ntitle = \"W\"\nwheel = {wheel}\n{last}"))
+    };
+    let config = with("{ hold = \"KEY_TAB\", rumble = true }");
+    assert_eq!(titles(&config, "any"), ["W", "T"]);
+    assert!(matches!(&config.ignored[..], [note] if note.contains("`rumble`")));
+    // It would point in a way that the game does not expect, or not open at all.
+    for wheel in ["{ hold = \"KEY_TAB\", aim = \"gyro\" }", "{ gesture = \"KEY_TAB\" }"] {
+        let config = with(wheel);
+        assert_eq!(titles(&config, "any"), ["T"], "{wheel}");
+        assert_eq!(config.ignored.len(), 2, "{:?}", config.ignored);
+        assert!(config.ignored.iter().any(|note| note.contains("`W` is left out")));
+    }
+    assert!(rejection("[[default.function]]\ntitle = \"W\"\nwheel = {}\n").contains("hold"));
 }

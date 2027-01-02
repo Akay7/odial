@@ -779,3 +779,97 @@ On Windows, once a new settings window has been in front, it SHALL NOT raise its
 #### Scenario: Another window chosen meanwhile
 - **WHEN** the settings open in front, and the user clicks on another window before the settings have finished opening
 - **THEN** that window is in front, and stays there
+
+### Requirement: Setting up a wheel
+On the page for a function, the user SHALL be able to choose that it is for a radial menu, besides turning and pressing. They SHALL then choose what opens the wheel, what points in it and, for the cursor and the mouse, how far. The window SHALL NOT choose a button itself, and SHALL say what is missing until the user has.
+
+#### Scenario: New wheel with Tab
+- **WHEN** the user adds an own function called "Weapons" to a game, chooses the radial menu, records Tab and saves
+- **THEN** the file has `wheel = { hold = "KEY_TAB" }` for it, and the wheel works in the game
+
+#### Scenario: No button yet
+- **WHEN** the user chooses the radial menu and ends the page without a button
+- **THEN** the page stays open and says that the button is missing
+
+#### Scenario: Back to turning
+- **WHEN** the user changes a function with a wheel to one for turning, chooses its actions and saves
+- **THEN** the file has the actions and no `wheel` for it
+
+#### Scenario: Trying before saving
+- **WHEN** the user has chosen another button, goes to the game without saving and touches the ring
+- **THEN** the wheel uses the new button
+
+### Requirement: Choosing that the cursor comes back
+For a wheel that points with the mouse, the page SHALL have a switch for bringing the cursor back. It SHALL be off for a new wheel, and not be there for other ways to point.
+
+#### Scenario: Switched on
+- **WHEN** the user chooses the mouse, switches it on and saves
+- **THEN** the file has `back = true` in the wheel
+
+#### Scenario: Another way to point
+- **WHEN** the user then chooses the cursor and saves
+- **THEN** the file has no `back`
+
+### Requirement: Finding the wheel
+The list of ready-made functions SHALL begin with "Radial menu". Choosing it SHALL open the page for a new function that is for a radial menu already and has a name. Leaving that page with nothing changed SHALL NOT count as a change.
+
+#### Scenario: From the list
+- **WHEN** the user adds a function to a game, chooses "Radial menu", records Tab and ends the page
+- **THEN** the menu of the game has the function "Radial menu", which opens with Tab
+
+#### Scenario: Left again
+- **WHEN** the user chooses "Radial menu" and closes the window at once
+- **THEN** the window closes without asking about changes
+
+### Requirement: Button that opens the wheel
+The user SHALL be able to record any single key, also Shift, Ctrl or Alt alone, and to choose each button of the mouse and, on Linux, of an Xbox controller from a list. If a gamepad button is chosen and the user has not chosen what points, the right stick SHALL point. On Windows, the list SHALL have the five buttons that a mouse has there, and the page SHALL offer buttons and sticks of a controller only if the wheel has them, and then say that it does nothing there.
+
+#### Scenario: Middle mouse button
+- **WHEN** the user chooses "Middle mouse button"
+- **THEN** the wheel has `hold = "BTN_MIDDLE"` and points with the cursor
+
+#### Scenario: Left bumper
+- **WHEN** the user chooses "LB" on Linux
+- **THEN** the wheel has `hold = "BTN_TL"`, and the page shows that the right stick points
+
+#### Scenario: Alt alone
+- **WHEN** the user records the button, presses the left Alt key and lets it go
+- **THEN** the wheel has `hold = "KEY_LEFTALT"`
+
+#### Scenario: Two keys
+- **WHEN** the user records the button and presses Ctrl and Q together
+- **THEN** the window says that a radial menu has one key, and goes on recording
+
+#### Scenario: Another button from the file on Windows
+- **WHEN** the file has a wheel with `hold = "BTN_TASK"`, and the user opens its page on Windows
+- **THEN** the page shows it as chosen, and saving keeps it
+
+#### Scenario: Controller from the file on Windows
+- **WHEN** the file has a wheel with `hold = "BTN_TL"`, and the user opens its page on Windows and chooses the middle mouse button
+- **THEN** the page first shows LB and the right stick and says that this does nothing there, and afterwards shows neither of them and points with the cursor
+
+### Requirement: Functions with a wheel
+The list SHALL show a function with a wheel like the others and name its button. Changing something else SHALL keep the wheel with its comments and with settings that this version does not know. On Windows, the list SHALL say of a wheel with a button or a stick of a controller that it only works on Linux.
+
+#### Scenario: Renamed
+- **WHEN** the user renames a function with a wheel and saves
+- **THEN** the file has the new title, and `wheel` is unchanged with its comments
+
+#### Scenario: File on Windows
+- **WHEN** the file has one wheel with Tab and one with `hold = "BTN_TL"`, and the window is used on Windows
+- **THEN** the list names both buttons, and for the second one that it only works on Linux, and saving keeps both
+
+### Requirement: Choosing whether a function shows the dial
+The page for a function that turns or is for a radial menu SHALL have a switch for whether the dial is on the screen while the function is used. It SHALL be on for a new function, and SHALL NOT be usable while the dial is off for the app or for all. Only a change SHALL be written to the file.
+
+#### Scenario: Switched off
+- **WHEN** the user switches it off for one function and saves
+- **THEN** the file has `show = false` for that function and for no other
+
+#### Scenario: Switched on again
+- **WHEN** the user switches it on again and saves
+- **THEN** the setting is gone from the file
+
+#### Scenario: Off for the app
+- **WHEN** the dial is switched off for the app
+- **THEN** the switch of its functions cannot be used

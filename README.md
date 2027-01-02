@@ -141,7 +141,7 @@ On the tab **Dial on the screen** you choose after how many seconds an unused di
 | Light | Light colours and a soft shadow |
 | Minimal | Only a thin ring, the icons and the name on a small dark label |
 
-The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab, or for a single app in its menu, for example for a game that shows itself what you choose. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu.
+The size **Compact** makes any of them a third smaller. Changes on this tab are saved and used at once, without **Save**, so you see them on the dial if it is on the screen. Changes to menus still wait for **Save**. After choosing another colour scheme in KDE, run `systemctl --user reload odial-display` or log in again. You can also switch the picture off on this tab, or for a single app in its menu, for example for a game that shows itself what you choose. The dial on the touchpad, its light and all functions then work as before, but you do not see which function you pick, and you open the settings from the program menu. If the dial is only in the way for one function, switch off **Show the dial on the screen while this is used** on the page of that function. If the app has a menu, you still see that.
 
 Everything else is in a file, which you can also edit yourself; the window keeps what it does not show, and your comments, except those that belong to something you delete.
 
@@ -199,6 +199,41 @@ The app gets the held key together with what the dial does, as with a real wheel
 Shift and Ctrl are better than Alt: some apps go to their menu bar when Alt is released.
 
 On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only works from the menu, the dial names no keys, and the log says so. odial does not read the keyboard for this. It only asks the desktop whether one of the three keys is held, and only if a function has a key.
+
+### Radial menus of apps and games
+
+Many games and some apps have a round menu, for example for weapons, tools or buildings: you hold a button, point in a direction and let go. Others call it a pie menu or a wheel. On KDE Plasma and on Windows, the ring of the touchpad can point in it. Touch the ring, and odial holds the button. Slide to what you want, and odial points there. Lift the finger, and the app takes it. A short touch only taps the button.
+
+To set it up, start the app or game, hold the centre of the dial for a second and add it. Then choose **Add function** and **Radial menu**, and:
+
+- **Opens with:** the button that opens the menu there. Record a key, or choose a button of the mouse from the list. On Linux, the list also has the buttons of an Xbox controller. If you have changed it in the app, take the one that you have there.
+- **Points with:** where the menu opens decides. **Cursor** is for a menu in the middle of the window, as in many games. **Mouse** is for a menu that opens at the cursor, as in Blender, and for games that hide the cursor. On Linux, there are also the two sticks of a controller, which usually fit one of its buttons.
+- **Distance:** how far the cursor or the mouse goes. If nothing is picked, try a larger one.
+- **Bring the cursor back afterwards:** only with **Mouse**. The cursor then returns to where it was. Leave it off in games that hide the cursor, because it would turn the view.
+
+You can try each change in the app before you save it. With only this function, the menu is there as soon as you touch the ring. With others, you first open it from the menu of the dial like them. The centre works as always. If the dial on the screen covers the menu or is below the cursor, where it takes the clicks, drag it to another place, or switch off **Show the dial on the screen while this is used**.
+
+In the file, it looks like this:
+
+```toml
+[[app]]
+name = "My game"
+match = ["steam_app_123"]
+
+[[app.function]]
+title = "Weapons"
+wheel = { hold = "KEY_TAB" }
+# wheel = { hold = "BTN_MIDDLE", aim = "mouse", reach = 300 }
+# wheel = { hold = "BTN_TL", aim = "right-stick" }  # LB, only on Linux
+# wheel = { hold = "KEY_Z", aim = "mouse", back = true }  # the menu for shading in Blender
+```
+
+- **In games, only use it if you play alone.** Protection against cheating in multiplayer games can take it for a forbidden program, and ban you.
+- On Linux, odial adds a virtual controller to the computer, as long as a radial menu in your configuration needs one. All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
+- On Windows, a function with a button or a stick of a controller does nothing, and `odial.log` names it. Games there only see a controller that a driver adds, and odial needs no drivers. Use a key with the cursor or the mouse, which most games take as well.
+- The menu has to open with a button that you hold. Menus that stay open after one press and need a click do not work.
+
+On Windows, the distance grows with the scale of the screen, except with **Mouse** in a game that hides the cursor. If the mouse goes too far there, choose a smaller distance, or switch **Enhance pointer precision** off in the settings of Windows.
 
 ## On-screen dial
 
@@ -327,6 +362,8 @@ Get-Service ASUSDialService | Select-Object Status, StartType
 
 Leave the service `AsusDialPadService` on. It belongs to the driver of the touchpad, which switches the dial and its light.
 
+**Windows reacts to this dial as well**, because that driver reports it as one like the Surface Dial: turning scrolls, and holding the centre opens a round menu with Volume, Scroll and Undo. So odial takes the dial from Windows while its light is on. This changes no setting and needs no administrator, and ends with odial. A real Surface Dial probably does nothing meanwhile, which has not been tried; to use it, swipe the dial of the touchpad off and go to another window once. When another window comes to the front while your finger turns, Windows can scroll for a moment.
+
 **An update by ASUS** can switch the service on again. Then odial waits. Open Setup once more, which offers to switch it off again, or type the commands above.
 
 ### Use and configure on Windows
@@ -359,6 +396,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
 
   In the window, functions with these shortcuts can be moved and renamed like all others.
 - **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
+- **[Radial menus](#radial-menus-of-apps-and-games)** work as on KDE Plasma, except that there is no controller.
 - **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
 - **A touchpad that is switched off** in the settings of Windows has no dial either. Windows can also do that by itself while a mouse is connected.
 - **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked or shows the lock picture, and while Windows asks for an administrator. Afterwards it is on again if the light is.

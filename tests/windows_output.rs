@@ -11,18 +11,24 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use odial::config::{Action, Config, Key, Modifier};
+use odial::dial::Grip;
 use odial::windows::keys::{self, code, from_code, shortcut};
 use odial::windows::output::{MARK, Output};
+use odial::windows::wheel::{Area, Desk, Grips, View};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+    GetKeyboardLayoutList, HKL, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VSC_TO_VK_EX, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-    MOUSEEVENTF_XUP,
+    MOUSEEVENTF_XUP, MapVirtualKeyExW, VIRTUAL_KEY, VK_DECIMAL, VK_DELETE, VK_LBUTTON, VK_LMENU,
+    VK_MBUTTON, VK_NUMPAD6, VK_RBUTTON, VK_RCONTROL, VK_RIGHT, VK_TAB, VK_VOLUME_UP, VK_XBUTTON1,
+    VK_XBUTTON2,
 };
 use windows::core::{PCWSTR, s, w};
 
@@ -458,7 +464,8 @@ fn output_while(failures: usize, held: Option<Modifier>) -> (Output, Seen, Rc<Re
     };
     let change_brightness = move |steps| all_steps.borrow_mut().push(steps);
     let is_held = move |modifier| held == Some(modifier);
-    (Output::with(send, change_brightness, is_held), seen, steps)
+    let grips = Grips::new(TestDesk::default());
+    (Output::with(send, change_brightness, is_held, grips), seen, steps)
 }
 
 /// Releasing Ctrl for the shortcut would also end the Ctrl that the user holds.
@@ -578,4 +585,182 @@ fn a_key_without_a_match_is_named_once() {
     let log = offer(r#""KEY_FN", "BTN_TASK""#);
     assert!(log.contains("BTN_TASK") && !log.contains("KEY_FN"), "{log}");
     assert!(seen.borrow().is_empty());
+}
+
+// Radial menus. How they work is in `windows_wheel.rs`.
+
+/// Says that Tab is down, and keeps what would be sent.
+#[derive(Clone, Default)]
+struct TestDesk(Arc<Mutex<Vec<Event>>>);
+
+impl Desk for TestDesk {
+    fn send(&self, inputs: &[INPUT]) -> io::Result<()> {
+        let mut seen = self.0.lock().unwrap();
+        for input in inputs {
+            // SAFETY: the type says that it is this one.
+            let is_movement = input.r#type == INPUT_MOUSE
+                && unsafe { input.Anonymous.mi }.dwFlags.contains(MOUSEEVENTF_MOVE);
+            seen.push(if is_movement { Event::Mouse(MOUSEEVENTF_MOVE.0, 0) } else { event(input) });
+        }
+        Ok(())
+    }
+
+    fn view(&self) -> View {
+        let screens = Area { left: 0, top: 0, width: 1920, height: 1080 };
+        View { screens, middle: (960.0, 540.0), scale: 1.0, cursor: Some((100, 100)) }
+    }
+
+    fn takes_input(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    fn is_down(&self, button: Key) -> bool {
+        button == Key::KEY_TAB
+    }
+}
+
+impl TestDesk {
+    fn take(&self) -> Vec<Event> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// An output whose radial menus go to this desk.
+fn output_with_desk() -> (Output, TestDesk) {
+    let desk = TestDesk::default();
+    (Output::with(|_| Ok(()), |_| (), |_| false, Grips::new(desk.clone())), desk)
+}
+
+/// A configuration with these wheels, each with its name.
+fn wheels(all: &[(&str, &str)]) -> Config {
+    let functions = all.iter().map(|(title, wheel)| {
+        format!("[[default.function]]\ntitle = \"{title}\"\nwheel = {{ {wheel} }}\n")
+    });
+    Config::parse(&functions.collect::<String>()).unwrap()
+}
+
+#[test]
+fn a_wheel_that_windows_cannot_use_is_named_once_with_the_reason() {
+    let (mut output, _) = output_with_desk();
+    let config = wheels(&[
+        ("Weapons", "hold = \"KEY_TAB\""),
+        ("Items", "hold = \"BTN_TL\""),
+        ("Gadgets", "hold = \"KEY_Q\", aim = \"left-stick\""),
+        ("Lamp", "hold = \"KEY_BRIGHTNESSUP\""),
+    ]);
+    let log = logged(|| output.offer(&config).unwrap());
+    let line = |title: &str| log.lines().find(|line| line.contains(title)).unwrap_or_default();
+    for title in ["Items", "Gadgets"] {
+        assert!(line(title).contains("does nothing, because odial has no controller"), "{log}");
+    }
+    assert!(line("Lamp").contains("does nothing, because Windows cannot hold"), "{log}");
+    assert!(!log.contains("Weapons"), "{log}");
+    assert_eq!(logged(|| output.offer(&config).unwrap()), "");
+    let more = wheels(&[("Items", "hold = \"BTN_TL\""), ("Maps", "hold = \"BTN_TR\"")]);
+    let log = logged(|| output.offer(&more).unwrap());
+    assert!(log.contains("Maps") && !log.contains("Items"), "{log}");
+}
+
+/// The settings window calls each new one the same.
+#[test]
+fn wheels_with_the_same_name_are_told_apart_by_their_app() {
+    let (mut output, _) = output_with_desk();
+    let wheel = |which: &str, hold: &str| {
+        format!("[[{which}.function]]\ntitle = \"Menu\"\nwheel = {{ hold = \"{hold}\" }}\n")
+    };
+    let text = [
+        "[[app]]\nmatch = [\"Racer.exe\"]\n".into(),
+        wheel("app", "BTN_TL"),
+        "[[app]]\ntitle = [\"Farm\"]\n".into(),
+        wheel("app", "BTN_TR"),
+        "[[app]]\nmatch = [\"paint\"]\n".into(),
+        wheel("app", "KEY_TAB"),
+        wheel("default", "KEY_BRIGHTNESSUP"),
+    ];
+    let config = Config::parse(&text.concat()).unwrap();
+    let log = logged(|| output.offer(&config).unwrap());
+    assert_eq!(log.lines().count(), 3, "{log}");
+    for (app, reason) in [
+        ("`Menu` for `racer.exe` does nothing", "no controller"),
+        ("`Menu` for `farm` does nothing", "no controller"),
+        ("`Menu` for all other apps does nothing", "cannot hold"),
+    ] {
+        assert!(log.lines().any(|line| line.contains(app) && line.contains(reason)), "{log}");
+    }
+    assert_eq!(logged(|| output.offer(&config).unwrap()), "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wheel_holds_and_points() {
+    let (mut output, desk) = output_with_desk();
+    let wheel = wheels(&[("W", "hold = \"KEY_Q\"")]).default.functions[0].wheel.unwrap();
+    output.grip(Grip::Open(wheel)).unwrap();
+    assert_eq!(desk.take(), [place(0x10, false, true)]);
+    output.grip(Grip::Point(90.0)).unwrap();
+    assert_eq!(desk.take(), [Event::Mouse(MOUSEEVENTF_MOVE.0, 0); 2]);
+    output.grip(Grip::Close).unwrap();
+    assert_eq!(desk.take(), [place(0x10, false, false)]);
+}
+
+/// From a run that was killed. Later, a button that is down belongs to the user.
+#[tokio::test(start_paused = true)]
+async fn only_the_first_configuration_releases_what_is_still_down() {
+    let (mut output, desk) = output_with_desk();
+    let config = wheels(&[("A", "hold = \"KEY_Q\""), ("B", "hold = \"KEY_TAB\"")]);
+    output.offer(&config).unwrap();
+    assert_eq!(desk.take(), [place(0xf, false, false)]);
+    output.offer(&config).unwrap();
+    assert!(desk.take().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mouse_does_not_come_back_after_the_user_has_left() {
+    let (mut output, desk) = output_with_desk();
+    let config = wheels(&[("W", "hold = \"KEY_Q\", aim = \"mouse\", back = true")]);
+    output.grip(Grip::Open(config.default.functions[0].wheel.unwrap())).unwrap();
+    output.grip(Grip::Point(90.0)).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    output.grip(Grip::Close).unwrap();
+    assert!(desk.take().contains(&Event::Mouse(MOUSEEVENTF_MOVE.0, 0)));
+    output.withdraw().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(desk.take().is_empty());
+}
+
+#[test]
+fn windows_has_a_name_for_each_button_that_can_be_held() {
+    for (key, expected) in [
+        (Key::KEY_TAB, vec![VK_TAB]),
+        (Key::KEY_LEFTALT, vec![VK_LMENU]),
+        (Key::KEY_RIGHTCTRL, vec![VK_RCONTROL]),
+        (Key::KEY_RIGHT, vec![VK_RIGHT]),
+        (Key::KEY_KP6, vec![VK_RIGHT, VK_NUMPAD6]),
+        (Key::KEY_KPDOT, vec![VK_DELETE, VK_DECIMAL]),
+        (Key::KEY_VOLUMEUP, vec![VK_VOLUME_UP]),
+        (Key::BTN_LEFT, vec![VK_LBUTTON]),
+        (Key::BTN_RIGHT, vec![VK_RBUTTON]),
+        (Key::BTN_MIDDLE, vec![VK_MBUTTON]),
+        (Key::BTN_SIDE, vec![VK_XBUTTON1]),
+        (Key::BTN_EXTRA, vec![VK_XBUTTON2]),
+        (Key::KEY_BRIGHTNESSUP, vec![]),
+        (Key::BTN_TL, vec![]),
+    ] {
+        assert_eq!(keys::virtual_keys(key), expected, "{key:?}");
+    }
+    // A program can have another keyboard layout than odial.
+    let mut layouts = [HKL::default(); 64];
+    // SAFETY: the list is as long as it says.
+    let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) } as usize;
+    for layout in &layouts[..count] {
+        const Y: u32 = 0x15;
+        // SAFETY: only takes numbers, and the layout is one of Windows.
+        let name = unsafe { MapVirtualKeyExW(Y, MAPVK_VSC_TO_VK_EX, Some(*layout)) };
+        assert!(keys::virtual_keys(Key::KEY_Y).contains(&VIRTUAL_KEY(name as u16)), "{layout:?}");
+    }
+    // Some keys of other countries have none with this keyboard layout.
+    let nameless: Vec<_> = all_keys()
+        .filter(|key| keys::held(*key).is_some() && keys::virtual_keys(*key).is_empty())
+        .collect();
+    println!("without a name: {nameless:?}");
+    assert!(nameless.len() < 10, "{nameless:?}");
 }

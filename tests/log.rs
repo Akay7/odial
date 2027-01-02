@@ -6,6 +6,7 @@ mod listener;
 
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use odial::config::{Active, Config, Modifier, Profile};
 use odial::daemon::{self, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
@@ -100,6 +101,10 @@ impl Machine for Nothing {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn perform(&mut self, _: Effect) -> io::Result<()> {
         Ok(())
     }
@@ -127,10 +132,11 @@ async fn log_of_a_touch(filter: &str, hide_touches: bool) -> String {
     let middle = Point { x: 2000.0, y: 1200.0 };
     let touches =
         vec![Touch::Down(icon), Touch::Move(middle), Touch::Up, Touch::Down(ring), Touch::Up];
-    log_of(filter, hide_touches, &mut OneTouch(Some(touches)), &mut AlwaysHere).await
+    log_of("", filter, hide_touches, &mut OneTouch(Some(touches)), &mut AlwaysHere).await
 }
 
 async fn log_of(
+    config: &str,
     filter: &str,
     hide_touches: bool,
     touches: &mut impl Touches,
@@ -142,7 +148,7 @@ async fn log_of(
     let subscriber = log::subscriber(filter.parse().unwrap(), hide_touches, move || writer.clone());
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let config = Config::parse("").unwrap();
+    let config = Config::parse(config).unwrap();
     let layout = config.layout_for(0x2808, 0x0357, true).unwrap();
     let dial = Dial::new(
         config.settings.clone(),
@@ -167,7 +173,7 @@ async fn touches_can_be_kept_out_and_each_new_reason_for_a_pause_is_there_once()
     let (locked, asus) = (Some("the screen is locked"), Some("the ASUS dial runs"));
     let story = [locked, locked, asus, asus, locked, None, None, locked, locked].into_iter();
     let (_nobody, untouched) = mpsc::channel(1);
-    let log = log_of("odial=info", false, &mut Untouched(untouched), &mut Story(story)).await;
+    let log = log_of("", "odial=info", false, &mut Untouched(untouched), &mut Story(story)).await;
     let plain = log.replace("\u{1b}[0m", "").replace("\u{1b}[2m", "");
     let messages: Vec<_> = plain
         .lines()
@@ -196,4 +202,31 @@ async fn touches_can_be_kept_out_and_each_new_reason_for_a_pause_is_there_once()
     assert!(usual.contains("at the screen") && !usual.contains("Point {"), "{usual}");
     // Windows has files for it, not only a terminal.
     assert!(cfg!(target_os = "linux") || !usual.contains('\x1b'), "{usual}");
+}
+
+/// A finger that stays on the ring until a wheel points.
+struct LongTouch(Option<Vec<Touch>>);
+
+impl Touches for LongTouch {
+    async fn next(&mut self) -> io::Result<Vec<Touch>> {
+        if let Some(touches) = self.0.take() {
+            return Ok(touches);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Err(io::Error::other("gone"))
+    }
+}
+
+#[tokio::test]
+async fn the_direction_in_a_wheel_can_be_kept_out() {
+    let wheel = "[[default.function]]\ntitle = \"W\"\nwheel = { hold = \"KEY_TAB\" }\n";
+    for hide_touches in [true, false] {
+        let (icon, ring) = (Point { x: 3900.0, y: 100.0 }, Point { x: 586.0, y: 273.0 });
+        let middle = Point { x: 2000.0, y: 1200.0 };
+        let touches = vec![Touch::Down(icon), Touch::Move(middle), Touch::Up, Touch::Down(ring)];
+        let touches = &mut LongTouch(Some(touches));
+        let log = log_of(wheel, "trace", hide_touches, touches, &mut AlwaysHere).await;
+        assert!(log.contains("Open("), "{log}");
+        assert_eq!(log.contains("Point("), !hide_touches, "{log}");
+    }
 }

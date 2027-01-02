@@ -310,6 +310,10 @@ impl Machine for Recorder {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
         match effect {
             Effect::Switch(on) => {
@@ -318,7 +322,7 @@ impl Machine for Recorder {
             }
             Effect::HoldPointer(hold) => self.note(if hold { "hold" } else { "release" }),
             Effect::Run(_) => self.note("run"),
-            Effect::OpenSettings | Effect::Feedback(_) => {}
+            Effect::OpenSettings | Effect::Wheel(_) | Effect::Feedback(_) => {}
         }
         Ok(())
     }

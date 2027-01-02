@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::iter;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ const MAX_MARGIN: u16 = 1000;
 const MAX_MENU_SLICES: usize = 36;
 /// Wheel steps per action.
 const MAX_SCROLL: i32 = 100;
+/// What `reach` can be.
+pub const REACHES: RangeInclusive<f64> = 10.0..=2000.0;
 
 /// Supported touchpads (vendor, product): those of the ProArt P16 and PX13, which share one
 /// layout. `dist/70-odial.rules` must list the same ones.
@@ -230,6 +233,10 @@ pub struct Function {
     pub unit: Option<String>,
     /// While this key is held, turning uses the function without opening it.
     pub modifier: Option<Modifier>,
+    /// Instead of actions: for the radial menu of an app or game.
+    pub wheel: Option<Wheel>,
+    /// Whether the dial is on the screen meanwhile, if it is for the profile.
+    pub show: Option<bool>,
     /// Its own functions, if it is a group.
     #[serde(rename = "function")]
     pub functions: Option<Vec<Function>>,
@@ -266,6 +273,98 @@ impl Modifier {
     }
 }
 
+/// A button that is held as long as the finger is on the ring, and a way to point meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "RawWheel")]
+pub struct Wheel {
+    pub hold: Key,
+    pub aim: Aim,
+    /// How far the cursor or the mouse goes from the middle. Sticks have no use for it.
+    pub reach: f64,
+    /// Whether the mouse goes back after that, for apps that open the menu at the cursor.
+    pub back: bool,
+}
+
+impl Wheel {
+    /// The default of `reach`.
+    pub const REACH: f64 = 150.0;
+    /// The buttons of an Xbox controller, with its triggers and directions.
+    pub const GAMEPAD: [Key; 17] = [
+        Key::BTN_TL,
+        Key::BTN_TR,
+        Key::BTN_TL2,
+        Key::BTN_TR2,
+        Key::BTN_SOUTH,
+        Key::BTN_EAST,
+        Key::BTN_WEST,
+        Key::BTN_NORTH,
+        Key::BTN_DPAD_UP,
+        Key::BTN_DPAD_DOWN,
+        Key::BTN_DPAD_LEFT,
+        Key::BTN_DPAD_RIGHT,
+        Key::BTN_THUMBL,
+        Key::BTN_THUMBR,
+        Key::BTN_SELECT,
+        Key::BTN_START,
+        Key::BTN_MODE,
+    ];
+
+    pub fn holds_gamepad(&self) -> bool {
+        Self::GAMEPAD.contains(&self.hold)
+    }
+
+    pub fn needs(&self, device: Need) -> bool {
+        match device {
+            Need::Cursor => self.aim == Aim::Cursor,
+            Need::Mouse => self.aim == Aim::Mouse,
+            Need::Gamepad => self.holds_gamepad() || self.aim.is_stick(),
+        }
+    }
+}
+
+/// What points in a wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Aim {
+    /// At an exact place.
+    Cursor,
+    /// By movements.
+    Mouse,
+    RightStick,
+    LeftStick,
+}
+
+impl Aim {
+    pub const ALL: [Self; 4] = [Self::Cursor, Self::Mouse, Self::RightStick, Self::LeftStick];
+
+    /// The usual one for a button.
+    pub fn of(hold: Key) -> Self {
+        if Wheel::GAMEPAD.contains(&hold) { Self::RightStick } else { Self::Cursor }
+    }
+
+    /// As in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cursor => "cursor",
+            Self::Mouse => "mouse",
+            Self::RightStick => "right-stick",
+            Self::LeftStick => "left-stick",
+        }
+    }
+
+    pub fn is_stick(self) -> bool {
+        matches!(self, Self::RightStick | Self::LeftStick)
+    }
+}
+
+/// What a wheel can need beside the keys and the mouse of every configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    Cursor,
+    Mouse,
+    Gamepad,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawAction")]
 pub enum Action {
@@ -300,6 +399,13 @@ impl Active {
         let is_settings = window.is_none();
         let window = window.unwrap_or_else(|| self.window.clone());
         Self { window, is_settings, ..*self }
+    }
+
+    /// Whether the same program is in front. Only its title may be another one.
+    pub fn is_same_program(&self, other: &Self) -> bool {
+        self.is_settings == other.is_settings
+            && self.window.class == other.window.class
+            && self.window.executable == other.window.executable
     }
 }
 
@@ -391,6 +497,37 @@ impl TryFrom<RawAction> for Action {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawWheel {
+    hold: String,
+    aim: Option<Aim>,
+    reach: Option<f64>,
+    back: Option<bool>,
+}
+
+impl TryFrom<RawWheel> for Wheel {
+    type Error = String;
+
+    fn try_from(raw: RawWheel) -> Result<Self, String> {
+        let gamepad = raw.hold.parse().ok().filter(|key| Self::GAMEPAD.contains(key));
+        let hold = gamepad.map_or_else(|| parse_key(&raw.hold), Ok)?;
+        let aim = raw.aim.unwrap_or(Aim::of(hold));
+        if aim.is_stick() && raw.reach.is_some() {
+            return Err("a stick is always pushed all the way, so it has no `reach`".into());
+        }
+        if aim != Aim::Mouse && raw.back.is_some() {
+            return Err("only the mouse goes back, so `back` needs `aim = \"mouse\"`".into());
+        }
+        let reach = raw.reach.unwrap_or(Self::REACH);
+        if !REACHES.contains(&reach) {
+            let (min, max) = (REACHES.start(), REACHES.end());
+            return Err(format!("`reach` must be between {min} and {max}, not {reach}"));
+        }
+        Ok(Self { hold, aim, reach, back: raw.back.unwrap_or_default() })
+    }
+}
+
 /// Only keys and mouse buttons: others, such as `BTN_TOUCH`, would make the desktop take
 /// the virtual device for a touchpad or joystick.
 fn parse_key(name: &str) -> Result<Key, String> {
@@ -434,6 +571,17 @@ impl Window {
 }
 
 impl Config {
+    /// Those of all profiles.
+    pub fn functions(&self) -> impl Iterator<Item = &Function> {
+        let profiles = self.apps.iter().map(|app| &app.profile).chain([&self.default]);
+        profiles.flat_map(Profile::all)
+    }
+
+    /// Whether a wheel needs the device.
+    pub fn needs(&self, device: Need) -> bool {
+        self.functions().filter_map(|function| function.wheel).any(|wheel| wheel.needs(device))
+    }
+
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let mut table = DeTable::parse(text)?;
         let skipped = skip::skip(text, table.get_mut());
@@ -597,9 +745,10 @@ impl TryFrom<RawApp> for App {
 }
 
 impl Profile {
-    /// Whether a function has to be picked first. A single one that turns is always active.
+    /// Whether a function has to be picked first. A single one for the ring is always active.
     pub fn is_menu(&self) -> bool {
-        self.functions.len() > 1 || !self.functions.iter().any(Function::turns)
+        let is_for_ring = |function: &Function| function.turns() || function.wheel.is_some();
+        self.functions.len() > 1 || !self.functions.iter().any(is_for_ring)
     }
 
     /// The functions of a group, or those of the main menu.
@@ -694,13 +843,19 @@ impl Function {
         self.clockwise.is_some() || self.counterclockwise.is_some()
     }
 
+    pub fn is_shown(&self) -> bool {
+        self.show.unwrap_or(true)
+    }
+
     fn check_group(&self, name: &str) -> Result<(), ConfigError> {
         let has_more = self.turns()
             || self.press.is_some()
             || self.threshold.is_some()
             || self.value.is_some()
             || self.unit.is_some()
-            || self.modifier.is_some();
+            || self.modifier.is_some()
+            || self.wheel.is_some()
+            || self.show.is_some();
         if has_more {
             return invalid(format!("{name} can only have a title, an icon and functions"));
         }
@@ -713,15 +868,36 @@ impl Function {
             .or_else(|problem| invalid(format!("function `{}` of {owner}: {problem}", self.title)))
     }
 
+    fn check_wheel(&self) -> Result<(), ConfigError> {
+        let others = [
+            ("clockwise", self.clockwise.is_some()),
+            ("counterclockwise", self.counterclockwise.is_some()),
+            ("press", self.press.is_some()),
+            ("threshold", self.threshold.is_some()),
+            ("value", self.value.is_some()),
+            ("unit", self.unit.is_some()),
+            ("modifier", self.modifier.is_some()),
+        ];
+        match others.into_iter().find(|(_, is_there)| *is_there) {
+            Some((name, _)) => invalid(format!("`{name}` does not fit beside `wheel`")),
+            None => Ok(()),
+        }
+    }
+
     fn validate(&self, in_menu: bool) -> Result<(), ConfigError> {
         if self.is_group() {
             return invalid("a group cannot contain another group");
+        }
+        if self.wheel.is_some() {
+            return self.check_wheel();
         }
         if let Some(value) = self.threshold {
             threshold(value)?;
         }
         match (self.turns(), self.press.is_some()) {
-            (false, false) => invalid("it needs `clockwise`, `counterclockwise` or `press`"),
+            (false, false) => {
+                invalid("it needs `clockwise`, `counterclockwise`, `press` or `wheel`")
+            }
             (false, true) if self.modifier.is_some() => {
                 invalid("`modifier` is for turning, so it needs `clockwise` or `counterclockwise`")
             }

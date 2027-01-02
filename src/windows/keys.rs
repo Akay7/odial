@@ -4,15 +4,19 @@
 //! ones: 0x4D is the 6 of the number pad, and 0xE04D is the arrow to the right.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSE_EVENT_FLAGS,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-    MOUSEEVENTF_XUP, MOUSEINPUT, VIRTUAL_KEY, VK_BROWSER_BACK, VK_BROWSER_FAVORITES,
-    VK_BROWSER_FORWARD, VK_BROWSER_HOME, VK_BROWSER_REFRESH, VK_BROWSER_SEARCH, VK_BROWSER_STOP,
-    VK_HANGUL, VK_HANJA, VK_HELP, VK_LAUNCH_APP1, VK_LAUNCH_APP2, VK_LAUNCH_MAIL,
-    VK_LAUNCH_MEDIA_SELECT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
-    VK_MEDIA_STOP, VK_PAUSE, VK_SLEEP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+    GetAsyncKeyState, GetKeyboardLayoutList, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    MAPVK_VSC_TO_VK_EX, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyExW, VIRTUAL_KEY, VK_ADD,
+    VK_BROWSER_BACK, VK_BROWSER_FAVORITES, VK_BROWSER_FORWARD, VK_BROWSER_HOME, VK_BROWSER_REFRESH,
+    VK_BROWSER_SEARCH, VK_BROWSER_STOP, VK_DECIMAL, VK_HANGUL, VK_HANJA, VK_HELP, VK_LAUNCH_APP1,
+    VK_LAUNCH_APP2, VK_LAUNCH_MAIL, VK_LAUNCH_MEDIA_SELECT, VK_LBUTTON, VK_MBUTTON,
+    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_NUMPAD0,
+    VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8,
+    VK_NUMPAD9, VK_PAUSE, VK_RBUTTON, VK_SLEEP, VK_SUBTRACT, VK_VOLUME_DOWN, VK_VOLUME_MUTE,
+    VK_VOLUME_UP, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WHEEL_DELTA, XBUTTON1, XBUTTON2};
 
@@ -96,6 +100,24 @@ const FUNCTIONS: [(Key, VIRTUAL_KEY, u16); 25] = [
     (Key::KEY_FILE, VK_LAUNCH_APP1, 0xe06b),
     (Key::KEY_MAIL, VK_LAUNCH_MAIL, 0xe06c),
     (Key::KEY_MEDIA, VK_LAUNCH_MEDIA_SELECT, 0xe06d),
+];
+
+/// The number pad while Num Lock is on, from this scan code on.
+const FIRST_NUMBER: u16 = Key::KEY_KP7.code();
+const NUMBERS: [VIRTUAL_KEY; 13] = [
+    VK_NUMPAD7,
+    VK_NUMPAD8,
+    VK_NUMPAD9,
+    VK_SUBTRACT,
+    VK_NUMPAD4,
+    VK_NUMPAD5,
+    VK_NUMPAD6,
+    VK_ADD,
+    VK_NUMPAD1,
+    VK_NUMPAD2,
+    VK_NUMPAD3,
+    VK_NUMPAD0,
+    VK_DECIMAL,
 ];
 
 /// How a key or button is pressed on Windows.
@@ -205,6 +227,81 @@ pub fn has_match(key: Key) -> bool {
 /// Turns the wheel. Positive is up.
 pub fn wheel(steps: i32) -> INPUT {
     mouse(MOUSEEVENTF_WHEEL, steps * WHEEL_DELTA as i32)
+}
+
+/// What presses a key or button and what releases it, if it can stay down.
+pub fn held(key: Key) -> Option<(INPUT, INPUT)> {
+    let key = Match::of(key)?;
+    key.input(true).zip(key.input(false))
+}
+
+/// Whether both are the same button for Windows.
+pub fn is_same(one: Key, other: Key) -> bool {
+    Match::of(one) == Match::of(other)
+}
+
+/// Whether it is down now, whoever holds it. With a program of an administrator in front, Windows
+/// says no for all of them. One that it has no name for counts as down, because nobody can know.
+pub fn is_down(key: Key) -> bool {
+    let names = virtual_keys(key);
+    // SAFETY: only takes a number. The sign of the answer says whether the key is down.
+    names.is_empty() || names.iter().any(|key| unsafe { GetAsyncKeyState(key.0.into()) < 0 })
+}
+
+/// What Windows can call a key. That depends on the keyboard layout, and each program can have
+/// another one. Those of the number pad have another name with Num Lock.
+pub fn virtual_keys(key: Key) -> Vec<VIRTUAL_KEY> {
+    match Match::of(key) {
+        Some(Match::Place(code)) => {
+            let number = code.checked_sub(FIRST_NUMBER).and_then(|at| NUMBERS.get(usize::from(at)));
+            let mut names = Vec::new();
+            for layout in layouts() {
+                // SAFETY: only takes numbers, and the layout is one of Windows.
+                let name = unsafe { MapVirtualKeyExW(code.into(), MAPVK_VSC_TO_VK_EX, layout) };
+                let name = VIRTUAL_KEY(name as u16);
+                if name.0 != 0 && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.into_iter().chain(number.copied()).collect()
+        }
+        Some(Match::Function(key, _)) => vec![key],
+        Some(Match::Button(down, _, number)) => vec![match down {
+            MOUSEEVENTF_LEFTDOWN => VK_LBUTTON,
+            MOUSEEVENTF_RIGHTDOWN => VK_RBUTTON,
+            MOUSEEVENTF_MIDDLEDOWN => VK_MBUTTON,
+            _ if number == XBUTTON1 => VK_XBUTTON1,
+            _ => VK_XBUTTON2,
+        }],
+        Some(Match::Brightness(_)) | None => Vec::new(),
+    }
+}
+
+/// All keyboard layouts that the user can choose, or the one of odial if there is no list.
+fn layouts() -> Vec<Option<HKL>> {
+    // SAFETY: the list is as long as it says.
+    let list = unsafe {
+        let mut list = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let length = GetKeyboardLayoutList(Some(&mut list)).max(0) as usize;
+        list.truncate(length);
+        list
+    };
+    if list.is_empty() { vec![None] } else { list.into_iter().map(Some).collect() }
+}
+
+/// Moves the mouse to the right and down.
+pub fn movement((x, y): (i32, i32)) -> INPUT {
+    moved(MOUSEEVENTF_MOVE, x, y)
+}
+
+/// Puts the cursor at a place on all screens together, of which each side has 65536 parts.
+pub fn place((x, y): (i32, i32)) -> INPUT {
+    moved(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, x, y)
+}
+
+fn moved(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32) -> INPUT {
+    let mi = MOUSEINPUT { dx, dy, dwFlags: flags, dwExtraInfo: MARK, ..Default::default() };
+    INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
 }
 
 /// The scan code of a key.

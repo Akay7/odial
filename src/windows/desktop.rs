@@ -1,16 +1,21 @@
 //! What odial does with the desktop of Windows while it runs.
 
+use std::io;
 use std::sync::Arc;
 
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
 use super::devices::Touchpad;
 use super::messages::MessageThread;
 use super::pointer::{self, MouseHook};
+use super::presence::standing;
+use super::radial::{self, WindowsDial};
+use super::session::Computer;
 use super::{asus, window};
 use crate::config::Active;
+use crate::daemon::Standing;
 use crate::setup::Setup;
 
 pub struct Desktop {
@@ -18,11 +23,14 @@ pub struct Desktop {
     pub windows: watch::Receiver<Active>,
     /// Holds the pointer while it is true. Drop all copies before `close`.
     pub pointer: Option<watch::Sender<bool>>,
+    /// Keeps Windows from reacting to the dial while it is true. Drop all copies before `close`.
+    pub dial: Option<watch::Sender<bool>>,
     /// For `Dial::follow`: the dial in the touchpad's driver, if that has one.
     pub switch: watch::Receiver<Option<bool>>,
     /// Reports the active window as long as it exists.
     _follower: Option<MessageThread>,
-    pointer_task: Option<JoinHandle<()>>,
+    /// What `pointer` and `dial` do.
+    tasks: Vec<JoinHandle<()>>,
 }
 
 impl Desktop {
@@ -39,27 +47,51 @@ impl Desktop {
             }
         };
         let switch = asus::switch();
-        let (pointer, pointer_task) = match pointer::start(MouseHook::new) {
+        let (pointer, wanted) = watch::channel(false);
+        let mut tasks = Vec::new();
+        match pointer::start(MouseHook::new) {
             Ok(thread) => {
-                let (pointer, wanted) = watch::channel(false);
-                let task = tokio::spawn(pointer::follow(thread, wanted, switch.clone()));
-                (Some(pointer), Some(task))
+                let follow = pointer::follow(thread, wanted.clone(), switch.clone());
+                tasks.push(tokio::spawn(follow));
             }
-            Err(error) => {
-                warn!("the pointer moves while the dial turns: {error}");
-                (None, None)
-            }
-        };
-        Ok(Self { windows, pointer, switch, _follower: follower, pointer_task })
+            Err(error) => warn!("the pointer moves while the dial turns: {error}"),
+        }
+        let (dial, is_on) = watch::channel(false);
+        match take_dial(is_on, wanted, switch.clone()) {
+            Ok(task) => tasks.push(task),
+            Err(error) => warn!("Windows reacts to the dial too: {error}"),
+        }
+        Ok(Self {
+            windows,
+            pointer: Some(pointer),
+            dial: Some(dial),
+            switch,
+            _follower: follower,
+            tasks,
+        })
     }
 
-    /// Gives the pointer back.
+    /// Gives the pointer and the dial of Windows back.
     pub async fn close(self) {
-        drop(self.pointer);
-        if let Some(task) = self.pointer_task
-            && let Err(error) = task.await
-        {
-            warn!("holding the pointer failed: {error}");
+        drop((self.pointer, self.dial));
+        for task in self.tasks {
+            if let Err(error) = task.await {
+                warn!("holding the pointer or the dial of Windows failed: {error}");
+            }
         }
     }
+}
+
+/// Takes the dial of Windows while that of odial is on.
+fn take_dial(
+    is_on: watch::Receiver<bool>,
+    touches: watch::Receiver<bool>,
+    switch: watch::Receiver<Option<bool>>,
+) -> io::Result<JoinHandle<()>> {
+    let news = Arc::new(Notify::new());
+    // Another window can also be the one that locks the screen.
+    let mut computer = Computer::new(news.clone())?;
+    let may_take = move || standing(&mut computer) == Standing::Here;
+    let thread = radial::start(WindowsDial::take, news.clone())?;
+    Ok(tokio::spawn(radial::follow(thread, is_on, touches, switch, news, may_take)))
 }

@@ -1,7 +1,7 @@
 use odial::config::{
-    Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Modifier, Size, Style, Window,
+    Aim, Config, DEFAULT_CONFIG, Display, Menu as ConfigMenu, Modifier, Size, Style, Window,
 };
-use odial_settings::document::{Action, App, Document, Function, Menu};
+use odial_settings::document::{Action, App, Document, Function, Menu, Wheel};
 use odial_settings::{layouts, presets};
 
 const FILE: &str = r#"# My dial
@@ -1148,4 +1148,172 @@ fn a_menu_that_is_the_default_is_not_changed_by_a_reset() {
     let mut document = Document::parse("").unwrap();
     document.reset(Menu::Normal);
     assert!(!document.is_changed());
+}
+
+// Radial menu
+
+const WEAPONS: &str = r#"# Games
+[[app]]
+match = ["game"]
+
+[[app.function]]
+title = "Weapons" # all of them
+wheel = { hold = "KEY_TAB", aim = "cursor", reach = 200, rumble = true } # as in the game
+
+[[app.function]]
+title = "Zoom"
+threshold = 30
+clockwise = { scroll = 1 }
+value = "echo 1"
+unit = "x"
+modifier = "shift"
+colour = "red"
+"#;
+
+const GAME: Menu = Menu::App(0);
+
+fn wheel(hold: &str, aim: Option<Aim>, reach: Option<f64>) -> Option<Wheel> {
+    Some(Wheel { hold: hold.into(), aim, reach, back: None })
+}
+
+fn change(document: &mut Document, index: usize, change: impl FnOnce(&mut Function)) -> String {
+    let mut function = document.functions(GAME).remove(index);
+    change(&mut function);
+    document.set_function(GAME, index, &function);
+    assert_eq!(document.functions(GAME)[index], function);
+    document.text().unwrap()
+}
+
+#[test]
+fn a_wheel_is_read_and_stays_with_its_comments() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    let weapons = &document.functions(GAME)[0];
+    assert_eq!(weapons.wheel, wheel("KEY_TAB", Some(Aim::Cursor), Some(200.0)));
+    let renamed = change(&mut document, 0, |function| function.title = "Guns".into());
+    assert_eq!(renamed, WEAPONS.replace("\"Weapons\"", "\"Guns\""));
+}
+
+#[test]
+fn only_what_was_changed_of_a_wheel_is_written() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    let text = change(&mut document, 0, |function| {
+        function.wheel = wheel("KEY_Q", Some(Aim::Cursor), Some(80.5));
+    });
+    let expected = WEAPONS.replace("KEY_TAB", "KEY_Q").replace("200", "80.5");
+    assert_eq!(text, expected);
+    let text = change(&mut document, 0, |function| {
+        function.wheel = wheel("BTN_TL", Some(Aim::LeftStick), None);
+    });
+    let expected = WEAPONS
+        .replace("KEY_TAB", "BTN_TL")
+        .replace("\"cursor\"", "\"left-stick\"")
+        .replace(" reach = 200,", "");
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn whether_the_cursor_comes_back_is_written_and_removed() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    let with = |back| {
+        move |function: &mut Function| {
+            let mouse = wheel("KEY_TAB", Some(Aim::Mouse), Some(200.0)).unwrap();
+            function.wheel = Some(Wheel { back, ..mouse });
+        }
+    };
+    let mouse = WEAPONS.replace("\"cursor\"", "\"mouse\"");
+    let text = change(&mut document, 0, with(Some(true)));
+    assert!(text.contains("back = true"), "{text}");
+    let mut document = Document::parse(&text).unwrap();
+    assert_eq!(document.functions(GAME)[0].wheel.as_ref().unwrap().back, Some(true));
+    assert_eq!(change(&mut document, 0, with(None)), mouse);
+}
+
+#[test]
+fn whether_a_function_shows_the_dial_is_read_and_written() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    assert_eq!(document.functions(GAME)[0].show, None);
+    let text = change(&mut document, 0, |function| function.show = Some(false));
+    assert!(text.contains("show = false"), "{text}");
+    assert!(!Config::parse(&text).unwrap().apps[0].profile.functions[0].is_shown());
+    assert_eq!(change(&mut document, 0, |function| function.show = None), WEAPONS);
+}
+
+#[test]
+fn a_new_wheel_only_has_what_was_chosen() {
+    for (wheel, expected) in [
+        (wheel("KEY_TAB", None, None), "wheel = { hold = \"KEY_TAB\" }\n"),
+        (
+            wheel("BTN_MIDDLE", Some(Aim::Mouse), Some(300.0)),
+            "wheel = { hold = \"BTN_MIDDLE\", aim = \"mouse\", reach = 300 }\n",
+        ),
+    ] {
+        let mut document = Document::parse(WEAPONS).unwrap();
+        let new = Function { title: "New".into(), wheel, ..Default::default() };
+        document.add_function(GAME, &new);
+        assert_eq!(document.functions(GAME).pop(), Some(new));
+        assert!(document.text().unwrap().ends_with(expected), "{}", document.text().unwrap());
+    }
+}
+
+#[test]
+fn a_function_becomes_a_wheel_and_back() {
+    let mut document = Document::parse(WEAPONS).unwrap();
+    let text = change(&mut document, 1, |function| {
+        *function = Function {
+            title: "Zoom".into(),
+            wheel: wheel("KEY_TAB", None, None),
+            ..Default::default()
+        };
+    });
+    let zoom = "title = \"Zoom\"\ncolour = \"red\"\nwheel = { hold = \"KEY_TAB\" }\n";
+    assert!(text.ends_with(zoom), "{text}");
+    for turning in [true, false] {
+        let mut document = Document::parse(WEAPONS).unwrap();
+        let text = change(&mut document, 0, |function| {
+            let action = Some(Action::Scroll(1));
+            function.wheel = None;
+            *(if turning { &mut function.clockwise } else { &mut function.press }) = action;
+        });
+        let game = Config::parse(&text).unwrap().apps.remove(0).profile;
+        assert_eq!(game.functions[0].wheel, None);
+        assert!(!text.contains("wheel"), "{text}");
+    }
+}
+
+#[test]
+fn what_a_later_version_knows_of_a_wheel_stays_until_something_else_is_chosen() {
+    for (new, known) in [
+        ("{ hold = \"KEY_TAB\", aim = \"gyro\" }", wheel("KEY_TAB", None, None)),
+        ("{ gesture = 3 }", None),
+    ] {
+        let start = WEAPONS.find("{ hold").unwrap();
+        let end = WEAPONS.find(" # as").unwrap();
+        let file = format!("{}{new}{}", &WEAPONS[..start], &WEAPONS[end..]);
+        let mut document = Document::parse(&file).unwrap();
+        assert!(!document.ignored().is_empty());
+        assert_eq!(document.functions(GAME)[0].wheel, known);
+        let text = change(&mut document, 0, |function| function.title = "Guns".into());
+        assert_eq!(text, file.replace("\"Weapons\"", "\"Guns\""));
+        let text = change(&mut document, 0, |function| {
+            function.wheel = None;
+            function.clockwise = Some(Action::Scroll(1));
+        });
+        assert!(!text.contains("wheel"), "{text}");
+    }
+    // The page shows the usual way to point for it, so that is what the user gets with a new button.
+    let file = WEAPONS.replace("\"cursor\"", "\"gyro\"");
+    let mut document = Document::parse(&file).unwrap();
+    let text = change(&mut document, 0, |function| {
+        function.wheel = wheel("KEY_Q", None, Some(200.0));
+    });
+    let expected = WEAPONS.replace("KEY_TAB", "KEY_Q").replace(" aim = \"cursor\",", "");
+    assert_eq!(text, expected);
+    // And the other way round.
+    let file = WEAPONS.replace("clockwise = { scroll = 1 }", "clockwise = { dance = 1 }");
+    let mut document = Document::parse(&file).unwrap();
+    let text = change(&mut document, 1, |function| {
+        let wheel = wheel("KEY_TAB", None, None);
+        *function = Function { title: "Zoom".into(), wheel, ..Default::default() };
+    });
+    assert!(!text.contains("dance") && !text.contains("modifier"), "{text}");
 }

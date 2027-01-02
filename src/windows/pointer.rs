@@ -6,7 +6,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use tracing::{debug, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -40,8 +40,6 @@ const RELEASE: u32 = WM_APP + 2;
 /// The only timer of the window, and how often it looks whether the hook is still needed.
 const TIMER: usize = 1;
 const CHECK_PERIOD: Duration = Duration::from_millis(100);
-/// Only for a full queue of messages.
-const RETRY_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -284,29 +282,21 @@ pub async fn follow(
             Ok(Ok(())) => {}
             Ok(Err(_)) => break,
             Err(_) => {
-                post(&thread, RENEW, 0).await;
+                thread.deliver(RENEW, 0).await;
                 continue;
             }
         }
         let hold = *wanted.borrow_and_update();
         // Only the last wish is kept. If it is to let go again, a whole touch came at once.
         if hold || !is_held {
-            post(&thread, HOLD, 0).await;
+            thread.deliver(HOLD, 0).await;
         }
         if !hold {
             // The driver that switches the dial also hides taps from Windows.
             let tap_time = if switch.borrow().is_some() { Duration::ZERO } else { TAP_TIME };
-            post(&thread, RELEASE, tap_time.as_millis() as usize).await;
+            thread.deliver(RELEASE, tap_time.as_millis() as usize).await;
         }
         is_held = hold;
-    }
-}
-
-/// Tries again as long as the queue is full.
-async fn post(thread: &MessageThread, id: u32, wparam: usize) {
-    while let Err(error) = thread.post(id, wparam, 0) {
-        debug!("cannot reach the thread of the pointer yet: {error}");
-        sleep(RETRY_DELAY).await;
     }
 }
 

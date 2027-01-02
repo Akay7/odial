@@ -762,6 +762,45 @@ async fn an_app_without_the_picture_shows_nothing_and_reads_no_value() {
 }
 
 #[tokio::test]
+async fn a_function_without_the_picture_shows_nothing_and_reads_no_value() {
+    let rig = Rig::new(true);
+    rig.shown().await;
+    let mut hidden = (*profile(&rig.menu())).clone();
+    hidden.functions[1].show = Some(false);
+    hidden.quick = vec![hidden.functions[1].clone(), hidden.functions[0].clone()];
+    rig.send(Update::Profile(Arc::new(hidden)));
+    rig.view(None, None);
+    assert_eq!(rig.shown().await, menu(None));
+    let off = json!({"enabled": false});
+    rig.view(Some(1), Some(1));
+    assert_eq!(rig.shown().await, off);
+    rig.send(Update::Feedback(Feedback::Press(true)));
+    assert_eq!(rig.shown().await, off, "a press shows nothing either");
+    rig.send(Update::Feedback(Feedback::Press(false)));
+    assert_eq!(rig.shown().await, off);
+    rig.view(Some(1), None);
+    assert_eq!(rig.shown().await, menu(Some(1)), "the menu has it like the others");
+    rig.send(Update::Feedback(Feedback::Quick(0)));
+    assert_eq!(rig.shown().await, off, "with its key");
+    rig.send(Update::Feedback(Feedback::Quick(1)));
+    assert_eq!(rig.shown().await, function("Scroll", None, None));
+    rig.view(None, Some(0));
+    assert_eq!(rig.shown().await, function("Scroll", None, None));
+    assert_eq!(rig.value_runs(), 0);
+}
+
+#[tokio::test]
+async fn a_single_function_without_the_picture_does_not_flash() {
+    let rig = Rig::new(true);
+    assert_eq!(rig.shown().await, menu(None));
+    let only = "[[default.function]]\ntitle = \"Only\"\nclockwise = { scroll = 1 }\n";
+    rig.send(Update::Profile(profile(&format!("{only}show = false\n"))));
+    assert_eq!(rig.shown().await, json!({"enabled": false}), "before the dial tells what is open");
+    rig.send(Update::Profile(profile(only)));
+    assert_eq!(rig.shown().await, function("Only", None, None));
+}
+
+#[tokio::test]
 async fn the_display_learns_which_window_is_in_front() {
     let rig = Rig::new(true);
     assert_eq!(rig.shown().await, menu(None), "nothing is known yet");

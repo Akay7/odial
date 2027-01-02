@@ -173,7 +173,7 @@ mod on_windows {
             }
             // SAFETY: it is a single usage if it is not a range, and that is then the first one.
             let (first, last) = unsafe {
-                if field.IsRange {
+                if field.IsRange != 0 {
                     (field.Anonymous.Range.UsageMin, field.Anonymous.Range.UsageMax)
                 } else {
                     (field.Anonymous.NotRange.Usage, field.Anonymous.NotRange.Usage)
@@ -266,6 +266,10 @@ mod on_windows {
 
         fn renew(&mut self) -> io::Result<()> {
             self.output.offer(&self.config)
+        }
+
+        fn leave(&mut self) -> io::Result<()> {
+            Ok(())
         }
 
         fn perform(&mut self, effect: Effect) -> io::Result<()> {

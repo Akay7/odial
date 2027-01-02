@@ -176,8 +176,15 @@ mod windows {
     async fn it_reads_the_configuration_again_and_stops_when_asked() {
         let home = tempfile::tempdir().unwrap();
         let names = names(&home);
+        // It can be asked before it has read the configuration, and a mistake would end it then.
+        // What it skips is in the log as soon as it has.
+        configure(&home, "[display]\nstyle = \"neon\"");
         let running = Running::new(&[], home.path());
-        is_running(&names).await;
+        let start = Instant::now();
+        while !log(&home).contains("neon") {
+            assert!(start.elapsed() < LIMIT, "it does not read: {}", log(&home));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         configure(&home, "[display]\nmargin = 9999");
         let ask = async |request| requests::ask(&names, Program::Display, &request).await.unwrap();
         assert_eq!(ask(Request::Reload).await, Answer::Done);

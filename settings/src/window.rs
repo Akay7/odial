@@ -15,13 +15,13 @@ use iced::widget::{
     opaque, pick_list, radio, row, rule, space, stack, text,
 };
 use iced::{Center, Element, Fill, Theme, padding, theme, window};
-use odial::config::{self, HIDE_AFTER, Modifier, Size, Style};
+use odial::config::{self, Aim, HIDE_AFTER, Modifier, REACHES, Size, Style};
 use odial::preview::{self, Current};
 
 use crate::applications::{Application, bare, recognise};
 use crate::colours::Colours;
-use crate::document::{Action, App, Document, Function, Menu};
-use crate::keys::{Recorder, is_kept_part, label};
+use crate::document::{Action, App, Document, Function, Menu, Use, Wheel};
+use crate::keys::{Recorder, button_label, buttons_for, is_kept_part, is_of_controller, label};
 use crate::platform::{applications, words};
 use crate::{file, layouts, presets};
 
@@ -31,6 +31,14 @@ pub enum Slot {
     Right,
     Left,
     Press,
+}
+
+/// What keys are recorded for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    Shortcut(Slot),
+    /// The one that opens a radial menu.
+    Wheel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +95,8 @@ pub enum Message {
     RemoveApp(usize),
     /// Whether the dial appears on the screen for the open app.
     ShowFor(usize, bool),
+    /// Whether the dial is on the screen while the function on the page is used.
+    ShowFunction(bool),
     AddGroup,
     /// Another name for the open group.
     Rename,
@@ -94,17 +104,26 @@ pub enum Message {
     /// By its place in the list of ready-made functions.
     PickPreset(usize),
     OwnFunction,
+    /// A new function that is for a radial menu.
+    OwnWheel,
     Change(usize),
     Delete(usize),
     Move(usize, usize),
     Title(String),
-    /// Whether the function is for pressing the centre and not for turning.
-    ForPressing(bool),
+    /// What the function is for.
+    Use(Use),
+    /// What opens its radial menu, by the name of the button, what points in it, and how far, as
+    /// that was entered.
+    Hold(String),
+    Aim(Aim),
+    Reach(String),
+    /// Whether the mouse goes back afterwards.
+    Back(bool),
     /// The key that has to be held to use the function without opening it.
     Modifier(Option<Modifier>),
     ActionKind(Slot, ActionKind),
     Command(Slot, String),
-    Record(Slot),
+    Record(Recorded),
     CancelRecording,
     KeyPressed(Physical),
     KeyReleased(Physical),
@@ -587,6 +606,7 @@ impl Window {
                 self.open(self.menu);
             }
             Message::OwnFunction => self.page = Page::Edit(Box::new(Editor::new(None))),
+            Message::OwnWheel => self.page = Page::Edit(Box::new(Editor::new_wheel())),
             Message::Change(index) => {
                 let function = document.functions(self.menu).into_iter().nth(index)?;
                 if function.functions.is_some() {
@@ -668,7 +688,8 @@ impl Window {
             }
             message => match &mut self.page {
                 Page::Edit(editor) => {
-                    if self.notice.as_deref() == words::KEPT_SHORTCUT {
+                    let about_keys = [words::KEPT_SHORTCUT, Some(ONE_KEY)];
+                    if about_keys.contains(&self.notice.as_deref()) {
                         self.notice = None;
                     }
                     if let Some(news) = editor.update(message) {
@@ -856,7 +877,13 @@ impl Window {
             Page::AddFunction => view_presets(self.colours),
             Page::Edit(editor) => {
                 let default = document.default_function(self.menu, &editor.original.title);
-                editor.view(self.finish(), default.as_ref(), self.colours, self.is_asking)
+                let is_shown = document.is_dial_shown()
+                    && match self.menu.outer() {
+                        Menu::App(index) => document.is_shown_for(index),
+                        _ => true,
+                    };
+                let (finish, default) = (self.finish(), default.as_ref());
+                editor.view(finish, default, is_shown, self.colours, self.is_asking)
             }
             Page::Screen { seconds } => self.view_screen(document, seconds.as_deref()),
             Page::NameGroup { original, title } => {
@@ -1442,6 +1469,9 @@ const USED_LATER: &str = "The dial shows the group as soon as it has a function.
 const NAMES: usize = 3;
 const TIP: &str = "Tip: functions can have a key, Shift, Ctrl or Alt, so that you can use them \
                    without opening them. Choose it under Change.";
+const WHEEL: &str = "Radial menu";
+const ONE_KEY: &str = "A radial menu is opened with one key, so press only that one.";
+const WRONG_REACH: &str = "Enter a distance from 10 to 2000.";
 const WRONG_TIME: &str = "Enter a whole number of seconds above 0.";
 
 /// The time in the document as it is entered, or `None` if the dial stays.
@@ -1503,12 +1533,16 @@ fn add_program(document: &mut Document, program: &Application) -> usize {
 }
 
 fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
-    let mut list = Column::new().spacing(8);
+    let entry = |title: String, about: String, message| {
+        let content = column![text(title), hint(about, colours)].spacing(2);
+        plain_button(content, colours).width(Fill).padding(12).on_press(message)
+    };
+    let about = "Opens a round menu of the app or game and points in it";
+    let wheel = entry(WHEEL.into(), about.into(), Message::OwnWheel);
+    let mut list = column![wheel].spacing(8);
     for (index, preset) in presets::all().iter().enumerate() {
-        let content =
-            column![text(preset.title.clone()), hint(describe(preset), colours)].spacing(2);
-        let entry = plain_button(content, colours).width(Fill).padding(12);
-        list = list.push(entry.on_press(Message::PickPreset(index)));
+        let title = preset.title.clone();
+        list = list.push(entry(title, describe(preset), Message::PickPreset(index)));
     }
     let own = main_button(text("Own function"), colours).on_press(Message::OwnFunction);
     let cancel = plain_button(text("Cancel"), colours).on_press(Message::Cancel);
@@ -1553,6 +1587,10 @@ fn describe(function: &Function) -> String {
         let titles: Vec<_> = functions.iter().map(|function| function.title.as_str()).collect();
         let titles = if titles.is_empty() { "empty".into() } else { titles.join(", ") };
         return format!("Group: {titles}");
+    }
+    if let Some(wheel) = &function.wheel {
+        let limit = if works_here(Some(&wheel.hold), wheel.aim) { "" } else { ONLY_ON_LINUX };
+        return format!("{WHEEL}: {}{limit}", button_label(&wheel.hold));
     }
     let parts = [
         ("Right", &function.clockwise),
@@ -1625,11 +1663,67 @@ struct Editor {
     /// What the page does not show is from this one: the original, or the default after a reset.
     base: Function,
     title: String,
-    is_for_pressing: bool,
+    is_for: Use,
+    /// When the page was opened.
+    was_for: Use,
     /// One for each `Slot`.
     actions: [Draft; 3],
     modifier: Option<Modifier>,
-    recording: Option<(Slot, Recorder)>,
+    /// What opens the radial menu, if that was chosen already.
+    hold: Option<String>,
+    /// What points in it, if the user does not leave that to the button.
+    aim: Option<Aim>,
+    /// As it was entered.
+    reach: String,
+    back: bool,
+    show: bool,
+    recording: Option<(Recorded, Recorder)>,
+}
+
+/// What can open a wheel, by its name.
+#[derive(Debug, Clone, PartialEq)]
+struct ListedButton(String);
+
+impl fmt::Display for ListedButton {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&button_label(&self.0))
+    }
+}
+
+/// Behind a radial menu that needs a controller where there is none, and on the page for it.
+const ONLY_ON_LINUX: &str = ", only works on Linux";
+const NO_CONTROLLER: &str = "odial has no controller on Windows, so this does nothing here. Choose \
+                             a key or a button of the mouse, and the cursor or the mouse.";
+
+/// Whether a radial menu with these does something on this system.
+fn works_here(hold: Option<&str>, aim: Option<Aim>) -> bool {
+    words::HAS_CONTROLLER || !hold.is_some_and(is_of_controller) && !aim.is_some_and(Aim::is_stick)
+}
+
+/// How each way to point is called, and when it fits.
+fn describe_aim(aim: Aim) -> (&'static str, &'static str) {
+    match aim {
+        Aim::Cursor => (
+            "Cursor",
+            "The cursor goes around the middle of the window. For menus that open there and show \
+             a cursor, as in many games.",
+        ),
+        Aim::Mouse => (
+            "Mouse",
+            "The mouse moves from where it is. For apps that open the menu at the cursor, and for \
+             games that hide the cursor.",
+        ),
+        Aim::RightStick => (
+            "Right stick",
+            "For games with a controller. There is a virtual one for it as long as this is \
+             in use. Start the game afterwards, because many only look for a controller then.",
+        ),
+        Aim::LeftStick => (
+            "Left stick",
+            "For games with a controller that use the left stick in their menu. Start the game \
+             afterwards, because many only look for a controller then.",
+        ),
+    }
 }
 
 /// What the page does not show of a function.
@@ -1651,35 +1745,64 @@ impl Editor {
             kind: action.as_ref().map_or(ActionKind::Shortcut, ActionKind::of),
             action: action.clone(),
         };
+        let is_for = original.used_for().unwrap_or(Use::Turning);
         Self {
             index,
             title: original.title.clone(),
-            is_for_pressing: original.press.is_some() && !original.turns(),
+            is_for,
+            was_for: is_for,
             actions: [
                 draft(&original.clockwise),
                 draft(&original.counterclockwise),
                 draft(&original.press),
             ],
             modifier: original.modifier,
+            hold: original.wheel.as_ref().map(|wheel| wheel.hold.clone()),
+            aim: original.wheel.as_ref().and_then(|wheel| wheel.aim),
+            reach: original
+                .wheel
+                .as_ref()
+                .and_then(|wheel| wheel.reach)
+                .unwrap_or(config::Wheel::REACH)
+                .to_string(),
+            back: original.wheel.as_ref().and_then(|wheel| wheel.back).unwrap_or_default(),
+            show: original.show.unwrap_or(true),
             base: original.clone(),
             original,
             recording: None,
         }
     }
 
+    /// For a new function. The button of the app or game is missing, and only the user knows it.
+    fn new_wheel() -> Self {
+        let title = WHEEL.to_owned();
+        let original = Function { title: title.clone(), ..Default::default() };
+        let (is_for, was_for) = (Use::Wheel, Use::Wheel);
+        Self { title, is_for, was_for, base: original.clone(), original, ..Self::new(None) }
+    }
+
     fn reset(&mut self, default: Function) {
-        let Self { index, original, .. } = mem::replace(self, Self::new(Some((0, default))));
-        (self.index, self.original) = (index, original);
+        let Self { index, original, was_for, .. } =
+            mem::replace(self, Self::new(Some((0, default))));
+        (self.index, self.original, self.was_for) = (index, original, was_for);
     }
 
     /// Returns what the user should know about it.
     fn update(&mut self, message: Message) -> Option<&'static str> {
         match message {
             Message::Title(title) => self.title = title,
-            Message::ForPressing(is_for_pressing) => {
-                self.is_for_pressing = is_for_pressing;
+            Message::Use(is_for) => {
+                self.is_for = is_for;
                 self.recording = None;
             }
+            Message::Hold(button) => {
+                self.hold = Some(button);
+                self.recording = None;
+            }
+            Message::Aim(aim) => self.aim = Some(aim),
+            Message::Reach(reach) => self.reach = reach,
+            Message::Back(back) => self.back = back,
+            Message::ShowFunction(show) => self.show = show,
             Message::ActionKind(slot, kind) => {
                 let draft = &mut self.actions[slot as usize];
                 if draft.kind != kind {
@@ -1696,7 +1819,7 @@ impl Editor {
             Message::Command(slot, command) => {
                 self.actions[slot as usize].action = Some(Action::Command(command));
             }
-            Message::Record(slot) => self.recording = Some((slot, Recorder::default())),
+            Message::Record(what) => self.recording = Some((what, Recorder::default())),
             Message::CancelRecording => self.recording = None,
             Message::FocusLost => {
                 let (_, recorder) = self.recording.as_mut()?;
@@ -1712,13 +1835,21 @@ impl Editor {
                 }
             }
             Message::KeyReleased(key) => {
-                let (slot, recorder) = self.recording.as_mut()?;
+                let (what, recorder) = self.recording.as_mut()?;
                 if words::KEPT_SHORTCUT.is_some() && recorder.is_end_of_print(key) {
                     self.recording = None;
                     return words::KEPT_SHORTCUT;
                 }
                 let keys = recorder.release(key)?;
-                let slot = *slot;
+                let slot = match *what {
+                    Recorded::Shortcut(slot) => slot,
+                    Recorded::Wheel => {
+                        let [key] = &keys[..] else { return Some(ONE_KEY) };
+                        self.hold = Some(key.clone());
+                        self.recording = None;
+                        return None;
+                    }
+                };
                 self.recording = None;
                 if words::KEPT_SHORTCUT.is_some() && is_kept_part(&keys) {
                     return words::KEPT_SHORTCUT;
@@ -1738,9 +1869,11 @@ impl Editor {
             action.as_ref().filter(|action| !is_empty(action)).cloned()
         };
         let [right, left, press] = &self.actions;
-        let was_for_pressing = Self::new(Some((0, self.original.clone()))).is_for_pressing;
+        let old = Self::new(Some((0, self.original.clone())));
         self.title != self.original.title
-            || self.is_for_pressing != was_for_pressing
+            || self.is_for != self.was_for
+            || self.pointing() != old.pointing()
+            || self.show() != old.show()
             || of(&right.action) != self.original.clockwise
             || of(&left.action) != self.original.counterclockwise
             || of(&press.action) != self.original.press
@@ -1754,6 +1887,16 @@ impl Editor {
         if title.is_empty() {
             return Err("Give the function a name.");
         }
+        if self.is_for == Use::Wheel {
+            // Nothing else fits a wheel.
+            return Ok(Function {
+                title: title.to_owned(),
+                icon: self.base.icon.clone(),
+                wheel: Some(self.wheel()?),
+                show: self.show(),
+                ..Default::default()
+            });
+        }
         let action = |slot: Slot| {
             let action = self.actions[slot as usize].action.clone();
             let is_empty =
@@ -1763,7 +1906,9 @@ impl Editor {
         // The document leaves the key out if the function does not turn.
         let mut function =
             Function { title: title.to_owned(), modifier: self.modifier, ..self.base.clone() };
-        if self.is_for_pressing {
+        function.wheel = None;
+        function.show = self.show();
+        if self.is_for == Use::Pressing {
             function.clockwise = None;
             function.counterclockwise = None;
             function.press = action(Slot::Press);
@@ -1781,44 +1926,101 @@ impl Editor {
         Ok(function)
     }
 
+    /// As it is in the file, which only says it if the dial is not shown, or if it did before.
+    fn show(&self) -> Option<bool> {
+        let was_shown = self.base.show.unwrap_or(true);
+        if self.is_for == Use::Pressing || self.show == was_shown {
+            return self.base.show;
+        }
+        (!self.show).then_some(false)
+    }
+
+    /// What points in the wheel now.
+    fn aim(&self) -> Aim {
+        let hold = self.hold.as_ref().and_then(|hold| hold.parse().ok());
+        self.aim.unwrap_or(hold.map_or(Aim::Cursor, Aim::of))
+    }
+
+    /// What the page shows of the wheel.
+    fn pointing(&self) -> impl PartialEq {
+        let aim = self.aim();
+        let reach = (!aim.is_stick()).then(|| self.reach.clone());
+        (self.hold.clone(), self.aim, reach, aim == Aim::Mouse && self.back)
+    }
+
+    fn wheel(&self) -> Result<Wheel, &'static str> {
+        let hold = self.hold.clone().ok_or("Choose what opens the menu.")?;
+        // A stick is always pushed all the way.
+        let mut reach = None;
+        if !self.aim().is_stick() {
+            let entered = self.reach.trim().parse().ok().filter(|reach| REACHES.contains(reach));
+            let entered = entered.ok_or(WRONG_REACH)?;
+            // It is only in the file if it is not the usual one, or if it was there.
+            let was_there = self.base.wheel.as_ref().is_some_and(|wheel| wheel.reach.is_some());
+            reach = (was_there || entered != config::Wheel::REACH).then_some(entered);
+        }
+        let had_back = self.base.wheel.as_ref().is_some_and(|wheel| wheel.back.is_some());
+        let back = (self.aim() == Aim::Mouse && (had_back || self.back)).then_some(self.back);
+        // A later version can know more about it than the page shows.
+        let old = Self::new(Some((0, self.base.clone())));
+        let same = self.base.wheel.clone().filter(|_| self.pointing() == old.pointing());
+        Ok(same.unwrap_or(Wheel { hold, aim: self.aim, reach, back }))
+    }
+
     /// `finish` is what the button says that ends the page.
     fn view<'a>(
         &'a self,
         finish: &'a str,
         default: Option<&Function>,
+        is_shown: bool,
         colours: Colours,
         is_behind: bool,
     ) -> Element<'a, Message> {
         let title = field("Name", &self.title, colours).id("title").on_input(Message::Title);
-        let when = |name, is_for_pressing| {
-            let choice =
-                radio(name, is_for_pressing, Some(self.is_for_pressing), Message::ForPressing);
+        let when = |name, is_for, id: &'static str| {
+            let choice = radio(name, is_for, Some(self.is_for), Message::Use);
             let choice = choice.size(colours.sizes().choice);
             let choice = choice.style(move |_, status| colours.radio(status));
-            container(choice).id(if is_for_pressing { "for-pressing" } else { "for-turning" })
+            container(choice).id(id)
         };
-        let slots: &[Slot] = if self.is_for_pressing { &[Slot::Press] } else { &Slot::TURNING };
+        let uses = row![
+            when("Turning the ring", Use::Turning, "for-turning"),
+            when("Pressing the centre", Use::Pressing, "for-pressing"),
+            when(WHEEL, Use::Wheel, "for-wheel"),
+        ];
+        let slots: &[Slot] = match self.is_for {
+            Use::Turning => &Slot::TURNING,
+            Use::Pressing => &[Slot::Press],
+            Use::Wheel => &[],
+        };
         let mut actions = Column::new().spacing(10);
         for slot in slots {
             actions = actions.push(self.view_action(*slot, colours, is_behind));
         }
-        let key = (!self.is_for_pressing).then(|| self.view_key(colours));
+        if self.is_for == Use::Wheel {
+            actions = actions.push(self.view_wheel(colours, is_behind));
+        }
+        let key = (self.is_for == Use::Turning).then(|| self.view_key(colours));
         let name = if self.index.is_some() { "Change function" } else { "Own function" };
         let reset = default.map(|default| {
             let is_different = self.function().as_ref() != Ok(default);
             reset_button(Message::ResetFunction, is_different, colours)
         });
-        column![
-            heading(name, colours),
-            title,
-            row![when("Turning the ring", false), when("Pressing the centre", true)].spacing(24),
-            actions,
-        ]
-        .push(key)
-        .push(space().height(4))
-        .push(view_end(finish, reset, USED, colours))
-        .spacing(16)
-        .into()
+        // One for pressing is never open.
+        let show = (self.is_for != Use::Pressing).then(|| {
+            const NAME: &str = "Show the dial on the screen while this is used";
+            // Where it is off for the app or for all, there is nothing to switch off.
+            let switch = switch(NAME, self.show, colours)
+                .on_toggle_maybe(is_shown.then_some(Message::ShowFunction));
+            container(switch).id("show-function")
+        });
+        column![heading(name, colours), title, uses.spacing(24), actions,]
+            .push(key)
+            .push(show)
+            .push(space().height(4))
+            .push(view_end(finish, reset, USED, colours))
+            .spacing(16)
+            .into()
     }
 
     fn view_key(&self, colours: Colours) -> Element<'_, Message> {
@@ -1837,6 +2039,73 @@ impl Editor {
         column![text("With a key held"), row(keys).spacing(24), explanation].spacing(6).into()
     }
 
+    /// `is_behind` as for `view_action`.
+    fn view_wheel(&self, colours: Colours, is_behind: bool) -> Element<'_, Message> {
+        let named = |name| text(name).width(100);
+        let opens: Element<_> = match &self.recording {
+            Some((Recorded::Wheel, recorder)) => {
+                let keys = label(recorder.keys());
+                let hint = if keys.is_empty() { "Press the key now".into() } else { keys };
+                let cancel = small_button("Cancel recording", colours);
+                row![text(hint).width(Fill), cancel.on_press(Message::CancelRecording)]
+            }
+            _ => {
+                let names = buttons_for(self.hold.as_deref()).into_iter();
+                let buttons: Vec<_> = names.map(|name| ListedButton(name.into())).collect();
+                let chosen = self.hold.clone().map(ListedButton);
+                let list = pick_list(buttons, chosen, |button| Message::Hold(button.0))
+                    .placeholder("No button yet")
+                    .width(Fill)
+                    .padding(colours.sizes().button)
+                    .handle(colours.handle())
+                    .style(move |_, status| colours.choice(status))
+                    .menu_style(move |_| colours.menu())
+                    .menu_height(240);
+                // As in `view_action`.
+                let list = if is_behind { mouse_area(list).into() } else { Element::from(list) };
+                let record = small_button("Record key", colours);
+                let record = container(record.on_press(Message::Record(Recorded::Wheel)));
+                row![list, record.id("record-wheel")]
+            }
+        }
+        .spacing(8)
+        .align_y(Center)
+        .into();
+        // One that the file has stays in sight until another one is chosen.
+        let is_there = |aim: &Aim| works_here(None, Some(*aim)) || *aim == self.aim();
+        let aims = Aim::ALL.into_iter().filter(is_there).map(|aim| {
+            let choice = radio(describe_aim(aim).0, aim, Some(self.aim()), Message::Aim);
+            let choice = choice.size(colours.sizes().choice);
+            let choice = choice.style(move |_, status| colours.radio(status));
+            container(choice).id(format!("aim-{}", aim.name())).into()
+        });
+        let note =
+            (!works_here(self.hold.as_deref(), self.aim)).then(|| hint(NO_CONTROLLER, colours));
+        // What it says about a stick is not true without a controller.
+        let about =
+            works_here(None, Some(self.aim())).then(|| hint(describe_aim(self.aim()).1, colours));
+        let points = column![row(aims).spacing(24)].push(about).push(note);
+        let distance = (!self.aim().is_stick()).then(|| {
+            let field = field("", &self.reach, colours).id("reach").on_input(Message::Reach);
+            let about = hint("From the middle, 10 to 2000", colours);
+            row![named("Distance"), field.width(80), about].spacing(12).align_y(Center)
+        });
+        let back = (self.aim() == Aim::Mouse).then(|| {
+            const NAME: &str = "Bring the cursor back afterwards";
+            let switch = switch(NAME, self.back, colours).on_toggle(Message::Back);
+            let about = hint("For apps. In games, this would turn the view.", colours);
+            column![container(switch).id("back"), about].spacing(6)
+        });
+        column![
+            row![named("Opens with"), opens].spacing(12).align_y(Center),
+            row![named("Points with"), points.spacing(6)].spacing(12),
+        ]
+        .push(distance)
+        .push(back)
+        .spacing(16)
+        .into()
+    }
+
     /// `is_behind` a dialog, nothing is open.
     fn view_action(&self, slot: Slot, colours: Colours, is_behind: bool) -> Element<'_, Message> {
         let draft = &self.actions[slot as usize];
@@ -1852,7 +2121,7 @@ impl Editor {
         let kind = if is_behind { mouse_area(kind).into() } else { Element::from(kind) };
         let what: Element<_> = match (&draft.kind, &draft.action) {
             (ActionKind::Shortcut, action) => match &self.recording {
-                Some((recorded, recorder)) if *recorded == slot => {
+                Some((recorded, recorder)) if *recorded == Recorded::Shortcut(slot) => {
                     let keys = label(recorder.keys());
                     let hint = if keys.is_empty() { "Press the keys now".into() } else { keys };
                     let cancel = small_button("Cancel recording", colours);
@@ -1864,7 +2133,8 @@ impl Editor {
                         _ => "No keys yet".into(),
                     };
                     let record = small_button("Record keys", colours);
-                    let record = container(record.on_press(Message::Record(slot)));
+                    let record =
+                        container(record.on_press(Message::Record(Recorded::Shortcut(slot))));
                     row![text(keys).width(Fill), record.id(format!("record-{}", slot.id()))]
                 }
             }

@@ -25,3 +25,8 @@ pub const KEYS_NEED: &str = "";
 /// sees a part of them. This is said instead of recording that part.
 pub const KEPT_SHORTCUT: Option<&str> =
     Some("Windows keeps this shortcut for itself. Write it into the file, as the README shows.");
+
+/// Buttons of the mouse that do not exist here. Two of them would be the fourth and fifth again.
+pub const MISSING_BUTTONS: &[&str] = &["BTN_FORWARD", "BTN_BACK", "BTN_TASK"];
+/// Whether odial can add a controller for radial menus. On Windows, that would need a driver.
+pub const HAS_CONTROLLER: bool = false;

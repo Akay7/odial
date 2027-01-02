@@ -13,7 +13,7 @@ use zbus::proxy::CacheProperties;
 use zbus::{Connection, interface, proxy};
 
 use super::link;
-use crate::config::{Active, Window};
+use crate::config::{Active, Need, Window};
 use crate::preview::Preview;
 use crate::setup::Setup;
 
@@ -82,6 +82,34 @@ workspace.stackingOrder.forEach(added);
 reportSettings();
 "#;
 
+const PLACE_NAME: &str = "odial-window-place";
+/// Tells where the middle of the active window is and how large all screens are together. This is
+/// a script of its own, because a window that is moved has much to tell, and few need it.
+const PLACE_SCRIPT: &str = r#"
+let current = null;
+function report() {
+    // Without the title bar.
+    const place = current ? current.clientGeometry : null;
+    const screens = workspace.virtualScreenSize;
+    const numbers = place ? [place.x + place.width / 2, place.y + place.height / 2] : [];
+    callDBus("org.odial.Daemon", "/org/odial/ActiveWindow", "org.odial.ActiveWindow", "Place",
+             numbers.concat([screens.width, screens.height]).join(" "));
+}
+function activated(window) {
+    if (current) {
+        try { current.frameGeometryChanged.disconnect(report); } catch (error) {}
+    }
+    current = window;
+    if (window) {
+        window.frameGeometryChanged.connect(report);
+    }
+    report();
+}
+workspace.windowActivated.connect(activated);
+workspace.virtualScreenSizeChanged.connect(report);
+activated(workspace.activeWindow);
+"#;
+
 /// Brings the settings window to the front.
 const RAISE_NAME: &str = "odial-raise-settings";
 const RAISE_SCRIPT: &str = r#"
@@ -100,6 +128,8 @@ const SCRIPT_RETRY_DELAY: Duration = Duration::from_secs(2);
 const RETRY_DELAY: Duration = Duration::from_millis(250);
 /// How often to try to give the touchpad back when the driver stops.
 const LAST_TRIES: u32 = 10;
+/// How often to try to switch the acceleration off after the first time.
+const ACCELERATION_TRIES: u32 = 20;
 
 #[proxy(
     interface = "org.kde.kwin.Scripting",
@@ -122,9 +152,39 @@ trait InputDevice {
     fn enabled(&self) -> zbus::Result<bool>;
     #[zbus(property, name = "enabled")]
     fn set_enabled(&self, enabled: bool) -> zbus::Result<()>;
+    #[zbus(property, name = "pointerAccelerationProfileFlat")]
+    fn set_acceleration_off(&self, off: bool) -> zbus::Result<()>;
 }
 
-struct ActiveWindow(watch::Sender<Active>);
+/// Where the active window is, in the units of the desktop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    /// Of the window, seen from the top left corner of all screens together.
+    pub middle: (f64, f64),
+    /// The size of all screens together.
+    pub screens: (f64, f64),
+}
+
+impl Place {
+    /// Without a window, it is the middle of all screens.
+    fn parse(text: &str) -> Option<Self> {
+        let numbers: Result<Vec<f64>, _> = text.split(' ').map(str::parse).collect();
+        let (middle, screens) = match numbers.ok()?[..] {
+            [x, y, width, height] => ((x, y), (width, height)),
+            [width, height] => ((width / 2.0, height / 2.0), (width, height)),
+            _ => return None,
+        };
+        let is_usable = [middle.0, middle.1, screens.0, screens.1].into_iter().all(f64::is_finite)
+            && screens.0 > 0.0
+            && screens.1 > 0.0;
+        is_usable.then_some(Self { middle, screens })
+    }
+}
+
+struct ActiveWindow {
+    active: watch::Sender<Active>,
+    place: watch::Sender<Option<Place>>,
+}
 
 // Not spawned, so that reports are handled in the order they arrive.
 #[interface(name = "org.odial.ActiveWindow", spawn = false)]
@@ -133,7 +193,7 @@ impl ActiveWindow {
         let is_settings = class == SETTINGS_WINDOW;
         let window =
             (!is_settings).then(|| Window { class, executable: executable(pid), title: caption });
-        self.0.send_if_modified(|current| {
+        self.active.send_if_modified(|current| {
             let new = current.after(window);
             let changed = *current != new;
             *current = new;
@@ -143,9 +203,14 @@ impl ActiveWindow {
 
     /// Whether every settings window is minimised.
     fn hide_settings(&self, hidden: bool) {
-        self.0.send_if_modified(|current| {
+        self.active.send_if_modified(|current| {
             std::mem::replace(&mut current.are_settings_hidden, hidden) != hidden
         });
+    }
+
+    /// The middle of the active window, if there is one, and the size of all screens.
+    fn place(&self, numbers: &str) {
+        self.place.send_replace(Place::parse(numbers));
     }
 }
 
@@ -166,6 +231,8 @@ fn executable(pid: &str) -> String {
 /// What arrives over D-Bus.
 pub struct Reports {
     pub windows: watch::Receiver<Active>,
+    /// Only while `keep_place_known` is at work.
+    pub places: watch::Receiver<Option<Place>>,
     pub previews: watch::Receiver<Option<Preview>>,
 }
 
@@ -178,11 +245,12 @@ pub async fn connect(
     builder: Builder<'_>,
     setups: watch::Receiver<Arc<Setup>>,
 ) -> zbus::Result<(Connection, Reports)> {
-    let (sender, windows) = watch::channel(Active::default());
-    let builder = builder.serve_at(WINDOW_PATH, ActiveWindow(sender));
+    let (active, windows) = watch::channel(Active::default());
+    let (place, places) = watch::channel(None);
+    let builder = builder.serve_at(WINDOW_PATH, ActiveWindow { active, place });
     let (builder, previews) = link::serve(builder, setups, windows.clone());
     let connection = builder.method_timeout(CALL_TIMEOUT).build().await?;
-    Ok((connection, Reports { windows, previews }))
+    Ok((connection, Reports { windows, places, previews }))
 }
 
 /// Takes odial's name on the bus. Fails with `NameTaken` if another instance has it.
@@ -235,24 +303,70 @@ async fn run_script(
 }
 
 pub async fn unload_script(connection: &Connection, path: &Path) -> zbus::Result<()> {
-    let unloaded = ScriptingProxy::new(connection).await?.unload_script(SCRIPT_NAME).await;
+    remove_script(connection, path, SCRIPT_NAME).await
+}
+
+async fn remove_script(connection: &Connection, path: &Path, name: &str) -> zbus::Result<()> {
+    let unloaded = ScriptingProxy::new(connection).await?.unload_script(name).await;
     remove_if_present(path)?;
     unloaded.map(drop)
 }
 
-/// Loads the script now and whenever KWin starts again. Never returns.
+/// Loads the script now and whenever KWin starts again. Only returns with an error.
 pub async fn keep_script_loaded(connection: &Connection, path: &Path) -> zbus::Result<()> {
+    const PROBLEM: &str = "cannot follow the active window yet, using the default functions";
+    keep_loaded(connection, path, SCRIPT_NAME, SCRIPT, PROBLEM).await
+}
+
+/// Lets KWin tell where the active window is, as long as a wheel of the configuration needs that.
+/// The script for it goes to `path`. Ends with the configurations.
+pub async fn keep_place_known(
+    connection: &Connection,
+    path: &Path,
+    mut setups: watch::Receiver<Arc<Setup>>,
+) -> zbus::Result<()> {
+    const PROBLEM: &str =
+        "cannot learn where windows are yet, so a radial menu uses the middle of the screen";
+    let needs_place = |setup: &Arc<Setup>| setup.config.needs(Need::Cursor);
+    while setups.wait_for(needs_place).await.is_ok() {
+        let gone = tokio::select! {
+            result = keep_loaded(connection, path, PLACE_NAME, PLACE_SCRIPT, PROBLEM) => return result,
+            gone = setups.wait_for(|setup| !needs_place(setup)) => gone.is_err(),
+        };
+        if gone {
+            break;
+        }
+        if let Err(error) = forget_place(connection, path).await {
+            // It only tells too much until then. The next time, or the end of odial, removes it.
+            warn!("cannot remove the script for windows from KWin yet: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// Removes the script of `keep_place_known`.
+pub async fn forget_place(connection: &Connection, path: &Path) -> zbus::Result<()> {
+    remove_script(connection, path, PLACE_NAME).await
+}
+
+async fn keep_loaded(
+    connection: &Connection,
+    path: &Path,
+    name: &str,
+    script: &str,
+    problem: &str,
+) -> zbus::Result<()> {
     use futures_util::StreamExt;
 
     let scripting = ScriptingProxy::new(connection).await?;
     let mut owners = scripting.inner().receive_owner_changed().await?;
     let mut warned = false;
     loop {
-        let loaded = load_script(connection, path).await;
+        let loaded = run_script(connection, path, name, script).await;
         if let Err(error) = &loaded
             && !std::mem::replace(&mut warned, true)
         {
-            warn!("cannot follow the active window yet, using the default functions: {error}");
+            warn!("{problem}: {error}");
         }
         // Wait until KWin has a new owner; `None` means that it went away.
         let restarted = async {
@@ -273,6 +387,33 @@ pub async fn keep_script_loaded(connection: &Connection, path: &Path) -> zbus::R
     }
 }
 
+/// Tells KWin to move the cursor exactly as far as the mouse says, however fast that is. Only for
+/// the device with this `event`, such as `event13`. KWin may not have noticed a new one yet.
+pub async fn switch_acceleration_off(connection: &Connection, event: &str) -> zbus::Result<()> {
+    let device = input_device(connection, event).await?;
+    let mut tries = 0;
+    loop {
+        match device.set_acceleration_off(true).await {
+            Ok(()) => return Ok(()),
+            Err(error) if tries == ACCELERATION_TRIES => return Err(error),
+            Err(_) => tries += 1,
+        }
+        tokio::time::sleep(RETRY_DELAY).await;
+    }
+}
+
+/// What KWin has for a file in `/dev/input`.
+async fn input_device(
+    connection: &Connection,
+    event: &str,
+) -> zbus::Result<InputDeviceProxy<'static>> {
+    InputDeviceProxy::builder(connection)
+        .path(format!("/org/kde/KWin/InputDevice/{event}"))
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+}
+
 /// Keeps the pointer still by switching the touchpad off in KWin. odial reads the touchpad
 /// itself, so it still sees the touches.
 pub struct PointerHold {
@@ -290,11 +431,7 @@ impl PointerHold {
     /// `event` is the touchpad's input device, such as `/dev/input/event13`.
     pub async fn new(connection: &Connection, event: &Path, marker: PathBuf) -> zbus::Result<Self> {
         let name = event.file_name().unwrap_or_default().to_string_lossy();
-        let device = InputDeviceProxy::builder(connection)
-            .path(format!("/org/kde/KWin/InputDevice/{name}"))
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?;
+        let device = input_device(connection, &name).await?;
         Ok(Self { device, marker, held: false, marked: false })
     }
 

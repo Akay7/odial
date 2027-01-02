@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{Action, Function, Layout, Modifier, Profile, Settings};
+use crate::config::{Action, Function, Layout, Modifier, Profile, Settings, Wheel};
 use crate::touch::{Point, Touch};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,7 +21,19 @@ pub enum Effect {
     HoldPointer(bool),
     Run(Action),
     OpenSettings,
+    Wheel(Grip),
     Feedback(Feedback),
+}
+
+/// What happens to the radial menu of an app or game.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Grip {
+    /// Press its button and keep it down.
+    Open(Wheel),
+    /// In degrees clockwise from the top.
+    Point(f64),
+    /// Release the button. The game then takes what was last pointed at.
+    Close,
 }
 
 /// What an on-screen dial needs to know. Numbers are indexes into the profile's functions.
@@ -56,6 +68,9 @@ const TURN_MARGIN: f64 = 0.85;
 /// How long the centre is held to open the settings.
 const SETTINGS_TIME: Duration = Duration::from_secs(1);
 
+/// How long the game gets to open its wheel. Before that, pointing would turn the view.
+const WHEEL_TIME: Duration = Duration::from_millis(150);
+
 /// How far a swipe goes, as a part of the way from its start to the centre of the touchpad...
 const SWIPE_LENGTH: f64 = 0.2;
 /// ...how far from that direction, in degrees...
@@ -85,6 +100,14 @@ enum Contact {
         last: Point,
         collected: f64,
         used_key: bool,
+    },
+    /// Holding a radial menu open.
+    Wheel {
+        since: Instant,
+        /// Where the finger was last, outside of the centre.
+        angle: f64,
+        /// Whether the game was told a direction yet.
+        points: bool,
     },
     /// Not, or no longer, operating the dial.
     Ignored,
@@ -205,8 +228,13 @@ impl Dial {
         let is_due = |deadline: Option<Instant>| deadline.is_some_and(|deadline| now >= deadline);
         if is_due(self.switch_deadline()) {
             self.switch_off(&mut effects);
+        } else if is_due(self.wheel_deadline()) {
+            if let Contact::Wheel { angle, points, .. } = &mut self.contact {
+                *points = true;
+                effects.push(Effect::Wheel(Grip::Point(*angle)));
+            }
         } else if is_due(self.settings_deadline()) {
-            self.abandon_press(&mut effects);
+            self.abandon_touch(&mut effects);
             effects.push(Effect::OpenSettings);
         } else if is_due(self.hide_deadline()) {
             self.hide(&mut effects);
@@ -228,8 +256,18 @@ impl Dial {
 
     /// When something happens if there are no touches until then.
     pub fn deadline(&self) -> Option<Instant> {
-        let deadlines = [self.switch_deadline(), self.settings_deadline(), self.hide_deadline()];
+        let deadlines = [
+            self.switch_deadline(),
+            self.wheel_deadline(),
+            self.settings_deadline(),
+            self.hide_deadline(),
+        ];
         deadlines.into_iter().flatten().min()
+    }
+
+    fn wheel_deadline(&self) -> Option<Instant> {
+        let Contact::Wheel { since, points: false, .. } = self.contact else { return None };
+        Some(since + WHEEL_TIME)
     }
 
     fn settings_deadline(&self) -> Option<Instant> {
@@ -255,7 +293,7 @@ impl Dial {
         }
         self.profile = profile;
         self.leave_menu();
-        self.abandon_press(&mut effects);
+        self.abandon_touch(&mut effects);
         if let Contact::Ring { .. } = self.contact {
             self.contact = Contact::Ignored;
         }
@@ -274,7 +312,7 @@ impl Dial {
         if self.layout != layout {
             self.layout = layout;
             // The finger is somewhere else on the new dial.
-            self.abandon_press(&mut effects);
+            self.abandon_touch(&mut effects);
             if self.contact != Contact::None {
                 self.contact = Contact::Ignored;
             }
@@ -293,7 +331,7 @@ impl Dial {
             self.contact = Contact::Ignored;
         }
         if self.on != on {
-            self.abandon_press(&mut effects);
+            self.abandon_touch(&mut effects);
             if on {
                 self.switch_on(&mut effects);
             } else {
@@ -320,7 +358,7 @@ impl Dial {
     /// Leaves nothing held or lit. The dial can be used again afterwards.
     pub fn shut_down(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
-        self.abandon_press(&mut effects);
+        self.abandon_touch(&mut effects);
         if self.on {
             self.switch_off(&mut effects);
         }
@@ -364,11 +402,23 @@ impl Dial {
         self.opened = None;
     }
 
-    fn abandon_press(&mut self, effects: &mut Vec<Effect>) {
-        if let Contact::Button { .. } = self.contact {
-            self.show_press(false, effects);
-            self.contact = Contact::Ignored;
+    /// Ends a wheel, because the program that it was for is not in front any more.
+    pub fn close_wheel(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Contact::Wheel { .. } = self.contact {
+            self.abandon_touch(&mut effects);
         }
+        effects
+    }
+
+    /// Ends a press or a wheel. The rest of the touch does nothing.
+    fn abandon_touch(&mut self, effects: &mut Vec<Effect>) {
+        match self.contact {
+            Contact::Button { .. } => self.show_press(false, effects),
+            Contact::Wheel { .. } => effects.push(Effect::Wheel(Grip::Close)),
+            _ => return,
+        }
+        self.contact = Contact::Ignored;
     }
 
     fn show_press(&self, pressed: bool, effects: &mut Vec<Effect>) {
@@ -426,7 +476,7 @@ impl Dial {
                 self.show_press(true, effects);
                 Contact::Button { since: now }
             } else {
-                Contact::Ring { last: point, collected: 0.0, used_key: false }
+                self.start_ring(point, now, effects)
             }
         } else {
             Contact::Ignored
@@ -434,13 +484,40 @@ impl Dial {
         self.turn(point, effects);
     }
 
+    /// The finger has come to the ring.
+    fn start_ring(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) -> Contact {
+        let active = self.active().and_then(|index| self.functions().get(index));
+        let Some(wheel) = active.and_then(|function| function.wheel) else {
+            return Contact::Ring { last: point, collected: 0.0, used_key: false };
+        };
+        if !std::mem::replace(&mut self.shown, true) {
+            effects.push(self.view());
+        }
+        effects.push(Effect::Wheel(Grip::Open(wheel)));
+        Contact::Wheel { since: now, angle: self.angle(point), points: false }
+    }
+
+    /// Follows the finger with an open wheel. So close to the middle, there is no direction.
+    fn point(&mut self, point: Point, effects: &mut Vec<Effect>) {
+        let is_on_centre = self.radius(point) < self.button_radius() * TURN_MARGIN;
+        let to = self.angle(point);
+        if let Contact::Wheel { angle, points, .. } = &mut self.contact
+            && !is_on_centre
+            && std::mem::replace(angle, to) != to
+            && *points
+        {
+            effects.push(Effect::Wheel(Grip::Point(to)));
+        }
+    }
+
     fn slide(&mut self, point: Point, now: Instant, effects: &mut Vec<Effect>) {
         match self.contact {
             Contact::Swipe { .. } => self.swipe(point, now, effects),
             Contact::Button { .. } if self.radius(point) > self.button_radius() * PRESS_MARGIN => {
                 self.show_press(false, effects);
-                self.contact = Contact::Ring { last: point, collected: 0.0, used_key: false };
+                self.contact = self.start_ring(point, now, effects);
             }
+            Contact::Wheel { .. } => self.point(point, effects),
             _ => {}
         }
         self.turn(point, effects);
@@ -477,8 +554,12 @@ impl Dial {
             if lifted {
                 self.press(effects);
             }
-        } else if !lifted {
-            self.take_back(effects);
+        } else {
+            // Only matters for a wheel here.
+            self.abandon_touch(effects);
+            if !lifted {
+                self.take_back(effects);
+            }
         }
         self.contact = Contact::None;
         self.release_pointer(effects);
@@ -500,7 +581,10 @@ impl Dial {
     /// The way back leads from an open function over its group to the main menu, and then
     /// closes the dial.
     fn press(&mut self, effects: &mut Vec<Effect>) {
-        if !std::mem::replace(&mut self.shown, true) {
+        let was_shown = std::mem::replace(&mut self.shown, true);
+        let opened = self.opened.and_then(|index| self.functions().get(index));
+        // Showing one again that is not on the screen would look as if nothing had happened.
+        if !was_shown && opened.is_none_or(Function::is_shown) {
             effects.push(self.view());
             return;
         }

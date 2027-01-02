@@ -1,7 +1,7 @@
 //! Keys as the window reports them, as the configuration names them, and as people read them.
 
 use iced::keyboard::key::{Code, Physical};
-use odial::config::Key;
+use odial::config::{Key, Wheel};
 
 use crate::platform::{keys as platform, words};
 
@@ -89,6 +89,58 @@ fn modifier((side, key): (&str, &str)) -> String {
         other => other,
     };
     format!("{side}{key}")
+}
+
+/// The buttons of a mouse, and those of an Xbox controller as they are called there. The ones for X
+/// and Y are the other way round than their names in the kernel say, as its driver has them.
+pub const BUTTONS: [(&str, &str); 25] = [
+    ("BTN_MIDDLE", "Middle mouse button"),
+    ("BTN_RIGHT", "Right mouse button"),
+    ("BTN_LEFT", "Left mouse button"),
+    ("BTN_SIDE", "Mouse button 4"),
+    ("BTN_EXTRA", "Mouse button 5"),
+    ("BTN_FORWARD", "Mouse button 6"),
+    ("BTN_BACK", "Mouse button 7"),
+    ("BTN_TASK", "Mouse button 8"),
+    ("BTN_TL", "LB (Xbox controller)"),
+    ("BTN_TR", "RB (Xbox controller)"),
+    ("BTN_TL2", "LT (Xbox controller)"),
+    ("BTN_TR2", "RT (Xbox controller)"),
+    ("BTN_SOUTH", "A (Xbox controller)"),
+    ("BTN_EAST", "B (Xbox controller)"),
+    ("BTN_NORTH", "X (Xbox controller)"),
+    ("BTN_WEST", "Y (Xbox controller)"),
+    ("BTN_DPAD_UP", "D-pad up (Xbox controller)"),
+    ("BTN_DPAD_DOWN", "D-pad down (Xbox controller)"),
+    ("BTN_DPAD_LEFT", "D-pad left (Xbox controller)"),
+    ("BTN_DPAD_RIGHT", "D-pad right (Xbox controller)"),
+    ("BTN_THUMBL", "Left stick pressed (Xbox controller)"),
+    ("BTN_THUMBR", "Right stick pressed (Xbox controller)"),
+    ("BTN_SELECT", "View (Xbox controller)"),
+    ("BTN_START", "Menu (Xbox controller)"),
+    ("BTN_MODE", "Xbox button (Xbox controller)"),
+];
+
+/// The buttons that a list shows for a radial menu: what is chosen now, also a key, and all that
+/// there are on this system.
+pub fn buttons_for(chosen: Option<&str>) -> Vec<&str> {
+    let is_there = |name: &&str| {
+        !words::MISSING_BUTTONS.contains(name) && (words::HAS_CONTROLLER || !is_of_controller(name))
+    };
+    let listed: Vec<_> = BUTTONS.iter().map(|(name, _)| *name).filter(is_there).collect();
+    let other = chosen.filter(|chosen| !listed.contains(chosen));
+    other.into_iter().chain(listed).collect()
+}
+
+/// Whether this is a button of a controller.
+pub fn is_of_controller(name: &str) -> bool {
+    name.parse().is_ok_and(|button| Wheel::GAMEPAD.contains(&button))
+}
+
+/// Of a key or a button.
+pub fn button_label(name: &str) -> String {
+    let button = BUTTONS.iter().find(|(button, _)| *button == name);
+    button.map_or_else(|| key_label(name), |(_, label)| (*label).to_owned())
 }
 
 /// Such as "Ctrl + Shift + Z".

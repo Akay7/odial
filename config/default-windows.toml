@@ -79,6 +79,19 @@ unit = "%"
 # title = "Calculator"
 # press = { command = "start calc" }
 
+# The ring can be for a radial menu of an app or game: a touch holds the button `hold`, the finger
+# points, and the lift lets go. `hold` is a key or a mouse button. `aim` says what points: "cursor"
+# goes around the middle of the window, as many games need it, and "mouse" moves from where it is,
+# for apps that open the menu at the cursor. `reach` is how far that goes, 10 to 2000.
+# With "mouse", `back = true` brings the cursor back afterwards, which games would take for a turn.
+#
+# [[app]]
+# match = ["steam_app_123"]
+#
+# [[app.function]]
+# title = "Weapons"
+# wheel = { hold = "KEY_TAB", aim = "cursor", reach = 150 }
+
 # Example for one application. `match` looks in the name and the path of the program, `title`
 # looks in the window title. Case does not matter; the first matching entry wins.
 # "=code" only matches if it is the whole name of the program's file.
@@ -93,6 +106,7 @@ unit = "%"
 # title = "Undo"
 # clockwise = { keys = ["KEY_LEFTCTRL", "KEY_Y"] }
 # counterclockwise = { keys = ["KEY_LEFTCTRL", "KEY_Z"] }
+# show = false  # keeps the dial off the screen while this function is used, but not its menu
 #
 # [[app.function]]
 # title = "Terminal"

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use odial::config::{Active, Config, Menu, Window};
-use odial::linux::kde::{self, PointerHold};
+use odial::linux::kde::{self, Place, PointerHold};
 use odial::linux::link;
 use odial::preview::{Current, Draft, Preview};
 use odial::setup::Setup;
@@ -28,6 +28,10 @@ struct Kwin {
     load_failures: usize,
     script: String,
     log: Vec<String>,
+    /// The device is not there yet for so many calls.
+    missing: usize,
+    /// Nor does unloading a script work.
+    unload_failures: usize,
 }
 
 type Shared = Arc<Mutex<Kwin>>;
@@ -58,6 +62,28 @@ impl Device {
     }
 }
 
+/// The virtual device of odial.
+struct Mouse(Shared);
+
+#[interface(name = "org.kde.KWin.InputDevice")]
+impl Mouse {
+    #[zbus(property, name = "pointerAccelerationProfileFlat")]
+    fn is_flat(&self) -> bool {
+        false
+    }
+
+    #[zbus(property, name = "pointerAccelerationProfileFlat")]
+    fn set_is_flat(&mut self, flat: bool) -> zbus::fdo::Result<()> {
+        let mut kwin = self.0.lock().unwrap();
+        if kwin.missing > 0 {
+            kwin.missing -= 1;
+            return Err(zbus::fdo::Error::UnknownObject("no device".into()));
+        }
+        kwin.log.push(format!("flat={flat}"));
+        Ok(())
+    }
+}
+
 #[interface(name = "org.kde.kwin.Scripting")]
 impl Scripting {
     #[zbus(name = "loadScript")]
@@ -78,9 +104,14 @@ impl Scripting {
     }
 
     #[zbus(name = "unloadScript")]
-    fn unload_script(&self, name: &str) -> bool {
-        self.0.lock().unwrap().log.push(format!("unload {name}"));
-        false
+    fn unload_script(&self, name: &str) -> zbus::fdo::Result<bool> {
+        let mut kwin = self.0.lock().unwrap();
+        kwin.log.push(format!("unload {name}"));
+        if kwin.unload_failures > 0 {
+            kwin.unload_failures -= 1;
+            return Err(zbus::fdo::Error::Failed("busy".into()));
+        }
+        Ok(false)
     }
 }
 
@@ -96,6 +127,7 @@ struct Rig {
     odial: Connection,
     server: Connection,
     windows: watch::Receiver<Active>,
+    places: watch::Receiver<Option<Place>>,
     previews: watch::Receiver<Option<Preview>>,
     dir: TempDir,
 }
@@ -110,12 +142,13 @@ impl Rig {
             .server(guid)
             .p2p()
             .serve_at("/org/kde/KWin/InputDevice/event13", Device(kwin.clone()))
+            .serve_at("/org/kde/KWin/InputDevice/event20", Mouse(kwin.clone()))
             .serve_at("/Scripting", Scripting(kwin.clone()))
             .build();
         let client = kde::connect(Builder::unix_stream(b).p2p(), setups());
         let (server, (odial, reports)) = tokio::try_join!(server, client).unwrap();
-        let kde::Reports { windows, previews } = reports;
-        Self { kwin, odial, server, windows, previews, dir: tempfile::tempdir().unwrap() }
+        let kde::Reports { windows, places, previews } = reports;
+        Self { kwin, odial, server, windows, places, previews, dir: tempfile::tempdir().unwrap() }
     }
 
     fn marker(&self) -> PathBuf {
@@ -744,4 +777,98 @@ async fn removing_the_record_is_tried_again() {
     assert!(rig.enabled());
     hold.set(false).await.unwrap();
     assert!(!rig.marker().exists());
+}
+
+// Radial menu
+
+#[tokio::test]
+async fn the_place_of_the_window_is_available() {
+    let rig = Rig::new().await;
+    assert_eq!(*rig.places.borrow(), None);
+    let screens = (3360.0, 1080.0);
+    rig.call("Place", &("2400 540.5 3360 1080",)).await;
+    assert_eq!(*rig.places.borrow(), Some(Place { middle: (2400.0, 540.5), screens }));
+    // No window is active.
+    rig.call("Place", &("3360 1080",)).await;
+    assert_eq!(*rig.places.borrow(), Some(Place { middle: (1680.0, 540.0), screens }));
+    for unusable in ["", "undefined undefined", "1 2 NaN 4", "1 2 0 0", "1 2 3"] {
+        rig.call("Place", &("2400 540 3360 1080",)).await;
+        rig.call("Place", &(unusable,)).await;
+        assert_eq!(*rig.places.borrow(), None, "{unusable:?}");
+    }
+}
+
+#[tokio::test]
+async fn windows_only_tell_their_place_while_a_wheel_needs_it() {
+    fn setup(aim: &str) -> Arc<Setup> {
+        let wheel = format!("wheel = {{ hold = \"KEY_TAB\", aim = \"{aim}\" }}");
+        let config = format!("[[default.function]]\ntitle = \"W\"\n{wheel}\n");
+        let config = Config::parse(&config).unwrap();
+        Arc::new(Setup::new(config, (0x2808, 0x0357), true).unwrap())
+    }
+
+    let rig = Rig::new().await;
+    let path = rig.dir.path().join("place.js");
+    let (setups, receiver) = watch::channel(setup("mouse"));
+    let task = tokio::spawn({
+        let (odial, path) = (rig.odial.clone(), path.clone());
+        async move { kde::keep_place_known(&odial, &path, receiver).await }
+    });
+    let load = "load odial-window-place";
+    let unload = "unload odial-window-place";
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.log(), [""; 0], "the mouse does not need it");
+
+    setups.send_replace(setup("cursor"));
+    eventually("loaded", || rig.log().ends_with(&["start".into()])).await;
+    assert_eq!(rig.log(), [unload, load, "start"]);
+    let script = rig.kwin.lock().unwrap().script.clone();
+    for part in [
+        kde::BUS_NAME,
+        "/org/odial/ActiveWindow",
+        "org.odial.ActiveWindow",
+        "\"Place\"",
+        "windowActivated.connect",
+        "frameGeometryChanged.connect",
+        "virtualScreenSizeChanged.connect",
+    ] {
+        assert!(script.contains(part), "{part}");
+    }
+    setups.send_replace(setup("cursor"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(count(&rig, load), 1, "nothing has changed");
+
+    // A KWin that is busy just then does not end it for good.
+    rig.kwin.lock().unwrap().unload_failures = 1;
+    setups.send_replace(setup("right-stick"));
+    eventually("told to unload", || rig.log().last().unwrap() == unload).await;
+    setups.send_replace(setup("cursor"));
+    eventually("loaded after a failure", || count(&rig, load) == 2).await;
+    eventually("started", || rig.log().last().unwrap() == "start").await;
+
+    setups.send_replace(setup("right-stick"));
+    eventually("unloaded", || rig.log().last().unwrap() == unload).await;
+    assert!(!path.exists());
+    setups.send_replace(setup("cursor"));
+    eventually("loaded again", || count(&rig, load) == 3).await;
+    drop(setups);
+    let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+    ended.expect("it goes on without configurations").unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_acceleration_is_switched_off_once_kwin_knows_the_device() {
+    let rig = Rig::new().await;
+    rig.kwin.lock().unwrap().missing = 2;
+    kde::switch_acceleration_off(&rig.odial, "event20").await.unwrap();
+    assert_eq!(rig.log(), ["flat=true"]);
+}
+
+#[tokio::test]
+async fn a_device_that_never_comes_is_an_error() {
+    let rig = Rig::new().await;
+    let trying = kde::switch_acceleration_off(&rig.odial, "event99");
+    let result = tokio::time::timeout(Duration::from_secs(15), trying).await;
+    assert!(result.expect("it tries for ever").is_err());
+    assert_eq!(rig.log(), [""; 0], "nor is it done for another one");
 }

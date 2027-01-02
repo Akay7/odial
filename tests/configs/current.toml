@@ -53,3 +53,11 @@ title = ["Notes"]
 [[app.function]]
 title = "Zoom"
 clockwise = { scroll = 1 }
+
+[[app]]
+match = ["game"]
+
+[[app.function]]
+title = "Weapons"
+wheel = { hold = "KEY_TAB", aim = "mouse", reach = 200, back = true }
+show = false

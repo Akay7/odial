@@ -60,6 +60,33 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [x] Give functions the keys Shift, Ctrl and Alt in the settings, hold each one and turn: the volume changes with each, and Ctrl undoes in the editor without typing a letter. The menu names the keys, an open function does not, and typing capital letters does not bring the dial to the screen.
 - [ ] In the settings of Windows, under Accessibility and Keyboard, switch on the keyboard shortcuts for Sticky keys and Filter keys, if they are off. Give Scroll the key Shift, press Shift five times and turn a little each time, and then hold the right Shift for ten seconds while you turn. If Windows asks whether to use Sticky keys or Filter keys, the README has to say so. Switch the shortcuts back afterwards.
 
+## Radial menus (`radial-menu-on-windows`)
+
+- [x] On a page in Firefox with a round menu that opens while Q is held: **Cursor** picks the entry in the middle of the window, **Mouse** picks it around the cursor and brings the cursor back, and with a hidden cursor the view does not turn along.
+- [ ] In a game with a weapon wheel, add **Radial menu** with its key and **Cursor**. Touch the ring, slide to an entry and lift: the game takes it. Turn several times, fast and slowly: the cursor stays on its circle around the middle of the window.
+- [ ] In a game that hides the cursor, do the same with **Mouse**. Turn several times and stop where you began: the same entry is marked. Note if the view turns along with your finger, because such a game also gets the movement of the finger itself.
+- [ ] In Blender, use **Mouse** with the key Z and **Bring the cursor back afterwards**. The entry where your finger is gets picked, and the cursor is back where it was, also close to the edge of the screen.
+- [x] Hold the menu open and press Ctrl + Shift + Esc, so that the Task Manager comes to the front. Lift, and go back: the key is not stuck. Tried with the page in Firefox.
+- [ ] Type `Start-Sleep 10; Start-Process notepad -Verb RunAs` in PowerShell, go to the game and hold the menu open until Windows asks for an administrator. Lift, and choose **No**: the key is not stuck.
+- [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.
+- [ ] Write a function with `wheel = { hold = "BTN_TL" }` into the file, as it could come from Linux. The settings say that it only works on Linux, `odial.log` names it once, and a touch of the ring does nothing.
+
+## Dial of Windows (`take-dial-from-windows`)
+
+- [x] Turn in the menu of the dial over a window that can scroll, such as a long page in the browser: the dial highlights its functions, and the page stands still.
+- [x] Hold the centre for a second: the settings open, and the round menu of Windows with Volume, Scroll and Undo does not. Hold it again and keep the finger there for three more seconds: still no round menu.
+- [x] Tap the centre a few times: only odial reacts.
+- [x] Go to another window and turn again: that one does not scroll either.
+- [ ] Give a function the shortcut for the next window or tab, and turn slowly on: what comes to the front does not scroll by itself.
+- [ ] Turn quickly through several windows or tabs without lifting the finger, also two with the same title: a moment later, none of them scrolls.
+- [ ] Use the dial in an app that supports the Surface Dial, such as Photoshop: only odial reacts.
+- [x] Turn and press Alt+Tab with the other hand: the window that comes to the front does not go on scrolling.
+- [x] Begin to turn just beside the ring, over a window that can scroll, also after going to another window and after swiping the dial off and on: odial does nothing, and neither does Windows.
+- [ ] The same with two fingers, and after locking the screen and signing in again.
+- [ ] Let the laptop sleep for some minutes with the dial on, and wake it up. Turn beside the ring first: nothing scrolls, also if no lock picture came.
+- [ ] Turn the dial over a long text in a PowerShell that runs as administrator. Note if Windows scrolls, because odial cannot react there.
+- [ ] End odial and turn with the light on: now Windows scrolls. Start odial again, and it stops.
+
 ## Installer (`install-on-windows`)
 
 All of this was tried before 0.5.0. The whole list for a release is in [releasing.md](releasing.md).

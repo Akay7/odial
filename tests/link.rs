@@ -504,6 +504,10 @@ impl Machine for Recorder {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
         match effect {
             Effect::Switch(on) => self.note(format!("switch {on}")),

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use odial::config::{Action, Active, Config, Layout, Menu, Modifier, Profile, Window};
 use odial::daemon::{self, HeldKeys, Inputs, Machine, Presence, Standing, Touches};
-use odial::dial::{Dial, Effect, Feedback};
+use odial::dial::{Dial, Effect, Feedback, Grip};
 use odial::light::Lamp;
 use odial::setup::Setup;
 use odial::touch::{Point, Touch};
@@ -143,6 +143,8 @@ struct Recorder {
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
     fronts: Arc<Mutex<Vec<bool>>>,
+    /// What was in the log when the user left.
+    left: Arc<Mutex<Vec<String>>>,
     broken: bool,
     /// Also logs that the dial opens. Otherwise, touches of the dial would log it, too.
     tells_opening: bool,
@@ -169,6 +171,11 @@ impl Machine for Recorder {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        *self.left.lock().unwrap() = self.log.lock().unwrap().clone();
+        Ok(())
+    }
+
     fn perform(&mut self, effect: Effect) -> io::Result<()> {
         assert_ne!(self.arrivals.load(Ordering::Relaxed), 0, "{effect:?} before arriving");
         if let Effect::Switch(on) = effect {
@@ -186,6 +193,9 @@ impl Machine for Recorder {
                 log.push("opened".into());
             }
             Effect::OpenSettings => log.push("settings".into()),
+            Effect::Wheel(Grip::Open(wheel)) => log.push(format!("open {}", wheel.hold.name())),
+            Effect::Wheel(Grip::Point(degrees)) => log.push(format!("point {degrees}")),
+            Effect::Wheel(Grip::Close) => log.push("release".into()),
             _ => {}
         }
         Ok(())
@@ -224,6 +234,7 @@ struct Rig {
     key_news: mpsc::UnboundedSender<()>,
     arrivals: Arc<AtomicUsize>,
     settings_open: Arc<AtomicBool>,
+    left: Arc<Mutex<Vec<String>>>,
     fronts: Arc<Mutex<Vec<bool>>>,
     stop: oneshot::Sender<()>,
     log: Arc<Mutex<Vec<String>>>,
@@ -278,6 +289,7 @@ impl Rig {
         let (log, arrivals) = (machine.log.clone(), machine.arrivals.clone());
         let settings_open = machine.settings_open.clone();
         let fronts = machine.fronts.clone();
+        let left = machine.left.clone();
         let task = tokio::spawn(async move {
             let profile = Arc::new(config.default.clone());
             let dial =
@@ -300,6 +312,7 @@ impl Rig {
             arrivals,
             settings_open,
             fronts,
+            left,
             stop,
             log,
             task,
@@ -1184,4 +1197,104 @@ async fn whether_the_desktop_tells_the_keys_is_passed_on_before_the_first_menu()
     tell(true);
     rig.touch(&SWIPE).await;
     assert_eq!(rig.take_log(), ["keys true", "switch true", "opened"]);
+}
+
+// Radial menu
+
+const WHEEL: &str = "[[default.function]]\ntitle = \"Scroll\"\nwheel = { hold = \"KEY_TAB\" }\n";
+
+/// The wheel is open and points up.
+async fn rig_with_open_wheel() -> Rig {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    rig.reload(WHEEL).await;
+    rig.take_log();
+    rig.touch(&[TOP]).await;
+    assert_eq!(rig.take_log(), ["hold true", "open KEY_TAB"]);
+    rig.wait(0.15).await;
+    assert_eq!(rig.take_log(), ["point 0"]);
+    rig
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wheel_closes_when_the_user_leaves() {
+    let rig = rig_with_open_wheel().await;
+    rig.at_the_screen(false);
+    rig.announce().await;
+    assert_eq!(rig.take_log(), ["release", "hold false", "switch false"]);
+    assert_eq!(rig.left.lock().unwrap().len(), 3, "only then the gamepad can go");
+    rig.touch(&[TURN, Touch::Up]).await;
+    assert!(rig.take_log().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wheel_does_not_open_or_point_for_someone_else() {
+    // The news that the user has left comes late.
+    let rig = rig_with_open_wheel().await;
+    rig.at_the_screen(false);
+    rig.touch(&[TURN]).await;
+    assert_eq!(rig.take_log(), ["release", "hold false", "switch false"]);
+    assert_eq!(rig.left.lock().unwrap().len(), 3, "only then the gamepad can go");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lift_releases_the_button_even_if_the_user_has_just_left() {
+    let rig = rig_with_open_wheel().await;
+    rig.at_the_screen(false);
+    rig.touch(&[Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["release", "hold false", "switch false"]);
+    assert_eq!(rig.left.lock().unwrap().len(), 3, "only then the gamepad can go");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wheel_closes_with_another_window_and_for_the_rest_of_the_touch() {
+    let rig = Rig::start(false);
+    rig.switch_on().await;
+    let game = WHEEL.replace("default.", "app.");
+    rig.reload(&format!("{CONFIG}[[app]]\nmatch = [\"game\"]\n{game}")).await;
+    rig.windows.send_replace(window("game", false));
+    rig.wait(0.01).await;
+    rig.touch(&[TOP]).await;
+    rig.wait(0.2).await;
+    rig.take_log();
+    rig.windows.send_replace(window("org.kde.kate", false));
+    rig.wait(0.01).await;
+    assert_eq!(rig.take_log(), ["profile Undo", "release"]);
+    rig.touch(&[TURN, Touch::Up]).await;
+    assert_eq!(rig.take_log(), ["hold false"]);
+}
+
+/// A program without a menu of its own has the same functions as the one before.
+#[tokio::test(start_paused = true)]
+async fn a_wheel_closes_with_another_program_that_has_the_same_functions() {
+    let rig = rig_with_open_wheel().await;
+    let mut game = window("game", false);
+    rig.windows.send_replace(game.clone());
+    rig.wait(0.01).await;
+    assert_eq!(rig.take_log(), ["release"]);
+    rig.touch(&[TURN]).await;
+    rig.wait(0.2).await;
+    assert!(rig.take_log().is_empty(), "the rest of the touch does nothing");
+    rig.touch(&[Touch::Up]).await;
+    rig.touch(&[TOP]).await;
+    rig.wait(0.2).await;
+    rig.take_log();
+    // Many games have news in their title.
+    game.window.title = "Level 2".into();
+    rig.windows.send_replace(game.clone());
+    rig.wait(0.01).await;
+    assert!(rig.take_log().is_empty(), "it is the same program");
+    game.is_settings = true;
+    rig.windows.send_replace(game);
+    rig.wait(0.01).await;
+    assert!(rig.take_log().contains(&"release".to_string()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wheel_closes_when_odial_stops() {
+    let rig = rig_with_open_wheel().await;
+    rig.stop.send(()).unwrap();
+    rig.task.await.unwrap().unwrap();
+    let log = std::mem::take(&mut *rig.log.lock().unwrap());
+    assert_eq!(log, ["release", "hold false", "switch false"]);
 }

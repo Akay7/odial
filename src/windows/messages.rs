@@ -125,6 +125,14 @@ impl MessageThread {
     pub fn post(&self, id: u32, wparam: usize, lparam: isize) -> io::Result<()> {
         post(self.window(), id, WPARAM(wparam), LPARAM(lparam))
     }
+
+    /// The same, but tries again as long as the queue is full.
+    pub async fn deliver(&self, id: u32, wparam: usize) {
+        while let Err(error) = self.post(id, wparam, 0) {
+            debug!("cannot reach a thread for messages yet: {error}");
+            tokio::time::sleep(RETRY_DELAY).await;
+        }
+    }
 }
 
 impl Drop for MessageThread {

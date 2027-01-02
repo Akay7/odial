@@ -121,6 +121,7 @@ async fn run(
     let (mut sources, setups) = Sources::new(setup);
     let desktop = Desktop::connect(&devices.touchpad, setups.clone()).await?;
     let (windows, pointer) = (desktop.windows.clone(), desktop.pointer.clone());
+    let wants_dial = desktop.dial.clone();
     let switch = desktop.switch.clone();
 
     let result = async {
@@ -135,7 +136,8 @@ async fn run(
         let profile = Arc::new(config.default.clone());
         let light = Lamp::new(light.map(set), switch.clone());
         let opener = Opener::default();
-        let mut hardware = Hardware { config, output, light, pointer, display, settings: opener };
+        let mut hardware =
+            Hardware { config, output, light, wants_dial, pointer, display, settings: opener };
 
         let switching = if switch.borrow().is_some() {
             "the driver of the touchpad switches the dial"
@@ -180,6 +182,8 @@ struct Hardware<Set> {
     config: Config,
     output: Output,
     light: Lamp<Set>,
+    /// Part of the desktop, like `pointer`.
+    wants_dial: Option<watch::Sender<bool>>,
     pointer: Option<watch::Sender<bool>>,
     display: mpsc::UnboundedSender<Update>,
     settings: Opener,
@@ -210,6 +214,10 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         Ok(())
     }
 
+    fn leave(&mut self) -> io::Result<()> {
+        self.output.withdraw()
+    }
+
     fn use_config(&mut self, config: &Config) {
         self.config = config.clone();
         self.show(Update::MenuSlices(config.settings.menu_slices));
@@ -223,6 +231,9 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
         match effect {
             Effect::Switch(on) => {
                 self.light.switch(on);
+                if let Some(dial) = &self.wants_dial {
+                    dial.send_replace(on);
+                }
                 info!("dial {}", if on { "on" } else { "off" });
                 self.show(Update::Switch(on));
             }
@@ -232,6 +243,7 @@ impl<Set: FnMut(bool) -> io::Result<()>> Machine for Hardware<Set> {
                 }
             }
             Effect::Run(action) => self.output.perform(&action)?,
+            Effect::Wheel(grip) => self.output.grip(grip)?,
             Effect::OpenSettings => {
                 if let Err(error) = self.settings.open() {
                     warn!("{error}");
@@ -273,13 +285,17 @@ mod tests {
     /// Without devices, and with settings that are not in this folder.
     fn hardware(folder: &Path, display: mpsc::UnboundedSender<Update>) -> Hardware<Switch> {
         #[cfg(target_os = "linux")]
-        let output = Output::new(std::fs::File::open("/dev/null").unwrap());
+        let output = {
+            let nothing = Path::new("/dev/null");
+            Output::new(odial::linux::output::Uinput::open(nothing).unwrap())
+        };
         #[cfg(target_os = "windows")]
         let output = Output::new();
         Hardware {
             config: Config::parse("").unwrap(),
             output,
             light: Lamp::new(None::<Switch>, watch::channel(None).1),
+            wants_dial: None,
             pointer: None,
             display,
             settings: Opener::new(folder.join("missing"), folder.join("lock")),
@@ -291,6 +307,18 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut hardware = hardware(folder.path(), mpsc::unbounded_channel().0);
         assert!(hardware.perform(Effect::OpenSettings).is_ok());
+    }
+
+    #[test]
+    fn the_desktop_learns_whether_the_dial_is_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut hardware = hardware(folder.path(), mpsc::unbounded_channel().0);
+        let (wants_dial, is_on) = watch::channel(false);
+        hardware.wants_dial = Some(wants_dial);
+        for on in [true, false] {
+            hardware.perform(Effect::Switch(on)).unwrap();
+            assert_eq!(*is_on.borrow(), on);
+        }
     }
 
     #[test]
