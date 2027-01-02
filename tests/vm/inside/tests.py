@@ -115,10 +115,10 @@ def click_in_settings(x, y):
 
 def the_dialog_keeps_its_colour():
     """Each time something in it changes, only that part of the window is drawn again."""
-    beside_the_buttons = place_in_settings(260, 392)[:2]
+    beside_the_buttons = place_in_settings(260, 403)[:2]
     before = pixel(*beside_the_buttons)
     for x in (481, 577) * 3:
-        x, y, width, height = place_in_settings(x, 392)
+        x, y, width, height = place_in_settings(x, 403)
         mouse.move(x / width, y / height)
         time.sleep(0.2)
     expect("the colour of the dialog", before, pixel(*beside_the_buttons))
@@ -319,7 +319,7 @@ def closing_asks_and_takes_the_keys_for_it():
     first.activate("odial-settings")
     click_in_settings(40, 60)  # Apps
     click_in_settings(50, 112)  # All other apps
-    click_in_settings(320, 250)  # Add function
+    click_in_settings(320, 271)  # Add function
     click_in_settings(400, 242)  # the first one after the radial menu
     for _ in range(2):
         first.close("odial-settings")
@@ -362,7 +362,7 @@ def the_settings_ask_to_add_the_program_used_last():
     time.sleep(1)
     keyboard.press(Keyboard.ENTER)  # Add, with the title of its window as the name
     time.sleep(0.5)
-    click_in_settings(320, 243)  # Add function
+    click_in_settings(320, 264)  # Add function
     click_in_settings(400, 242)  # the first one after the radial menu
     click_in_settings(-42, -28)  # Save
     until("the file has the program", lambda: 'match = ["org.kde.kdialog"]' in first.config.read_text())
@@ -682,7 +682,7 @@ def a_wheel_from_the_settings_is_tried_before_it_is_saved():
     hold_centre()
     until("the settings are active", lambda: active() == "odial-settings")
     time.sleep(0.5)
-    click_in_settings(-135, 224)  # Change
+    click_in_settings(-135, 245)  # Change
     click_in_settings(-68, 250)  # Record key
     keyboard.press(Keyboard.F12)
     picture("a_wheel_in_the_settings")
