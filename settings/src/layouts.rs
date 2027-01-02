@@ -5,10 +5,10 @@
 //! Ctrl, so that they do not end up in a text. For plus and minus, the number pad is preferred
 //! where the program accepts it: it is the same on every keyboard.
 
-use odial::config::fits;
+use odial::config::{Aim, fits};
 
 use crate::applications::bare;
-use crate::document::Function;
+use crate::document::{Function, Wheel};
 use crate::presets::{self, UNDO, shortcuts};
 
 /// Empty if the program is not known. The classes are those that its windows may have.
@@ -130,6 +130,20 @@ fn all() -> Vec<(&'static [&'static str], Vec<Function>)> {
                 // `blender_default.py`
                 shift_undo(),
                 brush(),
+                // `ACCENT_GRAVE` opens it at the cursor. Blender shows what is chosen, and the
+                // dial would cover it.
+                Function {
+                    title: "View".into(),
+                    icon: presets::action_icon("view-visible"),
+                    wheel: Some(Wheel {
+                        hold: "KEY_GRAVE".into(),
+                        aim: Some(Aim::Mouse),
+                        reach: None,
+                        back: Some(true),
+                    }),
+                    show: Some(false),
+                    ..Default::default()
+                },
             ],
         ),
         (

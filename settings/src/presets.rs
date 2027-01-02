@@ -6,7 +6,7 @@ use crate::platform::keys::REDO;
 pub(crate) const UNDO: &[&str] = &["LEFTCTRL", "Z"];
 
 /// One of Breeze's actions. On Windows, the display brings an icon for each name that is used here.
-fn action_icon(name: &str) -> Option<String> {
+pub(crate) fn action_icon(name: &str) -> Option<String> {
     let folder =
         if cfg!(target_os = "windows") { "" } else { "/usr/share/icons/breeze/actions/22/" };
     Some(format!("{folder}{name}.svg"))

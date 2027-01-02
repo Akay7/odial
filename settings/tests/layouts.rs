@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use odial_settings::document::{Action, Document, Function, Menu};
+use odial::config::{self, Aim, Key};
+use odial_settings::document::{Action, Document, Function, Menu, Use, Wheel};
 use odial_settings::layouts;
 
 fn layout(class: &str) -> Vec<Function> {
@@ -51,7 +52,7 @@ const PROGRAMS: &[(&[&str], &[&str])] = &[
     (&["Shotcut", "org.shotcut.Shotcut"], &["Frame by frame", "Zoom", "Undo and redo", "Volume"]),
     (
         &["Blender", "blender-5.1", "org.blender.Blender"],
-        &["Frame by frame", "Keyframes", "Zoom", "Undo and redo", "Brush size"],
+        &["Frame by frame", "Keyframes", "Zoom", "Undo and redo", "Brush size", "View"],
     ),
     (&["kdenlive", "org.kde.kdenlive"], &["Frame by frame", "Cuts", "Zoom", "Undo and redo"]),
     (&["gimp", "org.gimp.GIMP"], &["Brush size", "Zoom", "Undo and redo", "Layers"]),
@@ -145,14 +146,16 @@ fn has_icon(function: &Function) -> bool {
 }
 
 #[test]
-fn every_function_turns_both_ways_and_has_an_icon() {
+fn every_function_can_be_used_and_has_an_icon() {
     for (classes, _) in PROGRAMS {
         for function in layout(classes[0]) {
             let name = format!("{} in {}", function.title, classes[0]);
             assert!(has_icon(&function), "{name}: {:?}", function.icon);
-            assert!(function.clockwise.is_some(), "{name}");
-            assert!(function.counterclockwise.is_some(), "{name}");
-            assert_ne!(function.clockwise, function.counterclockwise, "{name}");
+            if function.used_for() != Some(Use::Wheel) {
+                assert!(function.clockwise.is_some(), "{name}");
+                assert!(function.counterclockwise.is_some(), "{name}");
+                assert_ne!(function.clockwise, function.counterclockwise, "{name}");
+            }
             assert_eq!(function.press, None, "{name}");
             // So adding an app never leads to a key twice in its menu.
             assert_eq!(function.modifier, None, "{name}");
@@ -165,15 +168,71 @@ fn every_function_turns_both_ways_and_has_an_icon() {
 fn no_function_types_text() {
     for (classes, _) in PROGRAMS {
         for function in layout(classes[0]) {
-            for action in [&function.clockwise, &function.counterclockwise].into_iter().flatten() {
-                let Action::Keys(keys) = action else { continue };
-                let typed = |key: &String| key.strip_prefix("KEY_").unwrap().len() == 1;
+            let actions = [&function.clockwise, &function.counterclockwise].into_iter().flatten();
+            let shortcuts = actions.filter_map(|action| match action {
+                Action::Keys(keys) => Some(keys.clone()),
+                _ => None,
+            });
+            let held = function.wheel.iter().map(|wheel| vec![wheel.hold.clone()]);
+            for keys in shortcuts.chain(held) {
+                let typed = |key: &String| {
+                    key.strip_prefix("KEY_").is_some_and(|name| name.chars().count() == 1)
+                };
                 let modifiers = HashSet::from(["KEY_LEFTCTRL", "KEY_LEFTALT"]);
                 let is_shortcut = keys.iter().any(|key| modifiers.contains(key.as_str()));
                 assert!(is_shortcut || !keys.iter().any(typed), "{keys:?} in {}", classes[0]);
             }
         }
     }
+}
+
+/// The same file is for both systems, and only Linux has controllers.
+#[test]
+fn every_radial_menu_works_on_both_systems() {
+    let mut count = 0;
+    for (classes, _) in PROGRAMS {
+        for wheel in layout(classes[0]).into_iter().filter_map(|function| function.wheel) {
+            let hold: Key = wheel.hold.parse().unwrap();
+            assert!(!config::Wheel::GAMEPAD.contains(&hold), "{hold:?} in {}", classes[0]);
+            let aim = wheel.aim.unwrap();
+            assert!(!aim.is_stick(), "{}", classes[0]);
+            #[cfg(target_os = "windows")]
+            {
+                let (reach, back) = (config::Wheel::REACH, false);
+                let wheel = config::Wheel { hold, aim, reach, back };
+                assert_eq!(odial::windows::wheel::does_nothing(&wheel), None, "{}", classes[0]);
+            }
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+}
+
+/// `blender_default.py`: `ACCENT_GRAVE` opens it at the cursor, and Blender shows what is chosen.
+#[test]
+fn blender_opens_its_view_menu() {
+    let view = layout("blender").pop().unwrap();
+    let hold = "KEY_GRAVE".into();
+    let wheel = Wheel { hold, aim: Some(Aim::Mouse), reach: None, back: Some(true) };
+    assert_eq!((view.title.as_str(), &view.wheel), ("View", &Some(wheel)));
+    assert_eq!(view.show, Some(false), "the dial would cover the menu");
+    assert_eq!((view.threshold, view.press), (None, None), "odial refuses these beside it");
+}
+
+#[test]
+fn a_menu_for_blender_from_before_stays_until_it_is_reset() {
+    let mut document = Document::parse("").unwrap();
+    let app = Menu::App(document.add_app(&["blender".into()]));
+    let before = layout("blender").into_iter().filter(|function| function.title != "View");
+    before.for_each(|function| document.add_function(app, &function));
+    let file = document.text().unwrap();
+
+    let mut document = Document::parse(&file).unwrap();
+    assert_eq!((document.functions(app).len(), document.text().unwrap()), (5, file));
+    assert_ne!(document.default_functions(app), document.functions(app));
+    document.reset(app);
+    assert_eq!(document.functions(app), layout("blender"));
+    assert_eq!(document.default_function(app, "View"), layout("blender").pop());
 }
 
 #[test]

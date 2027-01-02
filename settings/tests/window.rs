@@ -2906,6 +2906,33 @@ fn a_reset_function_can_be_cancelled_or_changed_further() {
 }
 
 #[test]
+fn the_view_of_blender_can_be_reset() {
+    let view = layouts::for_program(&["blender".into()]).pop().unwrap();
+    let changes: [fn(&mut Function); 4] = [
+        |function| function.show = None,
+        |function| function.wheel.as_mut().unwrap().hold = "KEY_TAB".into(),
+        |function| function.wheel.as_mut().unwrap().back = None,
+        |function| function.wheel.as_mut().unwrap().reach = Some(300.0),
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let mut document = Document::parse("").unwrap();
+        let app = Menu::App(document.add_app(&["blender".into()]));
+        let mut function = view.clone();
+        change(&mut function);
+        document.add_function(app, &function);
+        let mut rig = Rig::new(&document.text().unwrap());
+        rig.click("blender");
+        rig.click_id("change-0".into());
+        rig.click(RESET);
+        assert!(!rig.can_click(RESET), "{index}");
+        rig.finish();
+        rig.click("Save");
+        let saved = Document::parse(&rig.file().unwrap()).unwrap();
+        assert_eq!(saved.functions(app), std::slice::from_ref(&view), "{index}");
+    }
+}
+
+#[test]
 fn only_a_function_with_the_name_of_a_ready_made_one_can_be_reset() {
     let mut rig = Rig::new(FIREFOX);
     rig.click("Browser");

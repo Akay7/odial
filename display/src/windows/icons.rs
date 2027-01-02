@@ -21,7 +21,7 @@ macro_rules! icons {
     };
 }
 
-static OWN: [(&str, &str); 25] = icons! {
+static OWN: [(&str, &str); 26] = icons! {
     "audio-volume-medium-symbolic"
     "brightness-high"
     "draw-brush"
@@ -46,6 +46,7 @@ static OWN: [(&str, &str); 25] = icons! {
     "view-list-icons"
     "view-media-track"
     "view-presentation"
+    "view-visible"
     "zoom-in"
 };
 
