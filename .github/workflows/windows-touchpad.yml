@@ -1,0 +1,41 @@
+# Tries odial on Windows with a virtual touchpad, see tests/windows-touchpad. It is not part of
+# ci.yml, so that a release does not depend on it before it has proved reliable.
+name: Windows touchpad
+
+on:
+  push:
+    branches: [main, windows-touchpad-trial]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-touchpad:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p odial --bin odial
+      - run: tests\windows-touchpad\build.ps1
+      - run: tests\windows-touchpad\install.ps1
+      # Less than the job, because one that is out of time uploads nothing.
+      - timeout-minutes: 10
+        run: python tests\windows-touchpad\tests.py target\debug\odial.exe target\windows-touchpad\results
+      - if: failure()
+        run: |
+          New-Item -ItemType Directory -Force target\windows-touchpad\results | Out-Null
+          Copy-Item C:\Windows\INF\setupapi.dev.log target\windows-touchpad\results
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-touchpad
+          path: target/windows-touchpad/results

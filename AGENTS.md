@@ -67,6 +67,16 @@ If a test fails, `target/vm` has the log of the machine and a picture of its scr
 
 GitHub runs the same command.
 
+### Touchpad on Windows
+
+GitHub also tries `odial` on Windows, with a virtual touchpad that Windows takes for a real one: touches, the pointer, clicks, and the menu of the program in front. The tests are in `tests/windows-touchpad/tests.py`, and `driver.c` is the touchpad. The workflow `windows-touchpad.yml` is not part of `ci.yml`, so a release does not wait for it. If a test fails, its log and a picture of the screen are among the artifacts of the run.
+
+- Never run `install.ps1` on a computer that somebody uses: it makes Windows trust a new certificate, and adds a driver. It only runs on GitHub's own computers; do not set the variables for that yourself. `build.ps1` installs nothing and works everywhere.
+- See a new test fail with broken code there. Two of the first ones did not.
+- odial takes a finger as lifted if the touchpad reports nothing for 250 ms. So do something "during a touch" right after a frame.
+- odial lets everything pass that a program simulates. Another mouse is `Touchpad.mouse`.
+- GitHub has Windows Server 2025. What only Windows 11 or the laptop has stays in `docs/windows-trials.md`.
+
 ## Two systems
 
 What is the same everywhere is directly in `src`, `display/src` and `settings/src`. What belongs to one system is in the folders `linux` and `windows` there, which offer the same names as `platform`. The table in the design of `prepare-for-windows`, decision 2, says what each part offers.
