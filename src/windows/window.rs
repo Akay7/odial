@@ -2,12 +2,14 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tracing::debug;
 use windows::Win32::Foundation::{
-    APPMODEL_ERROR_NO_APPLICATION, ERROR_SUCCESS, HANDLE, HWND, LRESULT,
+    APPMODEL_ERROR_NO_APPLICATION, ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
@@ -20,7 +22,8 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_NAMECHANGE, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GetClassNameW,
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, KillTimer, SetTimer, WM_TIMER,
+    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, KillTimer, PostMessageW,
+    SetTimer, WM_APP, WM_TIMER,
 };
 use windows::core::{Owned, PCWSTR, PWSTR, w};
 
@@ -47,6 +50,10 @@ const LONGEST_PATH: usize = 0x8000;
 /// How often to look again if something is not there yet, and for how long.
 const WAIT: Duration = Duration::from_millis(100);
 const MOST_WAITS: u32 = 20;
+/// Own message: look whether another window is active. Windows does not tell of each one.
+const LOOK: u32 = WM_APP + 0x101;
+/// A finger waits for the answer. It usually takes less than a millisecond.
+pub const LOOK_LIMIT: Duration = Duration::from_millis(50);
 /// The only timer of the window for messages.
 const TIMER: usize = 1;
 
@@ -177,7 +184,7 @@ pub(super) fn settings_program() -> Option<String> {
 }
 
 /// Reports the active window until the thread is dropped.
-pub fn follow() -> io::Result<(MessageThread, watch::Receiver<Active>)> {
+pub fn follow() -> io::Result<(Following, watch::Receiver<Active>)> {
     // SAFETY: always allowed.
     follow_with(|| unsafe { GetForegroundWindow() }, settings_program().unwrap_or_default())
 }
@@ -187,13 +194,16 @@ pub fn follow() -> io::Result<(MessageThread, watch::Receiver<Active>)> {
 pub fn follow_with(
     active: impl FnMut() -> HWND + Send + 'static,
     settings: String,
-) -> io::Result<(MessageThread, watch::Receiver<Active>)> {
+) -> io::Result<(Following, watch::Receiver<Active>)> {
     let (reports, windows) = watch::channel(Active::default());
+    let looks = Arc::<Looks>::default();
+    let counted = looks.clone();
     let setup = |own| {
         let mut follower = Follower {
             active,
             settings,
             reports,
+            looks: counted,
             window: HWND::default(),
             titles: None,
             waits: 0,
@@ -211,7 +221,46 @@ pub fn follow_with(
         Ok(follower)
     };
     let thread = MessageThread::start("active window", Kind::MessageOnly, setup, Follower::handle);
-    Ok((thread?, windows))
+    Ok((Following { thread: thread?, looks }, windows))
+}
+
+/// Reports the active window as long as it exists.
+pub struct Following {
+    pub thread: MessageThread,
+    looks: Arc<Looks>,
+}
+
+impl Following {
+    /// Makes the thread look whether another window is active. What it finds is reported when
+    /// the call returns, unless that takes longer than `most`.
+    pub fn looker(&self, most: Duration) -> impl Fn() + Send + 'static + use<> {
+        // Not an `HWND`, so that another thread can use it.
+        let (window, looks) = (self.thread.window().0 as isize, self.looks.clone());
+        move || {
+            let number = looks.wanted.fetch_add(1, SeqCst) + 1;
+            // Not sent: a thread that is busy would answer at once, and look later.
+            // SAFETY: it only takes numbers, and fails if the window is gone.
+            let result =
+                unsafe { PostMessageW(Some(HWND(window as _)), LOOK, WPARAM(0), LPARAM(0)) };
+            if let Err(error) = result {
+                return debug!("cannot ask for the active window: {error}");
+            }
+            let done = looks.done.lock().unwrap_or_else(PoisonError::into_inner);
+            let is_waiting = |done: &mut u64| *done < number;
+            let waited = looks.news.wait_timeout_while(done, most, is_waiting);
+            if waited.is_ok_and(|(_, result)| result.timed_out()) {
+                debug!("no time to wait for the active window");
+            }
+        }
+    }
+}
+
+/// How often somebody wanted the follower to look, and how many of these it has done.
+#[derive(Default)]
+struct Looks {
+    wanted: AtomicU64,
+    done: Mutex<u64>,
+    news: Condvar,
 }
 
 struct Follower<Ask> {
@@ -219,6 +268,7 @@ struct Follower<Ask> {
     active: Ask,
     settings: String,
     reports: watch::Sender<Active>,
+    looks: Arc<Looks>,
     /// The active one.
     window: HWND,
     /// Its changes of title. Those of all windows would come too often.
@@ -244,6 +294,21 @@ impl<Ask: FnMut() -> HWND> Follower<Ask> {
                 self.waits = 0;
                 self.look_again |= is_more;
                 self.look(message.window, is_more);
+            }
+            LOOK => {
+                // First, so that the answer is not older than what it counts for.
+                let wanted = self.looks.wanted.load(SeqCst);
+                let window = (self.active)();
+                if window != self.window {
+                    // It can also be on its way, or there is none for a moment.
+                    if !window.is_invalid() && !events::are_posted() {
+                        debug!("Windows has not told that another window is active");
+                    }
+                    self.waits = 0;
+                    self.look(message.window, true);
+                }
+                *self.looks.done.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+                self.looks.news.notify_all();
             }
             WM_TIMER => {
                 self.waits += 1;

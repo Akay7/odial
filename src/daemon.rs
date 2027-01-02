@@ -211,6 +211,8 @@ pub async fn operate(
                 None => std::future::pending().await,
             }
         };
+        let mut new_touches = Vec::new();
+        let mut find_window = false;
         tokio::select! {
             () = &mut stop => break Ok(()),
             () = timer => {
@@ -222,13 +224,9 @@ pub async fn operate(
                 // They are still read, so that none are left for later.
                 Ok(_) if !here => {}
                 Ok(touches) => {
-                    let now = now();
-                    stay_with_settings(&mut dial, machine, active.are_settings_hidden, now);
-                    if dial.uses_keys() {
-                        effects = dial.hold_key(keys.held());
-                    }
-                    touches.iter().for_each(|touch| trace!("{touch:?}"));
-                    effects.extend(touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
+                    // They are for the window that was active before them, also if that is news.
+                    find_window = windows.has_changed().unwrap_or(false);
+                    new_touches = touches;
                 }
                 Err(error) => break Err(error),
             },
@@ -242,19 +240,7 @@ pub async fn operate(
             Ok(()) = switch.changed(), if here => {
                 effects = dial.swiped(*switch.borrow_and_update(), now());
             }
-            Ok(()) = windows.changed() => {
-                find_front(&mut front, &windows, machine);
-                let before = std::mem::replace(&mut active, windows.borrow().clone());
-                // Also if it has the same functions: the button was for the one before.
-                if !active.is_same_program(&before) {
-                    effects = dial.close_wheel();
-                }
-                if active.are_settings_hidden && !before.are_settings_hidden {
-                    // Until now, the time could end at any moment.
-                    dial.stay(now());
-                }
-                find_profile = true;
-            }
+            Ok(()) = windows.changed() => find_window = true,
             Ok(()) = setups.changed() => {
                 setup = setups.borrow_and_update().clone();
                 keys.need(setup.config.uses_keys());
@@ -265,6 +251,20 @@ pub async fn operate(
                 check = true;
             }
         }
+        if find_window {
+            let news = windows.borrow_and_update().clone();
+            find_front(&mut front, &windows, machine);
+            let before = std::mem::replace(&mut active, news);
+            // Also if it has the same functions: the button was for the one before.
+            if !active.is_same_program(&before) {
+                effects = dial.close_wheel();
+            }
+            if active.are_settings_hidden && !before.are_settings_hidden {
+                // Until now, the time could end at any moment.
+                dial.stay(now());
+            }
+            find_profile = true;
+        }
         if std::mem::take(&mut find_profile) {
             // Not marked as seen: there may be more news in it than the window.
             let functions = setup.profile_for(&windows.borrow());
@@ -273,6 +273,15 @@ pub async fn operate(
                 machine.use_profile(&profile);
                 effects.extend(dial.set_profile(profile.clone()));
             }
+        }
+        if !new_touches.is_empty() {
+            let now = now();
+            stay_with_settings(&mut dial, machine, active.are_settings_hidden, now);
+            if dial.uses_keys() {
+                effects.extend(dial.hold_key(keys.held()));
+            }
+            new_touches.iter().for_each(|touch| trace!("{touch:?}"));
+            effects.extend(new_touches.into_iter().flat_map(|touch| dial.touch(touch, now)));
         }
     };
     effects.retain(is_release);

@@ -7,13 +7,13 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::asus;
 use super::devices::Touchpad;
-use super::messages::MessageThread;
 use super::pointer::{self, MouseHook};
 use super::presence::standing;
 use super::radial::{self, WindowsDial};
 use super::session::Computer;
-use super::{asus, window};
+use super::window::{self, Following, LOOK_LIMIT};
 use crate::config::Active;
 use crate::daemon::Standing;
 use crate::setup::Setup;
@@ -28,7 +28,7 @@ pub struct Desktop {
     /// For `Dial::follow`: the dial in the touchpad's driver, if that has one.
     pub switch: watch::Receiver<Option<bool>>,
     /// Reports the active window as long as it exists.
-    _follower: Option<MessageThread>,
+    follower: Option<Following>,
     /// What `pointer` and `dial` do.
     tasks: Vec<JoinHandle<()>>,
 }
@@ -61,14 +61,13 @@ impl Desktop {
             Ok(task) => tasks.push(task),
             Err(error) => warn!("Windows reacts to the dial too: {error}"),
         }
-        Ok(Self {
-            windows,
-            pointer: Some(pointer),
-            dial: Some(dial),
-            switch,
-            _follower: follower,
-            tasks,
-        })
+        Ok(Self { windows, pointer: Some(pointer), dial: Some(dial), switch, follower, tasks })
+    }
+
+    /// Makes sure that `windows` is right, if Windows allows to follow the active window at all.
+    pub fn looker(&self) -> impl FnMut() + Send + 'static + use<> {
+        let look = self.follower.as_ref().map(|follower| follower.looker(LOOK_LIMIT));
+        move || look.iter().for_each(|look| look())
     }
 
     /// Gives the pointer and the dial of Windows back.

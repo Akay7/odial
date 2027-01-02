@@ -126,7 +126,7 @@ async fn run(
 
     let result = async {
         let mut previews = link.previews(&desktop, setups.clone())?;
-        let (mut touches, mut output, light) = devices.start()?;
+        let (mut touches, mut output, light) = devices.start(&desktop)?;
         let mut keys = Modifiers::new();
         output.follow(&keys, &desktop);
         let (display, updates) = mpsc::unbounded_channel();

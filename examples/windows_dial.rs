@@ -25,10 +25,11 @@ mod on_windows {
 
     use anyhow::Context;
     use clap::Parser;
-    use odial::config::{Active, Config, Profile};
+    use odial::config::{Config, Profile};
     use odial::daemon::{Inputs, Machine, Presence, Standing, Touches, operate};
     use odial::dial::{Dial, Effect};
     use odial::setup::{Setup, Sources};
+    use odial::windows::desktop::Desktop;
     use odial::windows::devices::{Devices, Light};
     use odial::windows::modifiers::Modifiers;
     use odial::windows::output::Output;
@@ -83,7 +84,7 @@ mod on_windows {
                 record(&touchpad, &data, &file, Duration::from_secs(seconds)).await?;
             }
             Mode::Touches { seconds } => {
-                let reader = TouchReader::new(&touchpad, Description::new(&data)?)?;
+                let reader = TouchReader::new(&touchpad, Description::new(&data)?, || {})?;
                 print(reader, Duration::from_secs(seconds)).await?;
             }
             Mode::Light => {
@@ -125,13 +126,14 @@ mod on_windows {
     ) -> anyhow::Result<()> {
         let (sender, inputs) = mpsc::channel();
         let start = Instant::now();
+        let source = move |message| {
+            let input = input(message)?;
+            // Nobody takes it after the end.
+            let _ = sender.send((start.elapsed(), input.clone()));
+            Some(input)
+        };
         let reader =
-            TouchReader::with_source(touchpad, Description::new(description)?, move |message| {
-                let input = input(message)?;
-                // Nobody takes it after the end.
-                let _ = sender.send((start.elapsed(), input.clone()));
-                Some(input)
-            })?;
+            TouchReader::with_source(touchpad, Description::new(description)?, source, || {})?;
         print(reader, time).await?;
 
         let mut text = String::new();
@@ -216,14 +218,15 @@ mod on_windows {
         let devices = Devices::open()?;
         let id = (devices.touchpad.vendor, devices.touchpad.product);
         let setup = Setup::new(config.clone(), id, false)?;
-        let (mut touches, output, light) = devices.check(false)?.start()?;
+        let devices = devices.check(false)?;
+        let (_sources, setups) = Sources::new(setup.clone());
+        let desktop = Desktop::connect(&devices.touchpad, setups.clone()).await?;
+        let (mut touches, output, light) = devices.start(&desktop)?;
         let settings = config.settings.clone();
         let profile = Arc::new(config.default.clone());
         let dial = Dial::new(settings, setup.layout, touches.far_corner(), profile);
         let mut hardware = Hardware { config, output, light };
-        // Both stay to the end, but there are no news from them.
-        let (_sources, setups) = Sources::new(setup);
-        let (_window, windows) = watch::channel(Active::default());
+        let windows = desktop.windows.clone();
         println!("swipe from the corner icon to the centre; it ends after {time:?}");
         // Only the gestures of odial itself switch the dial here.
         let (_switch, switch) = watch::channel(None);
@@ -231,6 +234,7 @@ mod on_windows {
         let mut keys = Modifiers::new();
         operate(inputs, dial, &mut touches, &mut keys, &mut Always, &mut hardware, sleep(time))
             .await?;
+        desktop.close().await;
         Ok(())
     }
 

@@ -272,8 +272,13 @@ pub struct TouchReader {
 }
 
 impl TouchReader {
-    pub fn new(touchpad: &Device, description: Description) -> io::Result<Self> {
-        let reader = Self::with_source(touchpad, description, input)?;
+    /// Calls `before` when a finger lands, and only then passes the touch on.
+    pub fn new(
+        touchpad: &Device,
+        description: Description,
+        before: impl FnMut() + Send + 'static,
+    ) -> io::Result<Self> {
+        let reader = Self::with_source(touchpad, description, input, before)?;
         // From now on Windows tells of its removal, but not of one before.
         if touchpad.is_there() { Ok(reader) } else { Err(gone()) }
     }
@@ -283,6 +288,7 @@ impl TouchReader {
         touchpad: &Device,
         description: Description,
         mut source: impl FnMut(LPARAM) -> Option<Input> + Send + 'static,
+        before: impl FnMut() + Send + 'static,
     ) -> io::Result<Self> {
         let far_corner = description.far_corner();
         let (sender, touches) = mpsc::unbounded_channel();
@@ -292,7 +298,13 @@ impl TouchReader {
             // Without a report, nobody touches it at the start.
             wait_for_silence(window);
             let reading = Reading::new(description);
-            Ok(Listener { device, reading, touches: Some(sender), _registration: registration })
+            Ok(Listener {
+                device,
+                reading,
+                before: Box::new(before),
+                touches: Some(sender),
+                _registration: registration,
+            })
         };
         let handle = move |listener: &mut Listener, message: Message| {
             match message.id {
@@ -347,6 +359,8 @@ fn gone() -> io::Error {
 struct Listener {
     device: isize,
     reading: Reading,
+    /// See `TouchReader::new`.
+    before: Box<dyn FnMut()>,
     /// Nothing after an error.
     touches: Option<mpsc::UnboundedSender<Sent>>,
     _registration: Registration,
@@ -374,7 +388,10 @@ impl Listener {
         self.send(now() as i32, touches);
     }
 
-    fn send(&self, sent: i32, touches: Vec<Touch>) {
+    fn send(&mut self, sent: i32, touches: Vec<Touch>) {
+        if touches.iter().any(|touch| matches!(touch, Touch::Down(_))) {
+            (self.before)();
+        }
         if let Some(sender) = self.touches.as_ref().filter(|_| !touches.is_empty()) {
             // The reader is just being dropped if nobody takes them.
             let _ = sender.send(Ok((sent, touches)));

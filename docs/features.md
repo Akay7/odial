@@ -62,6 +62,7 @@ Each stage is one OpenSpec change: spec, failing tests, implementation, independ
 | 61 | Dial of Windows (`take-dial-from-windows`) | On Windows, turning the dial no longer scrolls the window under the pointer as well, and holding the centre no longer opens the round menu of Windows | done |
 | 62 | No driver for controllers (`drop-controller-on-windows`) | Radial menus with a button or a stick of a controller only work on Linux, where the kernel has virtual controllers itself. On Windows, odial uses no driver of somebody else for that, and the settings window does not offer them | done |
 | 65 | View menu of Blender (`blender-radial-menu`) | The ready-made menu for Blender has View: the ring points in Blender's own round menu with the sides, the camera and what is selected | in progress |
+| 66 | Window in front (`notice-missed-windows`) | On Windows, the dial also has the menu of the right app if Windows does not tell that a window has come to the front, as happens with folders and the taskbar | in progress |
 
 ## Windows 11 on the ProArt PX13
 

@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use windows::Win32::Devices::HumanInterfaceDevice::HidD_SetFeature;
 use windows::Win32::Foundation::HANDLE;
 
+use super::desktop::Desktop;
 use super::output::Output;
 use super::reports::Description;
 use super::touchpad;
@@ -51,8 +52,8 @@ pub struct Usable {
 
 impl Usable {
     /// Must be called within a Tokio runtime.
-    pub fn start(self) -> anyhow::Result<(TouchReader, Output, Option<Light>)> {
-        let touches = TouchReader::new(&self.touchpad, self.description)
+    pub fn start(self, desktop: &Desktop) -> anyhow::Result<(TouchReader, Output, Option<Light>)> {
+        let touches = TouchReader::new(&self.touchpad, self.description, desktop.looker())
             .context("cannot read the touchpad")?;
         let light = self.light.inspect_err(|error| {
             warn!("cannot open the light, so the dial works without it: {error}");
