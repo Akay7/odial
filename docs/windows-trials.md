@@ -60,6 +60,17 @@ What differs from this also has to be corrected in the README, section "Windows"
 - [x] Give functions the keys Shift, Ctrl and Alt in the settings, hold each one and turn: the volume changes with each, and Ctrl undoes in the editor without typing a letter. The menu names the keys, an open function does not, and typing capital letters does not bring the dial to the screen.
 - [ ] In the settings of Windows, under Accessibility and Keyboard, switch on the keyboard shortcuts for Sticky keys and Filter keys, if they are off. Give Scroll the key Shift, press Shift five times and turn a little each time, and then hold the right Shift for ten seconds while you turn. If Windows asks whether to use Sticky keys or Filter keys, the README has to say so. Switch the shortcuts back afterwards.
 
+## Radial menus (`radial-menu-on-windows`)
+
+- [x] On a page in Firefox with a round menu that opens while Q is held: **Cursor** picks the entry in the middle of the window, **Mouse** picks it around the cursor and brings the cursor back, and with a hidden cursor the view does not turn along.
+- [ ] In a game with a weapon wheel, add **Radial menu** with its key and **Cursor**. Touch the ring, slide to an entry and lift: the game takes it. Turn several times, fast and slowly: the cursor stays on its circle around the middle of the window.
+- [ ] In a game that hides the cursor, do the same with **Mouse**. Turn several times and stop where you began: the same entry is marked. Note if the view turns along with your finger, because such a game also gets the movement of the finger itself.
+- [ ] In Blender, use **Mouse** with the key Z and **Bring the cursor back afterwards**. The entry where your finger is gets picked, and the cursor is back where it was, also close to the edge of the screen.
+- [x] Hold the menu open and press Ctrl + Shift + Esc, so that the Task Manager comes to the front. Lift, and go back: the key is not stuck. Tried with the page in Firefox.
+- [ ] Type `Start-Sleep 10; Start-Process notepad -Verb RunAs` in PowerShell, go to the game and hold the menu open until Windows asks for an administrator. Lift, and choose **No**: the key is not stuck.
+- [ ] Hold the menu open and end `odial.exe` in the Task Manager. After about three seconds, the key is up again and the dial works.
+- [ ] Install ViGEmBus 1.22.0, sign out and in, and set up a radial menu with LB. `joy.cpl` shows a controller as long as this is in the configuration, a game takes LB and the right stick, and the controller is gone after you remove the function.
+
 ## Installer (`install-on-windows`)
 
 All of this was tried before 0.5.0. The whole list for a release is in [releasing.md](releasing.md).

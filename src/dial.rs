@@ -402,6 +402,15 @@ impl Dial {
         self.opened = None;
     }
 
+    /// Ends a wheel, because the program that it was for is not in front any more.
+    pub fn close_wheel(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Contact::Wheel { .. } = self.contact {
+            self.abandon_touch(&mut effects);
+        }
+        effects
+    }
+
     /// Ends a press or a wheel. The rest of the touch does nothing.
     fn abandon_touch(&mut self, effects: &mut Vec<Effect>) {
         match self.contact {

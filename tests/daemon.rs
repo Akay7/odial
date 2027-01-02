@@ -1264,6 +1264,32 @@ async fn a_wheel_closes_with_another_window_and_for_the_rest_of_the_touch() {
     assert_eq!(rig.take_log(), ["hold false"]);
 }
 
+/// A program without a menu of its own has the same functions as the one before.
+#[tokio::test(start_paused = true)]
+async fn a_wheel_closes_with_another_program_that_has_the_same_functions() {
+    let rig = rig_with_open_wheel().await;
+    let mut game = window("game", false);
+    rig.windows.send_replace(game.clone());
+    rig.wait(0.01).await;
+    assert_eq!(rig.take_log(), ["release"]);
+    rig.touch(&[TURN]).await;
+    rig.wait(0.2).await;
+    assert!(rig.take_log().is_empty(), "the rest of the touch does nothing");
+    rig.touch(&[Touch::Up]).await;
+    rig.touch(&[TOP]).await;
+    rig.wait(0.2).await;
+    rig.take_log();
+    // Many games have news in their title.
+    game.window.title = "Level 2".into();
+    rig.windows.send_replace(game.clone());
+    rig.wait(0.01).await;
+    assert!(rig.take_log().is_empty(), "it is the same program");
+    game.is_settings = true;
+    rig.windows.send_replace(game);
+    rig.wait(0.01).await;
+    assert!(rig.take_log().contains(&"release".to_string()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_wheel_closes_when_odial_stops() {
     let rig = rig_with_open_wheel().await;

@@ -21,7 +21,7 @@ use odial::preview::{self, Current};
 use crate::applications::{Application, bare, recognise};
 use crate::colours::Colours;
 use crate::document::{Action, App, Document, Function, Menu, Use, Wheel};
-use crate::keys::{BUTTONS, Recorder, button_label, is_kept_part, label};
+use crate::keys::{Recorder, button_label, buttons_for, is_kept_part, label};
 use crate::platform::{applications, words};
 use crate::{file, layouts, presets};
 
@@ -1537,14 +1537,9 @@ fn view_presets<'a>(colours: Colours) -> Element<'a, Message> {
         let content = column![text(title), hint(about, colours)].spacing(2);
         plain_button(content, colours).width(Fill).padding(12).on_press(message)
     };
-    let wheel = words::HAS_WHEELS.then(|| {
-        entry(
-            WHEEL.into(),
-            "Opens a round menu of the app or game and points in it".into(),
-            Message::OwnWheel,
-        )
-    });
-    let mut list = Column::new().spacing(8).push(wheel);
+    let about = "Opens a round menu of the app or game and points in it";
+    let wheel = entry(WHEEL.into(), about.into(), Message::OwnWheel);
+    let mut list = column![wheel].spacing(8);
     for (index, preset) in presets::all().iter().enumerate() {
         let title = preset.title.clone();
         list = list.push(entry(title, describe(preset), Message::PickPreset(index)));
@@ -1594,7 +1589,9 @@ fn describe(function: &Function) -> String {
         return format!("Group: {titles}");
     }
     if let Some(wheel) = &function.wheel {
-        return format!("{WHEEL}: {}{}", button_label(&wheel.hold), words::WHEEL_NEEDS);
+        let needs_controller = needs_controller(Some(&wheel.hold), wheel.aim);
+        let needs = if needs_controller { words::CONTROLLER_NEEDS } else { "" };
+        return format!("{WHEEL}: {}{needs}", button_label(&wheel.hold));
     }
     let parts = [
         ("Right", &function.clockwise),
@@ -1692,6 +1689,13 @@ impl fmt::Display for ListedButton {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(&button_label(&self.0))
     }
+}
+
+/// Whether a button or a way to point is one of a controller.
+fn needs_controller(hold: Option<&str>, aim: Option<Aim>) -> bool {
+    let hold = hold.and_then(|hold| hold.parse().ok());
+    hold.is_some_and(|hold| config::Wheel::GAMEPAD.contains(&hold))
+        || aim.is_some_and(Aim::is_stick)
 }
 
 /// How each way to point is called, and when it fits.
@@ -1980,8 +1984,8 @@ impl Editor {
         let uses = row![
             when("Turning the ring", Use::Turning, "for-turning"),
             when("Pressing the centre", Use::Pressing, "for-pressing"),
+            when(WHEEL, Use::Wheel, "for-wheel"),
         ];
-        let uses = uses.push(words::HAS_WHEELS.then(|| when(WHEEL, Use::Wheel, "for-wheel")));
         let slots: &[Slot] = match self.is_for {
             Use::Turning => &Slot::TURNING,
             Use::Pressing => &[Slot::Press],
@@ -2035,10 +2039,6 @@ impl Editor {
 
     /// `is_behind` as for `view_action`.
     fn view_wheel(&self, colours: Colours, is_behind: bool) -> Element<'_, Message> {
-        if !words::HAS_WHEELS {
-            let hold = self.hold.as_deref().map(button_label).unwrap_or_default();
-            return hint(format!("{WHEEL}: {hold}{}", words::WHEEL_NEEDS), colours).into();
-        }
         let named = |name| text(name).width(100);
         let opens: Element<_> = match &self.recording {
             Some((Recorded::Wheel, recorder)) => {
@@ -2048,11 +2048,7 @@ impl Editor {
                 row![text(hint).width(Fill), cancel.on_press(Message::CancelRecording)]
             }
             _ => {
-                // A key that was recorded is the first one.
-                let listed = BUTTONS.iter().any(|(name, _)| self.hold.as_deref() == Some(name));
-                let key = self.hold.as_ref().filter(|_| !listed);
-                let names = key.map(String::as_str).into_iter();
-                let names = names.chain(BUTTONS.iter().map(|(name, _)| *name));
+                let names = buttons_for(self.hold.as_deref()).into_iter();
                 let buttons: Vec<_> = names.map(|name| ListedButton(name.into())).collect();
                 let chosen = self.hold.clone().map(ListedButton);
                 let list = pick_list(buttons, chosen, |button| Message::Hold(button.0))
@@ -2079,7 +2075,11 @@ impl Editor {
             let choice = choice.style(move |_, status| colours.radio(status));
             container(choice).id(format!("aim-{}", aim.name())).into()
         });
+        let note = words::CONTROLLER_NOTE
+            .filter(|_| needs_controller(self.hold.as_deref(), self.aim))
+            .map(|note| hint(note, colours));
         let points = column![row(aims).spacing(24), hint(describe_aim(self.aim()).1, colours)];
+        let points = points.push(note);
         let distance = (!self.aim().is_stick()).then(|| {
             let field = field("", &self.reach, colours).id("reach").on_input(Message::Reach);
             let about = hint("From the middle, 10 to 2000", colours);

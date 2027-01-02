@@ -10,7 +10,7 @@ use evdev::{AbsoluteAxisCode as Abs, EventType, InputEvent, RelativeAxisCode as 
 use odial::config::{Aim, Key, Wheel};
 use odial::dial::Grip;
 use odial::linux::kde::Place;
-use odial::linux::wheel::{Device, Grips, axes_of, stride};
+use odial::linux::wheel::{Device, Grips, axes_of};
 use tokio::sync::watch;
 
 const HERE: Place = Place { middle: (720.0, 450.0), screens: (1440.0, 900.0) };
@@ -147,20 +147,6 @@ async fn the_cursor_uses_the_place_that_the_window_has_by_then() {
 }
 
 // The mouse
-
-#[test]
-fn the_mouse_gets_to_every_side_in_small_steps() {
-    let mut at = (0, 0);
-    for to in [(0.0, -150.0), (150.0, 0.0), (-106.0, 106.0), (0.4, 0.4)] {
-        for _ in 0..40 {
-            let step = stride(at, to, 12.0);
-            assert!(f64::from(step.0).hypot(f64::from(step.1)) <= 13.0, "{step:?}");
-            at = (at.0 + step.0, at.1 + step.1);
-        }
-        assert_eq!((f64::from(at.0), f64::from(at.1)), (to.0.round(), to.1.round()));
-        assert_eq!(stride(at, to, 12.0), (0, 0), "it stays there");
-    }
-}
 
 #[tokio::test(start_paused = true)]
 async fn the_mouse_ends_where_it_began_however_fast_the_finger_was() {

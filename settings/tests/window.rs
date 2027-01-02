@@ -18,6 +18,7 @@ use odial::preview::{Current, Draft};
 use odial_settings::applications::Application;
 use odial_settings::colours::{Colours, Sizes};
 use odial_settings::document::{Document, Function, Menu};
+use odial_settings::keys::buttons_for;
 use odial_settings::layouts;
 use odial_settings::platform::words;
 use odial_settings::presets;
@@ -2929,7 +2930,6 @@ fn only_a_function_with_the_name_of_a_ready_made_one_can_be_reset() {
 const WHEEL_GAME: &str =
     "[[app]]\nmatch = [\"game\"]\n[[app.function]]\ntitle = \"Zoom\"\nclockwise = { scroll = 1 }\n";
 
-#[cfg(not(target_os = "windows"))]
 mod radial_menu {
     use odial::config::{Aim, Key, Wheel};
 
@@ -3048,7 +3048,7 @@ mod radial_menu {
         rig.send(vec![Message::Hold("BTN_TL".into())]);
         assert!(!rig.shows("Distance"), "a stick is always pushed all the way");
         rig.finish();
-        assert!(rig.shows("Radial menu: LB (Xbox controller)"));
+        assert!(rig.shows(&format!("Radial menu: LB (Xbox controller){DRIVER}")));
         rig.click("Save");
         assert!(rig.file().unwrap().ends_with("wheel = { hold = \"BTN_TL\" }\n"));
         assert_eq!(rig.saved("game")[1].wheel.unwrap().aim, Aim::RightStick);
@@ -3150,12 +3150,7 @@ fn a_wheel_that_was_not_changed_stays_as_it_is() {
     let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
     let mut rig = Rig::new(&file);
     rig.click("game");
-    let label = if cfg!(target_os = "windows") {
-        "Radial menu: Tab (only on KDE Plasma)"
-    } else {
-        "Radial menu: Tab"
-    };
-    assert!(rig.shows(label));
+    assert!(rig.shows("Radial menu: Tab"));
     rig.click_id("change-0".into());
     assert!(!rig.window.is_changed());
     rig.type_into("title", "s");
@@ -3181,7 +3176,6 @@ fn a_wheel_with_another_way_to_point_keeps_everything_beside_it() {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
 #[test]
 fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
     for (wheel, aim) in [
@@ -3203,28 +3197,74 @@ fn what_the_page_no_longer_shows_of_a_wheel_is_no_change() {
     }
 }
 
-#[cfg(target_os = "windows")]
+/// The driver, or nothing on Linux, where odial adds a controller itself.
+const DRIVER: &str = if cfg!(target_os = "windows") { ", needs the driver ViGEmBus" } else { "" };
+const DRIVER_NOTE: &str = "A controller needs the driver ViGEmBus, which does not come with odial. \
+                           The README says more about it.";
+
 #[test]
-fn windows_does_not_offer_a_wheel() {
+fn a_wheel_in_the_list_says_if_it_needs_the_driver() {
+    for (wheel, expected) in [
+        ("{ hold = \"KEY_TAB\" }", "Radial menu: Tab".to_owned()),
+        ("{ hold = \"BTN_TL\" }", format!("Radial menu: LB (Xbox controller){DRIVER}")),
+        ("{ hold = \"KEY_Q\", aim = \"left-stick\" }", format!("Radial menu: Q{DRIVER}")),
+        (
+            "{ hold = \"BTN_TR\", aim = \"cursor\" }",
+            format!("Radial menu: RB (Xbox controller){DRIVER}"),
+        ),
+    ] {
+        let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", &format!("wheel = {wheel}"));
+        let mut rig = Rig::new(&file);
+        rig.click("game");
+        assert!(rig.shows(&expected), "{expected}");
+    }
+}
+
+#[test]
+fn the_page_of_a_wheel_says_if_it_needs_the_driver() {
+    let has_note = cfg!(target_os = "windows");
     let mut rig = Rig::new(WHEEL_GAME);
     rig.click("game");
     rig.click("Add function");
-    assert!(!rig.shows("Radial menu"));
-    rig.click("Cancel");
-    rig.click_id("change-0".into());
-    // The names of these are not found as text.
-    let offers = |id: &'static str| rig.ui().find(selector::id(id)).is_ok();
-    assert!(!offers("for-wheel") && offers("for-turning"));
-    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", "wheel = { hold = \"KEY_TAB\" }");
+    rig.click("Radial menu");
+    assert!(!rig.shows(DRIVER_NOTE));
+    rig.send(vec![Message::Hold("BTN_TL".into())]);
+    assert_eq!(rig.shows(DRIVER_NOTE), has_note);
+    rig.click_id("aim-cursor".into());
+    assert_eq!(rig.shows(DRIVER_NOTE), has_note, "its button is still one of a controller");
+    rig.send(vec![Message::Hold("BTN_MIDDLE".into())]);
+    assert!(!rig.shows(DRIVER_NOTE));
+    rig.click_id("aim-left-stick".into());
+    assert_eq!(rig.shows(DRIVER_NOTE), has_note);
+}
+
+#[test]
+fn the_list_has_the_buttons_that_a_mouse_has_here() {
+    let of_the_mouse = buttons_for(None).iter().filter(|name| !is_of_controller(name)).count();
+    assert_eq!(of_the_mouse, if cfg!(target_os = "windows") { 5 } else { 8 });
+    assert_eq!(buttons_for(None).len() - of_the_mouse, 17);
+    // What is chosen already is always there, and only once.
+    for hold in ["KEY_TAB", "BTN_TASK", "BTN_SIDE"] {
+        let names = buttons_for(Some(hold));
+        assert_eq!(names.iter().filter(|name| **name == hold).count(), 1, "{hold}");
+    }
+    assert_eq!(buttons_for(Some("KEY_TAB"))[0], "KEY_TAB");
+}
+
+fn is_of_controller(name: &str) -> bool {
+    odial::config::Wheel::GAMEPAD.contains(&name.parse().unwrap())
+}
+
+#[test]
+fn a_button_that_a_mouse_does_not_have_here_stays_in_the_file() {
+    let wheel = "wheel = { hold = \"BTN_TASK\" }";
+    let file = WHEEL_GAME.replace("clockwise = { scroll = 1 }", wheel);
     let mut rig = Rig::new(&file);
     rig.click("game");
+    assert!(rig.shows("Radial menu: Mouse button 8"));
     rig.click_id("change-0".into());
-    assert!(!rig.shows("Opens with"));
-    // It can still become something else.
-    rig.click_id("for-turning".into());
-    rig.click_id("record-right".into());
-    rig.press_keys(&[Code::KeyA]);
+    rig.type_into("title", "s");
     rig.finish();
     rig.click("Save");
-    assert!(!rig.file().unwrap().contains("wheel"));
+    assert_eq!(rig.file().unwrap(), file.replace("\"Zoom\"", "\"Zooms\""));
 }

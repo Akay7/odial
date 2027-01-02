@@ -32,7 +32,8 @@ use super::desktop::Desktop;
 use super::keys;
 use super::modifiers::{Modifiers, is_held, modifier};
 use super::value::Quantity;
-use crate::config::{Action, Config, Key, Modifier};
+use super::wheel::{Grips, WindowsDesk};
+use crate::config::{Action, App, Config, Key, Modifier, Need};
 use crate::dial::Grip;
 use crate::output::{keys_used, run_command};
 
@@ -47,15 +48,19 @@ pub struct Output {
     is_held: Box<dyn Fn(Modifier) -> bool>,
     /// Keys without a match that the log has already.
     named: HashSet<Key>,
-    /// Functions with a radial menu that the log has already.
+    grips: Grips,
+    /// What the log has already said about radial menus that do nothing.
     wheels: HashSet<String>,
+    /// Whether there has been a configuration.
+    is_used: bool,
 }
 
 impl Output {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         let mut brightness = Brightness::default();
-        Self::with(send, move |steps| brightness.step(steps), is_held)
+        let change_brightness = move |steps| brightness.step(steps);
+        Self::with(send, change_brightness, is_held, Grips::new(WindowsDesk::default()))
     }
 
     /// `send` gets the events that belong together, `change_brightness` gets steps, and `is_held`
@@ -64,6 +69,7 @@ impl Output {
         send: impl FnMut(&[INPUT]) -> io::Result<()> + 'static,
         change_brightness: impl FnMut(i32) + 'static,
         is_held: impl Fn(Modifier) -> bool + 'static,
+        grips: Grips,
     ) -> Self {
         let (send, change_brightness) = (Box::new(send), Box::new(change_brightness));
         Self {
@@ -71,37 +77,58 @@ impl Output {
             change_brightness,
             is_held: Box::new(is_held),
             named: HashSet::new(),
+            grips,
             wheels: HashSet::new(),
+            is_used: false,
         }
     }
 
     /// Nothing to do here: for Windows, media keys mean the same whatever is held.
     pub fn follow(&mut self, _keys: &Modifiers, _desktop: &Desktop) {}
 
-    /// Names the keys that `config` uses and Windows does not have. There is nothing else to
-    /// prepare here.
+    /// Names the keys that `config` uses and Windows does not have, and the radial menus that do
+    /// nothing. Adds a controller if one of them needs it. The first time, it also releases what was
+    /// held when odial was killed.
     pub fn offer(&mut self, config: &Config) -> io::Result<()> {
         for key in keys_used(config) {
             if !keys::has_match(key) && self.named.insert(key) {
                 warn!("Windows has no {}, so what uses it does nothing", key.name());
             }
         }
-        for function in config.functions().filter(|function| function.wheel.is_some()) {
-            if self.wheels.insert(function.title.clone()) {
-                let title = &function.title;
-                warn!("`{title}` does nothing, because radial menus only work on KDE Plasma");
+        let others = ("all other apps".to_string(), &config.default);
+        for (app, profile) in
+            config.apps.iter().map(|app| (name_of(app), &app.profile)).chain([others])
+        {
+            for function in profile.all() {
+                let wheel = function.wheel.as_ref();
+                let Some(reason) = wheel.and_then(|wheel| self.grips.does_nothing(wheel)) else {
+                    continue;
+                };
+                let line = format!("`{}` for {app} does nothing, because {reason}", function.title);
+                if !self.wheels.contains(&line) {
+                    warn!("{line}");
+                    self.wheels.insert(line);
+                }
             }
+        }
+        self.grips.want_controller(config.needs(Need::Gamepad));
+        // Later, what is down belongs to the user.
+        if !std::mem::replace(&mut self.is_used, true) {
+            self.grips.release_all(config.functions().filter_map(|function| function.wheel));
         }
         Ok(())
     }
 
-    /// Nothing is there that another user could see.
+    /// The mouse belongs to somebody else now, and they must not see the controller.
     pub fn withdraw(&mut self) -> io::Result<()> {
+        self.grips.leave();
         Ok(())
     }
 
-    /// Radial menus are only for KDE Plasma so far, which `offer` has said.
-    pub fn grip(&mut self, _grip: Grip) -> io::Result<()> {
+    /// Holds a button for a radial menu and points in it. Never fails, as `perform`. Must be called
+    /// within a Tokio runtime.
+    pub fn grip(&mut self, grip: Grip) -> io::Result<()> {
+        self.grips.perform(grip);
         Ok(())
     }
 
@@ -144,6 +171,12 @@ impl Output {
     }
 }
 
+/// What the configuration looks for.
+fn name_of(app: &App) -> String {
+    let name = app.patterns.iter().chain(&app.titles).next();
+    format!("`{}`", name.map_or("", String::as_str))
+}
+
 /// Makes this program the one that got the last input, and only that one may bring a window to the
 /// front. A finger on the touchpad gives this right to nobody. The pointer stays where it is.
 ///
@@ -152,7 +185,7 @@ pub fn send_nothing() -> io::Result<()> {
     send(&[keys::nothing()])
 }
 
-fn send(events: &[INPUT]) -> io::Result<()> {
+pub(super) fn send(events: &[INPUT]) -> io::Result<()> {
     // SAFETY: the size is the one of the structure, which has the type that it says.
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if sent as usize == events.len() { Ok(()) } else { Err(io::Error::last_os_error()) }

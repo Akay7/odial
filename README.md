@@ -202,7 +202,7 @@ On Linux this needs KDE Plasma 6.6 or newer. Elsewhere, such a function only wor
 
 ### Radial menus of apps and games
 
-Many games and some apps have a round menu, for example for weapons, tools or buildings: you hold a button, point in a direction and let go. Others call it a pie menu or a wheel. On KDE Plasma, the ring of the touchpad can point in it. Touch the ring, and odial holds the button. Slide to what you want, and odial points there. Lift the finger, and the app takes it. A short touch only taps the button.
+Many games and some apps have a round menu, for example for weapons, tools or buildings: you hold a button, point in a direction and let go. Others call it a pie menu or a wheel. On KDE Plasma and on Windows, the ring of the touchpad can point in it. Touch the ring, and odial holds the button. Slide to what you want, and odial points there. Lift the finger, and the app takes it. A short touch only taps the button.
 
 To set it up, start the app or game, hold the centre of the dial for a second and add it. Then choose **Add function** and **Radial menu**, and:
 
@@ -229,10 +229,16 @@ wheel = { hold = "KEY_TAB" }
 ```
 
 - **In games, only use it if you play alone.** Protection against cheating in multiplayer games can take it for a forbidden program, and ban you.
-- For a controller, odial adds a virtual one to the computer, as long as a radial menu in your configuration needs it. All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
+- For a controller, odial adds a virtual one to the computer, as long as a radial menu in your configuration needs it. On Windows, this needs [a driver](#a-controller-on-windows). All games see it. Start the game after you have set the menu up, because many only look for controllers then. If a game shows the buttons of a controller or ignores your mouse because of it, use a key and the cursor.
 - The menu has to open with a button that you hold. Menus that stay open after one press and need a click do not work.
 
-On Windows, a function with `wheel` does nothing yet.
+On Windows, the distance grows with the scale of the screen, except with **Mouse** in a game that hides the cursor. If the mouse goes too far there, choose a smaller distance, or switch **Enhance pointer precision** off in the settings of Windows.
+
+#### A controller on Windows
+
+Windows has no way of its own to add a controller that games see. So the buttons and sticks of a controller need the free driver [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), which many other programs for controllers use as well. Everything else works without it, and a key with the cursor or the mouse is enough for most games.
+
+Think about whether you want it: its author ended the project in 2023, so nobody repairs it any more. It does not come with odial, and removing odial leaves it on the computer. To use it, install version 1.22.0 with the rights of an administrator, and sign out and in again. As long as it is missing, a function that needs a controller does nothing, and `odial.log` names it.
 
 ## On-screen dial
 
@@ -393,6 +399,7 @@ What is written above about [using](#use) and [configuring](#configure) odial al
 
   In the window, functions with these shortcuts can be moved and renamed like all others.
 - **Programs that run as administrator:** the dial does not work while one of them is active, because Windows keeps ordinary programs from controlling them. odial does not ask for these rights.
+- **[Radial menus](#radial-menus-of-apps-and-games)** work as on KDE Plasma, except that a controller needs [a driver](#a-controller-on-windows).
 - **Other mice** stand still too while a finger is on the dial. Windows does not tell them from the touchpad.
 - **A touchpad that is switched off** in the settings of Windows has no dial either. Windows can also do that by itself while a mouse is connected.
 - **Pauses:** the dial only works for whoever is at the computer's own screen. It pauses while the screen is locked or shows the lock picture, and while Windows asks for an administrator. Afterwards it is on again if the light is.

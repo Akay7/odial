@@ -79,12 +79,12 @@ unit = "%"
 # title = "Calculator"
 # press = { command = "start calc" }
 
-# The ring can be for a radial menu of an app or game, so far only on KDE Plasma: a touch
-# holds the button `hold`, the finger points, and the lift lets go. `hold` is a key, a mouse button
-# or a button of an Xbox controller, such as "BTN_TL" for LB. `aim` says what points: "cursor" goes
-# around the middle of the window, as many games need it, and "mouse" moves from where it is, for
-# apps that open the menu at the cursor. "right-stick" and "left-stick" are for games with a
-# controller. `reach` is how far the cursor or the mouse goes, 10 to 2000.
+# The ring can be for a radial menu of an app or game: a touch holds the button `hold`, the finger
+# points, and the lift lets go. `hold` is a key, a mouse button or a button of an Xbox controller,
+# such as "BTN_TL" for LB. `aim` says what points: "cursor" goes around the middle of the window, as
+# many games need it, and "mouse" moves from where it is, for apps that open the menu at the cursor.
+# "right-stick" and "left-stick" are for games with a controller. A controller needs the driver
+# ViGEmBus, see the README. `reach` is how far the cursor or the mouse goes, 10 to 2000.
 # With "mouse", `back = true` brings the cursor back afterwards, which games would take for a turn.
 #
 # [[app]]

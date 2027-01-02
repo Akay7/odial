@@ -126,7 +126,8 @@ pub async fn operate(
     tokio::pin!(stop);
     // Not marked as seen: the caller may have prepared the dial and the machine with an older one.
     let mut setup = setups.borrow().clone();
-    let mut profile = Arc::new(setup.profile_for(&windows.borrow_and_update()).clone());
+    let mut active = windows.borrow_and_update().clone();
+    let mut profile = Arc::new(setup.profile_for(&active).clone());
     machine.use_profile(&profile);
     let mut effects = dial.set_profile(profile.clone());
     keys.need(setup.config.uses_keys());
@@ -139,8 +140,7 @@ pub async fn operate(
     let mut find_profile = false;
     let mut front = None;
     let mut are_keys_told = false;
-    let mut hidden = windows.borrow().are_settings_hidden;
-    if *windows.borrow() != Active::default() {
+    if active != Active::default() {
         find_front(&mut front, &windows, machine);
     }
     let result = loop {
@@ -215,7 +215,7 @@ pub async fn operate(
             () = &mut stop => break Ok(()),
             () = timer => {
                 let now = now();
-                stay_with_settings(&mut dial, machine, hidden, now);
+                stay_with_settings(&mut dial, machine, active.are_settings_hidden, now);
                 effects = dial.tick(now);
             }
             touches = touches.next() => match touches {
@@ -223,7 +223,7 @@ pub async fn operate(
                 Ok(_) if !here => {}
                 Ok(touches) => {
                     let now = now();
-                    stay_with_settings(&mut dial, machine, hidden, now);
+                    stay_with_settings(&mut dial, machine, active.are_settings_hidden, now);
                     if dial.uses_keys() {
                         effects = dial.hold_key(keys.held());
                     }
@@ -244,8 +244,12 @@ pub async fn operate(
             }
             Ok(()) = windows.changed() => {
                 find_front(&mut front, &windows, machine);
-                let was_hidden = std::mem::replace(&mut hidden, windows.borrow().are_settings_hidden);
-                if hidden && !was_hidden {
+                let before = std::mem::replace(&mut active, windows.borrow().clone());
+                // Also if it has the same functions: the button was for the one before.
+                if !active.is_same_program(&before) {
+                    effects = dial.close_wheel();
+                }
+                if active.are_settings_hidden && !before.are_settings_hidden {
                     // Until now, the time could end at any moment.
                     dial.stay(now());
                 }

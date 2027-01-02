@@ -26,6 +26,11 @@ pub const KEYS_NEED: &str = "";
 pub const KEPT_SHORTCUT: Option<&str> =
     Some("Windows keeps this shortcut for itself. Write it into the file, as the README shows.");
 
-/// Whether a function can be for a radial menu here, and what is said about one otherwise.
-pub const HAS_WHEELS: bool = false;
-pub const WHEEL_NEEDS: &str = " (only on KDE Plasma)";
+/// Buttons of the mouse that do not exist here. Two of them would be the fourth and fifth again.
+pub const MISSING_BUTTONS: &[&str] = &["BTN_FORWARD", "BTN_BACK", "BTN_TASK"];
+/// Behind a radial menu that needs a controller, and on the page for it.
+pub const CONTROLLER_NEEDS: &str = ", needs the driver ViGEmBus";
+pub const CONTROLLER_NOTE: Option<&str> = Some(
+    "A controller needs the driver ViGEmBus, which does not come with odial. The README says more \
+     about it.",
+);

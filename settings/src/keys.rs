@@ -121,6 +121,15 @@ pub const BUTTONS: [(&str, &str); 25] = [
     ("BTN_MODE", "Xbox button (Xbox controller)"),
 ];
 
+/// The buttons that a list shows for a radial menu: what is chosen now, also a key, and all that
+/// there are on this system.
+pub fn buttons_for(chosen: Option<&str>) -> Vec<&str> {
+    let names = BUTTONS.iter().map(|(name, _)| *name);
+    let listed: Vec<_> = names.filter(|name| !words::MISSING_BUTTONS.contains(name)).collect();
+    let other = chosen.filter(|chosen| !listed.contains(chosen));
+    other.into_iter().chain(listed).collect()
+}
+
 /// Of a key or a button.
 pub fn button_label(name: &str) -> String {
     let button = BUTTONS.iter().find(|(button, _)| *button == name);

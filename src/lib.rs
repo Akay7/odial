@@ -21,6 +21,7 @@ pub mod scheme;
 pub mod setup;
 mod skip;
 pub mod touch;
+pub mod wheel;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

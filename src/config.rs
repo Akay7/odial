@@ -400,6 +400,13 @@ impl Active {
         let window = window.unwrap_or_else(|| self.window.clone());
         Self { window, is_settings, ..*self }
     }
+
+    /// Whether the same program is in front. Only its title may be another one.
+    pub fn is_same_program(&self, other: &Self) -> bool {
+        self.is_settings == other.is_settings
+            && self.window.class == other.window.class
+            && self.window.executable == other.window.executable
+    }
 }
 
 /// Whose functions: an application of the configuration, by its place, or all others.

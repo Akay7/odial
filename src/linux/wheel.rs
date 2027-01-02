@@ -2,12 +2,10 @@
 //! stick. The devices for it are in `output`.
 
 use std::io;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use evdev::{AbsoluteAxisCode, EventType, InputEvent, RelativeAxisCode};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 use tracing::warn;
 
@@ -15,18 +13,7 @@ use super::kde::Place;
 use super::uinput::Axis;
 use crate::config::{Aim, Key, Wheel};
 use crate::dial::Grip;
-
-/// How often the mouse moves, and how far at most each time, so that no game misses a movement...
-const TICK: Duration = Duration::from_millis(8);
-const STRIDE: f64 = 12.0;
-/// ...but it gets from the middle to any place in so many steps.
-const STEPS: f64 = 10.0;
-/// If a step is so late, odial was stopped, and someone else may be at the screen. The next effect
-/// of the dial only comes if that is not so.
-const PATIENCE: Duration = Duration::from_millis(500);
-/// The stick, or the mouse, goes back so long after the button, because the game has to see where it
-/// points when the button is released.
-const AFTER: Duration = Duration::from_millis(60);
+use crate::wheel::{AFTER, PATIENCE, Task, Way, direction};
 
 const STICK: i32 = 32767;
 const TRIGGER: i32 = 255;
@@ -96,10 +83,7 @@ pub struct Grips {
 struct Open {
     wheel: Wheel,
     has_pointed: bool,
-    /// Where the mouse has to go, seen from where it was, and what moves it there.
-    mouse: Option<(watch::Sender<(f64, f64)>, Task)>,
-    /// How far it has come.
-    at: Arc<Mutex<(i32, i32)>>,
+    mouse: Option<Way>,
 }
 
 /// What puts the stick or the mouse back.
@@ -107,15 +91,6 @@ struct Back {
     device: Device,
     events: [InputEvent; 2],
     task: Task,
-}
-
-/// Ends when it is dropped.
-struct Task(JoinHandle<()>);
-
-impl Drop for Task {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 impl Grips {
@@ -143,11 +118,11 @@ impl Grips {
     fn open(&mut self, wheel: Wheel) -> io::Result<()> {
         self.close()?;
         if let Some(Back { device, events, task }) = self.back.take()
-            && !task.0.is_finished()
+            && !task.is_finished()
         {
             (self.send)(device, &events)?;
         }
-        self.open = Some(Open { wheel, has_pointed: false, mouse: None, at: Arc::default() });
+        self.open = Some(Open { wheel, has_pointed: false, mouse: None });
         self.hold(wheel, true)
     }
 
@@ -170,16 +145,12 @@ impl Grips {
                 let (x, y) = direction(degrees);
                 let to = (x * reach, y * reach);
                 match &open.mouse {
-                    Some((target, _)) => drop(target.send_replace(to)),
+                    Some(way) => way.turn(to),
                     None => {
-                        let (target, targets) = watch::channel(to);
-                        let moving = tokio::spawn(move_mouse(
-                            self.send.clone(),
-                            targets,
-                            open.at.clone(),
-                            STRIDE.max(reach / STEPS),
-                        ));
-                        open.mouse = Some((target, Task(moving)));
+                        let send = self.send.clone();
+                        open.mouse = Some(Way::start(to, reach, move |step| {
+                            send(Device::Keys, &movement(step.by))
+                        }));
                     }
                 }
                 Ok(())
@@ -192,9 +163,8 @@ impl Grips {
 
     /// Releases the button, if one is held. The rest of the touch then does nothing.
     pub fn close(&mut self) -> io::Result<()> {
-        // With it ends what moves the mouse.
-        let Some(Open { wheel, has_pointed, at, .. }) = self.open.take() else { return Ok(()) };
-        let (x, y) = *at.lock().unwrap();
+        let Some(Open { wheel, has_pointed, mouse }) = self.open.take() else { return Ok(()) };
+        let (x, y) = mouse.map(Way::end).unwrap_or_default();
         if has_pointed && wheel.aim.is_stick() {
             self.put_back(Device::Gamepad, stick(wheel.aim, (0.0, 0.0)));
         } else if wheel.back && (x, y) != (0, 0) {
@@ -206,7 +176,7 @@ impl Grips {
     fn put_back(&mut self, device: Device, events: [InputEvent; 2]) {
         let send = self.send.clone();
         let start = Instant::now();
-        let back = tokio::spawn(async move {
+        let task = Task::start(async move {
             sleep(AFTER).await;
             if device == Device::Keys && start.elapsed() > PATIENCE {
                 return;
@@ -215,7 +185,7 @@ impl Grips {
                 warn!("cannot put the stick or the mouse back: {error}");
             }
         });
-        self.back = Some(Back { device, events, task: Task(back) });
+        self.back = Some(Back { device, events, task });
     }
 
     /// For when this device goes, or, for the mouse, when the user has left the screen. What it
@@ -236,42 +206,6 @@ impl Grips {
     }
 }
 
-/// Goes to the latest target in small steps, until it is ended.
-async fn move_mouse(
-    send: Arc<Send>,
-    mut targets: watch::Receiver<(f64, f64)>,
-    place: Arc<Mutex<(i32, i32)>>,
-    longest: f64,
-) {
-    let mut is_late = false;
-    loop {
-        let to = *targets.borrow_and_update();
-        let at = *place.lock().unwrap();
-        let (x, y) = stride(at, to, longest);
-        if (x, y) == (0, 0) || std::mem::take(&mut is_late) {
-            if targets.changed().await.is_err() {
-                return;
-            }
-            continue;
-        }
-        if let Err(error) = send(Device::Keys, &movement((x, y))) {
-            return warn!("cannot move the mouse: {error}");
-        }
-        *place.lock().unwrap() = (at.0 + x, at.1 + y);
-        let start = Instant::now();
-        sleep(TICK).await;
-        is_late = start.elapsed() > PATIENCE;
-    }
-}
-
-/// The next step of the mouse, in whole units. None is left at the place closest to `to`, so it
-/// does not matter how the mouse has come there.
-pub fn stride(at: (i32, i32), to: (f64, f64), longest: f64) -> (i32, i32) {
-    let (x, y) = (to.0.round() - f64::from(at.0), to.1.round() - f64::from(at.1));
-    let part = (longest / x.hypot(y)).min(1.0);
-    ((x * part).round() as i32, (y * part).round() as i32)
-}
-
 /// Where the cursor is on the axes of its device, in this direction from the middle of the window.
 /// Without a place, that is the middle of all screens, and their size is only assumed.
 pub fn axes_of(place: Option<Place>, degrees: f64, reach: f64) -> (i32, i32) {
@@ -284,12 +218,6 @@ pub fn axes_of(place: Option<Place>, degrees: f64, reach: f64) -> (i32, i32) {
         part.round().clamp(0.0, f64::from(PARTS - 1)) as i32
     };
     (on_axis(middle.0, x, screens.0), on_axis(middle.1, y, screens.1))
-}
-
-/// To the right and down, with the length 1. 0 degrees are up.
-fn direction(degrees: f64) -> (f64, f64) {
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    (sin, -cos)
 }
 
 fn cursor((x, y): (i32, i32)) -> [InputEvent; 2] {
