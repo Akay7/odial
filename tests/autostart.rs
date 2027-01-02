@@ -13,7 +13,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use odial::windows::privilege::{Elevation, Rights, desktop_user};
+use odial::windows::privilege::{Elevation, Rights, TRIES, desktop_user, unless_busy};
 use tempfile::TempDir;
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -205,6 +205,23 @@ fn windows_tells_what_this_program_may() {
     let is_high = groups.contains("S-1-16-12288") || groups.contains("S-1-16-16384");
     assert!(is_high || rights.elevation != Elevation::ByPrompt, "{rights:?}");
     assert!(!rights.is_someone_else, "{rights:?}");
+}
+
+/// Seen in about one of 1000 calls while a compiler ran, and never twice in a row.
+#[test]
+fn windows_is_asked_again_if_it_cannot_list_the_programs_now() {
+    const BUSY: i32 = 24;
+    const DENIED: i32 = 5;
+    let ask = |answers: &[Result<u32, i32>]| {
+        let mut left = answers.iter();
+        let answer = unless_busy(|| left.next().unwrap().map_err(io::Error::from_raw_os_error));
+        (answer.map_err(|error| error.raw_os_error().unwrap()), left.len())
+    };
+    assert_eq!(ask(&[Ok(1), Ok(2)]), (Ok(1), 1));
+    assert_eq!(ask(&[Err(BUSY), Err(BUSY), Ok(3), Ok(4)]), (Ok(3), 1));
+    assert_eq!(ask(&[Err(DENIED), Ok(1)]), (Err(DENIED), 1), "that does not pass");
+    assert_eq!(ask(&[Err(BUSY), Err(DENIED), Ok(1)]), (Err(DENIED), 1));
+    assert_eq!(ask(&[Err(BUSY); TRIES + 1]), (Err(BUSY), 1), "it does not wait for ever");
 }
 
 #[test]
